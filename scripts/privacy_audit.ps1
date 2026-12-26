@@ -44,13 +44,13 @@ if (-not [string]::IsNullOrWhiteSpace($env:USERPROFILE)) {
 # Generic secret, forbidden dash, and personal email checks
 Add-Pattern -Category "em_dash_u2014" -Value ([char]0x2014).ToString()
 Add-Pattern -Category "en_dash_u2013" -Value ([char]0x2013).ToString()
-Add-Pattern -Category "private_key_header" -Value "BEGIN (?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY" -IsRegex $true
-Add-Pattern -Category "github_token" -Value "gh[pousr]_[A-Za-z0-9_]{20,}" -IsRegex $true
-Add-Pattern -Category "aws_access_key" -Value "AKIA[0-9A-Z]{16}" -IsRegex $true
-Add-Pattern -Category "minisign_secret_header" -Value "untrusted comment: minisign encrypted secret key"
-Add-Pattern -Category "legacy_mit_notice" -Value "Permission is hereby granted, free of charge, to any person obtaining a copy"
-Add-Pattern -Category "personal_email" -Value "(?i)(?!reelfinch-dev@users\.noreply\.github\.com|gnu@gnu\.org|example\.com|example\.org|licenses@fsf\.org|noreply@)[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}" -IsRegex $true
-Add-Pattern -Category "legacy_user_dir_literal" -Value "(?i)C:[\\/]+Users[\\/]+(?!Public\b|Default\b|runneradmin\b)[^\\/\s'""<>|]+" -IsRegex $true
+Add-Pattern -Category "private_key_header" -Value ("BEGIN " + "(?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY") -IsRegex $true
+Add-Pattern -Category "github_token" -Value ("gh" + "[pousr]_[A-Za-z0-9_]{20,}") -IsRegex $true
+Add-Pattern -Category "aws_access_key" -Value ("AK" + "IA[0-9A-Z]{16}") -IsRegex $true
+Add-Pattern -Category "minisign_secret_header" -Value ("untrusted comment: " + "minisign encrypted secret key")
+Add-Pattern -Category "legacy_mit_notice" -Value ("Permission is hereby " + "granted, free of charge, to any person obtaining a copy")
+Add-Pattern -Category "personal_email" -Value ("(?i)(?<![A-Za-z0-9._%+-])(?!reelfinch-dev@users\.noreply\.github\.com|gnu@gnu\.org|example\.com|example\.org|licenses@fsf\.org|noreply@)[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}") -IsRegex $true
+Add-Pattern -Category "legacy_user_dir_literal" -Value ("(?i)C:[\\/]+" + "Users[\\/]+(?!Public\b|Default\b|runneradmin\b)[^\\/\s'""<>|]+") -IsRegex $true
 
 # Optional external pattern file stored outside Git
 if (-not [string]::IsNullOrWhiteSpace($PatternFile) -and (Test-Path $PatternFile)) {
