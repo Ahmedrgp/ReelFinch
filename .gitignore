@@ -1,0 +1,34 @@
+# Dependencies & frontend build
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# Rust / Tauri build outputs
+src-tauri/target/
+target/
+*.pdb
+
+# Fetched third-party media binaries (never tracked in Git)
+src-tauri/binaries/*.exe
+src-tauri/binaries/*.dll
+src-tauri/binaries/*.zip
+src-tauri/binaries/*.sha256
+
+# Signing keys & certificates (never tracked in Git)
+*.key
+*.pub.tmp
+*.pfx
+*.p12
+*.snk
+*.pem
+
+# Evidence, scratch, logs, test data
+evidence/
+scratch/
+test_data/
+*.log
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db

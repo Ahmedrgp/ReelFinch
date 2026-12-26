@@ -1,0 +1,34 @@
+# Third-Party Notices
+
+This file documents the third-party components actually fetched or referenced during ReelFinch Round RF01.
+
+## Application Framework and UI Libraries
+
+- **Tauri 2** (`tauri`, `tauri-build`, `tauri-plugin-updater`, `@tauri-apps/api`, `@tauri-apps/cli`) - Apache-2.0 OR MIT. Copyright The Tauri Programme within The Commons Conservancy.
+- **React / React DOM** (`react`, `react-dom`) - MIT. Copyright Meta Platforms, Inc. and affiliates.
+- **Vite** (`vite`, `@vitejs/plugin-react`) - MIT.
+- **TypeScript** (`typescript`) - Apache-2.0.
+
+## Rust Crates (Direct Dependencies)
+
+- **serde / serde_json** - Apache-2.0 OR MIT.
+- **tokio** - MIT.
+- **uuid** - Apache-2.0 OR MIT.
+- **chrono** - Apache-2.0 OR MIT.
+- **url** - Apache-2.0 OR MIT.
+- **rfd** - MIT.
+- **minisign-verify** - ISC / MIT.
+- **base64** - Apache-2.0 OR MIT.
+- **windows-sys** - Apache-2.0 OR MIT.
+
+## External Media and JavaScript Runtime Binaries (Not Committed to Git)
+
+Downloaded locally by `scripts/fetch_tools.ps1` with pinned SHA-256 verification:
+
+- **yt-dlp** (`2026.12.12`, `yt-dlp.exe`) - The Unlicense. Source: https://github.com/yt-dlp/yt-dlp
+- **FFmpeg / ffprobe** (`9.1` essentials build by gyan.dev, `ffmpeg.exe`, `ffprobe.exe`) - GPL-3.0-or-later (essentials build includes GPL-licensed components). Source: https://github.com/GyanD/codexffmpeg
+- **QuickJS-ng** (`v0.19.0`, `qjs.exe`) - MIT. Source: https://github.com/quickjs-ng/quickjs
+
+## Runtime Platform Dependency
+
+- **Microsoft Edge WebView2 Evergreen Runtime** - Proprietary Microsoft system component (not bundled).
