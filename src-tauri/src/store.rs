@@ -1,36 +1,52 @@
-use crate::error::AppError;
-use crate::models::{AppSettings, HistoryEntry, Language, TaskRecord, TaskStatus};
+use crate::dpapi::{protect_secret, unprotect_secret};
+use crate::error::{sanitize_sensitive_text, AppError};
+use crate::models::{
+    AppSettings, ConflictPolicy, HistoryEntry, Language, PersistedSettings, PostQueueAction,
+    SettingsPatch, TaskRecord,
+};
+use chrono::Local;
 use serde::{Deserialize, Serialize};
-use std::fs::{self, File};
+use std::collections::HashSet;
+use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-const MAX_HISTORY_ENTRIES: usize = 500;
-const SETTINGS_VERSION: u32 = 1;
-const QUEUE_VERSION: u32 = 1;
-const HISTORY_VERSION: u32 = 1;
+pub const MAX_HISTORY_ENTRIES: usize = 500;
+pub const SETTINGS_VERSION: u32 = 1;
+pub const QUEUE_VERSION: u32 = 1;
+pub const HISTORY_VERSION: u32 = 1;
+pub const ERROR_LOG_MAX_BYTES: u64 = 524_288;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct PersistedQueue {
-    version: u32,
-    next_task_id: u64,
-    tasks: Vec<TaskRecord>,
+pub struct PersistedQueue {
+    pub version: u32,
+    pub next_task_id: u64,
+    pub tasks: Vec<TaskRecord>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct PersistedHistory {
-    version: u32,
-    entries: Vec<HistoryEntry>,
+pub struct PersistedHistory {
+    pub version: u32,
+    pub entries: Vec<HistoryEntry>,
+}
+
+#[derive(Debug, Clone)]
+struct FileSnapshot {
+    target: PathBuf,
+    backup_path: Option<PathBuf>,
 }
 
 pub struct AppStore {
     data_dir: PathBuf,
-    settings_path: PathBuf,
-    queue_path: PathBuf,
-    history_path: PathBuf,
+    pub settings_path: PathBuf,
+    pub queue_path: PathBuf,
+    pub history_path: PathBuf,
+    pub archive_path: PathBuf,
+    pub error_log_path: PathBuf,
+    pub rollback_dir: PathBuf,
     io_lock: Mutex<()>,
 }
 
@@ -41,11 +57,15 @@ impl AppStore {
     }
 
     pub fn open_at(dir: PathBuf) -> Result<Self, AppError> {
-        fs::create_dir_all(&dir).map_err(|e| AppError::io(format!("create data dir failed: {e}")))?;
+        fs::create_dir_all(&dir)
+            .map_err(|e| AppError::io(format!("create data dir failed: {e}")))?;
         Ok(Self {
             settings_path: dir.join("settings.json"),
             queue_path: dir.join("queue.json"),
             history_path: dir.join("history.json"),
+            archive_path: dir.join("archive.txt"),
+            error_log_path: dir.join("error.log"),
+            rollback_dir: dir.join("migration_rollback"),
             data_dir: dir,
             io_lock: Mutex::new(()),
         })
@@ -55,40 +75,173 @@ impl AppStore {
         &self.data_dir
     }
 
-    pub fn load_settings(&self) -> Result<AppSettings, AppError> {
+    pub fn load_persisted_settings(&self) -> Result<PersistedSettings, AppError> {
         let _guard = self
             .io_lock
             .lock()
             .map_err(|_| AppError::internal("store lock poisoned"))?;
-        let fallback = default_settings();
+        self.load_persisted_settings_unlocked()
+    }
+
+    fn load_persisted_settings_unlocked(&self) -> Result<PersistedSettings, AppError> {
+        let fallback = default_persisted_settings();
         if !self.settings_path.is_file() {
             return Ok(fallback);
         }
         let raw = fs::read_to_string(&self.settings_path)
             .map_err(|e| AppError::io(format!("read settings failed: {e}")))?;
-        match serde_json::from_str::<AppSettings>(&raw) {
+        match serde_json::from_str::<PersistedSettings>(&raw) {
             Ok(mut parsed) => {
-                parsed.version = SETTINGS_VERSION;
-                if parsed.default_dir.trim().is_empty() {
-                    parsed.default_dir = fallback.default_dir;
-                }
+                normalize_persisted_settings(&mut parsed, &fallback.default_dir);
                 Ok(parsed)
             }
             Err(_) => {
                 backup_corrupt(&self.settings_path);
+                let _ = self.append_error_log_unlocked(
+                    "store",
+                    "settings.json was corrupt; backed up and restored defaults",
+                );
                 Ok(fallback)
             }
         }
     }
 
-    pub fn save_settings(&self, settings: &AppSettings) -> Result<(), AppError> {
+    pub fn load_settings(&self) -> Result<AppSettings, AppError> {
         let _guard = self
             .io_lock
             .lock()
             .map_err(|_| AppError::internal("store lock poisoned"))?;
-        let json = serde_json::to_string_pretty(settings)
+        let persisted = self.load_persisted_settings_unlocked()?;
+        Ok(self.to_public_settings(&persisted))
+    }
+
+    pub fn load_decrypted_proxy(&self) -> Result<String, AppError> {
+        let persisted = self.load_persisted_settings()?;
+        unprotect_secret(&persisted.proxy_url)
+    }
+
+    fn to_public_settings(&self, p: &PersistedSettings) -> AppSettings {
+        let proxy_configured = !p.proxy_url.trim().is_empty();
+        let proxy_warning = if proxy_configured {
+            match unprotect_secret(&p.proxy_url) {
+                Ok(_) => None,
+                Err(e) => {
+                    let _ = self.append_error_log_unlocked(
+                        "dpapi",
+                        &format!("failed to decrypt stored proxy setting: {}", e.message),
+                    );
+                    Some("Stored proxy secret could not be decrypted on this user profile.".to_string())
+                }
+            }
+        } else {
+            None
+        };
+
+        AppSettings {
+            version: SETTINGS_VERSION,
+            language: p.language,
+            default_dir: p.default_dir.clone(),
+            default_quality: p.default_quality.clone(),
+            conflict_policy: p.conflict_policy,
+            concurrent_downloads: p.concurrent_downloads.clamp(1, 4),
+            rate_limit_kbps: p.rate_limit_kbps,
+            auto_clean_temp: p.auto_clean_temp,
+            proxy_configured,
+            proxy_warning,
+            socket_timeout: p.socket_timeout.clamp(5, 300),
+            retries_count: p.retries_count.clamp(0, 20),
+            filename_template: p.filename_template.clone(),
+            theme_mode: p.theme_mode.clone(),
+            use_download_archive: p.use_download_archive,
+            post_queue_action: p.post_queue_action,
+            allow_power_action_on_failure: p.allow_power_action_on_failure,
+        }
+    }
+
+    pub fn save_persisted_settings(&self, settings: &PersistedSettings) -> Result<(), AppError> {
+        let _guard = self
+            .io_lock
+            .lock()
+            .map_err(|_| AppError::internal("store lock poisoned"))?;
+        let mut normalized = settings.clone();
+        let fallback_dir = default_download_dir();
+        normalize_persisted_settings(&mut normalized, &fallback_dir);
+        if !normalized.proxy_url.trim().is_empty() {
+            normalized.proxy_url = protect_secret(&normalized.proxy_url)?;
+        }
+        let json = serde_json::to_string_pretty(&normalized)
             .map_err(|e| AppError::internal(format!("serialize settings failed: {e}")))?;
         atomic_write(&self.settings_path, json.as_bytes())
+    }
+
+    pub fn update_settings(&self, patch: SettingsPatch) -> Result<AppSettings, AppError> {
+        let _guard = self
+            .io_lock
+            .lock()
+            .map_err(|_| AppError::internal("store lock poisoned"))?;
+        let mut current = self.load_persisted_settings_unlocked()?;
+        if let Some(lang) = patch.language {
+            current.language = lang;
+        }
+        if let Some(dir) = patch.default_dir {
+            current.default_dir = dir;
+        }
+        if let Some(q) = patch.default_quality {
+            current.default_quality = q;
+        }
+        if let Some(cp) = patch.conflict_policy {
+            current.conflict_policy = cp;
+        }
+        if let Some(c) = patch.concurrent_downloads {
+            current.concurrent_downloads = c.clamp(1, 4);
+        }
+        if let Some(rl) = patch.rate_limit_kbps {
+            current.rate_limit_kbps = rl;
+        }
+        if let Some(ac) = patch.auto_clean_temp {
+            current.auto_clean_temp = ac;
+        }
+        if let Some(proxy_plain) = patch.proxy_url {
+            let trimmed = proxy_plain.trim();
+            current.proxy_url = if trimmed.is_empty() {
+                String::new()
+            } else {
+                protect_secret(trimmed)?
+            };
+        }
+        if let Some(st) = patch.socket_timeout {
+            current.socket_timeout = st.clamp(5, 300);
+        }
+        if let Some(rc) = patch.retries_count {
+            current.retries_count = rc.clamp(0, 20);
+        }
+        if let Some(ft) = patch.filename_template {
+            let trimmed = ft.trim();
+            if !trimmed.is_empty() {
+                current.filename_template = trimmed.to_string();
+            }
+        }
+        if let Some(tm) = patch.theme_mode {
+            let low = tm.trim().to_lowercase();
+            if matches!(low.as_str(), "system" | "dark" | "light") {
+                current.theme_mode = low;
+            }
+        }
+        if let Some(ua) = patch.use_download_archive {
+            current.use_download_archive = ua;
+        }
+        if let Some(pa) = patch.post_queue_action {
+            current.post_queue_action = pa;
+        }
+        if let Some(allow_fail) = patch.allow_power_action_on_failure {
+            current.allow_power_action_on_failure = allow_fail;
+        }
+        let fallback_dir = default_download_dir();
+        normalize_persisted_settings(&mut current, &fallback_dir);
+        let json = serde_json::to_string_pretty(&current)
+            .map_err(|e| AppError::internal(format!("serialize settings failed: {e}")))?;
+        atomic_write(&self.settings_path, json.as_bytes())?;
+        Ok(self.to_public_settings(&current))
     }
 
     pub fn load_queue(&self) -> Result<(u64, Vec<TaskRecord>), AppError> {
@@ -104,10 +257,16 @@ impl AppStore {
         match serde_json::from_str::<PersistedQueue>(&raw) {
             Ok(mut pq) => {
                 let mut max_id = pq.next_task_id.max(1);
+                let valid_ids: HashSet<u64> = pq.tasks.iter().map(|t| t.task_id).collect();
                 for task in &mut pq.tasks {
                     max_id = max_id.max(task.task_id.saturating_add(1));
-                    if task.status.is_active() {
-                        task.status = TaskStatus::Paused;
+                    if let Some(pid) = task.parent_task_id {
+                        if !valid_ids.contains(&pid) || pid == task.task_id {
+                            task.parent_task_id = None;
+                        }
+                    }
+                    if task.status.is_queued_or_active() && !task.is_parent {
+                        task.status = crate::models::TaskStatus::Paused;
                         task.speed_bps = None;
                         task.eta_secs = None;
                     }
@@ -116,6 +275,10 @@ impl AppStore {
             }
             Err(_) => {
                 backup_corrupt(&self.queue_path);
+                let _ = self.append_error_log_unlocked(
+                    "store",
+                    "queue.json was corrupt; backed up and started with empty queue",
+                );
                 Ok((1, Vec::new()))
             }
         }
@@ -141,6 +304,10 @@ impl AppStore {
             .io_lock
             .lock()
             .map_err(|_| AppError::internal("store lock poisoned"))?;
+        self.load_history_unlocked()
+    }
+
+    fn load_history_unlocked(&self) -> Result<Vec<HistoryEntry>, AppError> {
         if !self.history_path.is_file() {
             return Ok(Vec::new());
         }
@@ -150,9 +317,29 @@ impl AppStore {
             Ok(ph) => Ok(ph.entries),
             Err(_) => {
                 backup_corrupt(&self.history_path);
+                let _ = self.append_error_log_unlocked(
+                    "store",
+                    "history.json was corrupt; backed up and started empty",
+                );
                 Ok(Vec::new())
             }
         }
+    }
+
+    pub fn save_history(&self, entries: &[HistoryEntry]) -> Result<(), AppError> {
+        let _guard = self
+            .io_lock
+            .lock()
+            .map_err(|_| AppError::internal("store lock poisoned"))?;
+        let mut trimmed = entries.to_vec();
+        trimmed.truncate(MAX_HISTORY_ENTRIES);
+        let payload = PersistedHistory {
+            version: HISTORY_VERSION,
+            entries: trimmed,
+        };
+        let json = serde_json::to_string_pretty(&payload)
+            .map_err(|e| AppError::internal(format!("serialize history failed: {e}")))?;
+        atomic_write(&self.history_path, json.as_bytes())
     }
 
     pub fn add_history_entry(&self, entry: HistoryEntry) -> Result<Vec<HistoryEntry>, AppError> {
@@ -160,15 +347,7 @@ impl AppStore {
             .io_lock
             .lock()
             .map_err(|_| AppError::internal("store lock poisoned"))?;
-        let mut entries = if self.history_path.is_file() {
-            let raw = fs::read_to_string(&self.history_path)
-                .map_err(|e| AppError::io(format!("read history failed: {e}")))?;
-            serde_json::from_str::<PersistedHistory>(&raw)
-                .map(|p| p.entries)
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
+        let mut entries = self.load_history_unlocked()?;
         entries.insert(0, entry);
         entries.truncate(MAX_HISTORY_ENTRIES);
         let payload = PersistedHistory {
@@ -179,6 +358,269 @@ impl AppStore {
             .map_err(|e| AppError::internal(format!("serialize history failed: {e}")))?;
         atomic_write(&self.history_path, json.as_bytes())?;
         Ok(entries)
+    }
+
+    pub fn remove_history_entry(&self, entry_id: &str) -> Result<Option<HistoryEntry>, AppError> {
+        let _guard = self
+            .io_lock
+            .lock()
+            .map_err(|_| AppError::internal("store lock poisoned"))?;
+        let mut entries = self.load_history_unlocked()?;
+        let Some(pos) = entries.iter().position(|e| e.entry_id == entry_id) else {
+            return Ok(None);
+        };
+        let removed = entries.remove(pos);
+        let payload = PersistedHistory {
+            version: HISTORY_VERSION,
+            entries,
+        };
+        let json = serde_json::to_string_pretty(&payload)
+            .map_err(|e| AppError::internal(format!("serialize history failed: {e}")))?;
+        atomic_write(&self.history_path, json.as_bytes())?;
+        Ok(Some(removed))
+    }
+
+    pub fn load_archive_entries(&self) -> Result<Vec<String>, AppError> {
+        let _guard = self
+            .io_lock
+            .lock()
+            .map_err(|_| AppError::internal("store lock poisoned"))?;
+        self.load_archive_entries_unlocked()
+    }
+
+    fn load_archive_entries_unlocked(&self) -> Result<Vec<String>, AppError> {
+        if !self.archive_path.is_file() {
+            return Ok(Vec::new());
+        }
+        let raw = fs::read_to_string(&self.archive_path)
+            .map_err(|e| AppError::io(format!("read archive.txt failed: {e}")))?;
+        Ok(parse_archive_text(&raw))
+    }
+
+    pub fn save_archive_entries(&self, entries: &[String]) -> Result<(), AppError> {
+        let _guard = self
+            .io_lock
+            .lock()
+            .map_err(|_| AppError::internal("store lock poisoned"))?;
+        let text = format_archive_text(entries);
+        atomic_write(&self.archive_path, text.as_bytes())
+    }
+
+    pub fn remove_archive_entry(&self, target: &str) -> Result<bool, AppError> {
+        let key = target.trim();
+        if key.is_empty() {
+            return Ok(false);
+        }
+        let _guard = self
+            .io_lock
+            .lock()
+            .map_err(|_| AppError::internal("store lock poisoned"))?;
+        let entries = self.load_archive_entries_unlocked()?;
+        let filtered: Vec<String> = entries
+            .iter()
+            .filter(|e| e.as_str() != key && !e.ends_with(&format!(" {key}")))
+            .cloned()
+            .collect();
+        if filtered.len() == entries.len() {
+            return Ok(false);
+        }
+        atomic_write(&self.archive_path, format_archive_text(&filtered).as_bytes())?;
+        Ok(true)
+    }
+
+    pub fn clear_archive(&self) -> Result<(), AppError> {
+        let _guard = self
+            .io_lock
+            .lock()
+            .map_err(|_| AppError::internal("store lock poisoned"))?;
+        atomic_write(&self.archive_path, b"")
+    }
+
+    pub fn append_error_log(&self, source: &str, message: &str) -> Result<(), AppError> {
+        let _guard = self
+            .io_lock
+            .lock()
+            .map_err(|_| AppError::internal("store lock poisoned"))?;
+        self.append_error_log_unlocked(source, message)
+    }
+
+    fn append_error_log_unlocked(&self, source: &str, message: &str) -> Result<(), AppError> {
+        if let Ok(meta) = fs::metadata(&self.error_log_path) {
+            if meta.len() >= ERROR_LOG_MAX_BYTES {
+                let rotated = self.data_dir.join("error.log.1");
+                let _ = fs::remove_file(&rotated);
+                let _ = fs::rename(&self.error_log_path, &rotated);
+            }
+        }
+        let safe_src = sanitize_sensitive_text(source);
+        let safe_msg = sanitize_sensitive_text(message);
+        let ts = Local::now().format("%Y-%m-%d %H:%M:%S");
+        let line = format!("[{ts}] [{safe_src}] {safe_msg}\n");
+        let mut fh = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.error_log_path)
+            .map_err(|e| AppError::io(format!("open error.log failed: {e}")))?;
+        fh.write_all(line.as_bytes())
+            .and_then(|_| fh.sync_all())
+            .map_err(|e| AppError::io(format!("write error.log failed: {e}")))
+    }
+
+    pub fn read_error_log_tail(&self, max_lines: usize) -> Result<String, AppError> {
+        let _guard = self
+            .io_lock
+            .lock()
+            .map_err(|_| AppError::internal("store lock poisoned"))?;
+        if !self.error_log_path.is_file() {
+            return Ok(String::new());
+        }
+        let raw = fs::read_to_string(&self.error_log_path)
+            .map_err(|e| AppError::io(format!("read error.log failed: {e}")))?;
+        let lines: Vec<&str> = raw.lines().collect();
+        let take_n = max_lines.clamp(1, 500);
+        let start = lines.len().saturating_sub(take_n);
+        Ok(lines[start..].join("\n"))
+    }
+
+    /// Transactional all-or-nothing commit of arbitrary store files with automatic byte-for-byte rollback.
+    pub fn commit_files_transactional<F>(
+        &self,
+        writes: &[(PathBuf, Vec<u8>)],
+        mut after_step_hook: F,
+    ) -> Result<(), AppError>
+    where
+        F: FnMut(usize) -> Result<(), AppError>,
+    {
+        let _guard = self
+            .io_lock
+            .lock()
+            .map_err(|_| AppError::internal("store lock poisoned"))?;
+
+        let tx_id = uuid::Uuid::new_v4().simple().to_string();
+        let stage_dir = self.data_dir.join(format!(".rf_tx_stage_{tx_id}"));
+        let snap_dir = self.data_dir.join(format!(".rf_tx_snap_{tx_id}"));
+
+        fs::create_dir_all(&stage_dir)
+            .map_err(|e| AppError::io(format!("create tx stage dir failed: {e}")))?;
+        fs::create_dir_all(&snap_dir)
+            .map_err(|e| AppError::io(format!("create tx rollback dir failed: {e}")))?;
+
+        let mut staged_paths: Vec<PathBuf> = Vec::with_capacity(writes.len());
+        let mut snapshots: Vec<FileSnapshot> = Vec::with_capacity(writes.len());
+
+        let cleanup_dirs = || {
+            let _ = fs::remove_dir_all(&stage_dir);
+            let _ = fs::remove_dir_all(&snap_dir);
+        };
+
+        // 1. Stage new contents and snapshot existing targets.
+        for (idx, (target, bytes)) in writes.iter().enumerate() {
+            let staged = stage_dir.join(format!("item_{idx}.bin"));
+            if let Err(e) = write_synced_file(&staged, bytes) {
+                cleanup_dirs();
+                return Err(e);
+            }
+            staged_paths.push(staged);
+
+            let backup_path = if target.is_file() {
+                let bp = snap_dir.join(format!("orig_{idx}.bin"));
+                if let Err(e) = fs::copy(target, &bp) {
+                    cleanup_dirs();
+                    return Err(AppError::io(format!(
+                        "snapshot existing file failed: {e}"
+                    )));
+                }
+                Some(bp)
+            } else {
+                None
+            };
+            snapshots.push(FileSnapshot {
+                target: target.clone(),
+                backup_path,
+            });
+        }
+
+        // 2. Replace targets sequentially; on ANY failure, restore ALL previous files byte-for-byte.
+        let mut committed_count = 0usize;
+        let mut tx_err: Option<AppError> = None;
+
+        for (idx, (target, _)) in writes.iter().enumerate() {
+            let staged = &staged_paths[idx];
+            if let Err(e) = rename_with_retry(staged, target) {
+                tx_err = Some(e);
+                break;
+            }
+            committed_count = idx + 1;
+            if let Err(hook_err) = after_step_hook(committed_count) {
+                tx_err = Some(hook_err);
+                break;
+            }
+        }
+
+        if let Some(err) = tx_err {
+            let mut rollback_errs: Vec<String> = Vec::new();
+            for snap in snapshots.iter().take(committed_count).rev() {
+                match &snap.backup_path {
+                    Some(orig_bp) => {
+                        let tmp_restore = snap_dir.join(format!(
+                            "restore_{}.tmp",
+                            uuid::Uuid::new_v4().simple()
+                        ));
+                        let copy_ok = fs::copy(orig_bp, &tmp_restore).is_ok();
+                        if !copy_ok || rename_with_retry(&tmp_restore, &snap.target).is_err() {
+                            rollback_errs.push(snap.target.to_string_lossy().to_string());
+                        }
+                    }
+                    None => {
+                        if snap.target.is_file() && fs::remove_file(&snap.target).is_err() {
+                            rollback_errs.push(snap.target.to_string_lossy().to_string());
+                        }
+                    }
+                }
+            }
+            cleanup_dirs();
+            let detail = if rollback_errs.is_empty() {
+                format!("transaction aborted and rolled back cleanly: {}", err.message)
+            } else {
+                format!(
+                    "transaction aborted ({}); rollback errors on {} file(s)",
+                    err.message,
+                    rollback_errs.len()
+                )
+            };
+            let _ = self.append_error_log_unlocked("tx_store", &detail);
+            return Err(AppError::io(detail));
+        }
+
+        cleanup_dirs();
+        Ok(())
+    }
+
+    pub fn has_migration_rollback(&self) -> bool {
+        self.rollback_dir.join("snapshot_manifest.json").is_file()
+    }
+}
+
+pub fn parse_archive_text(raw: &str) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut entries = Vec::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if seen.insert(trimmed.to_string()) {
+            entries.push(trimmed.to_string());
+        }
+    }
+    entries
+}
+
+pub fn format_archive_text(entries: &[String]) -> String {
+    if entries.is_empty() {
+        String::new()
+    } else {
+        format!("{}\n", entries.join("\n"))
     }
 }
 
@@ -200,18 +642,56 @@ pub fn resolve_data_dir() -> Result<PathBuf, AppError> {
     ))
 }
 
-fn default_settings() -> AppSettings {
-    let default_dir = std::env::var("USERPROFILE")
+fn default_download_dir() -> String {
+    std::env::var("USERPROFILE")
         .ok()
         .map(|p| PathBuf::from(p).join("Downloads"))
         .filter(|p| p.is_dir())
         .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_default();
-    AppSettings {
+        .unwrap_or_default()
+}
+
+pub fn default_persisted_settings() -> PersistedSettings {
+    PersistedSettings {
         version: SETTINGS_VERSION,
         language: Language::Ar,
-        default_dir,
+        default_dir: default_download_dir(),
+        default_quality: "1080".to_string(),
+        conflict_policy: ConflictPolicy::Rename,
+        concurrent_downloads: 1,
+        rate_limit_kbps: 0,
+        auto_clean_temp: true,
+        proxy_url: String::new(),
+        socket_timeout: 30,
+        retries_count: 5,
+        filename_template: "{title}".to_string(),
+        theme_mode: "system".to_string(),
+        use_download_archive: false,
+        post_queue_action: PostQueueAction::None,
+        allow_power_action_on_failure: false,
     }
+}
+
+fn normalize_persisted_settings(s: &mut PersistedSettings, fallback_dir: &str) {
+    s.version = SETTINGS_VERSION;
+    if s.default_dir.trim().is_empty() {
+        s.default_dir = fallback_dir.to_string();
+    }
+    s.concurrent_downloads = s.concurrent_downloads.clamp(1, 4);
+    s.socket_timeout = s.socket_timeout.clamp(5, 300);
+    s.retries_count = s.retries_count.clamp(0, 20);
+    if s.default_quality.trim().is_empty() {
+        s.default_quality = "1080".to_string();
+    }
+    if s.filename_template.trim().is_empty() {
+        s.filename_template = "{title}".to_string();
+    }
+    let tm = s.theme_mode.trim().to_lowercase();
+    s.theme_mode = if matches!(tm.as_str(), "system" | "dark" | "light") {
+        tm
+    } else {
+        "system".to_string()
+    };
 }
 
 fn backup_corrupt(path: &Path) {
@@ -222,6 +702,36 @@ fn backup_corrupt(path: &Path) {
     let mut name = path.as_os_str().to_os_string();
     name.push(format!(".corrupt.{ts}.bak"));
     let _ = fs::copy(path, PathBuf::from(name));
+}
+
+fn write_synced_file(path: &Path, bytes: &[u8]) -> Result<(), AppError> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| AppError::io(format!("create parent failed: {e}")))?;
+    }
+    let mut file = File::create(path)
+        .map_err(|e| AppError::io(format!("create temp file failed: {e}")))?;
+    if let Err(e) = file.write_all(bytes).and_then(|_| file.sync_all()) {
+        drop(file);
+        let _ = fs::remove_file(path);
+        return Err(AppError::io(format!("write temp file failed: {e}")));
+    }
+    Ok(())
+}
+
+fn rename_with_retry(from: &Path, to: &Path) -> Result<(), AppError> {
+    for attempt in 0..6 {
+        match fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(e) if attempt < 5 && e.kind() == std::io::ErrorKind::PermissionDenied => {
+                thread::sleep(Duration::from_millis(15 * (attempt + 1)));
+            }
+            Err(e) => {
+                return Err(AppError::io(format!("atomic replace failed: {e}")));
+            }
+        }
+    }
+    Err(AppError::io("atomic replace exhausted retries"))
 }
 
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), AppError> {
@@ -236,25 +746,10 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), AppError> {
     let unique = uuid::Uuid::new_v4().simple();
     let tmp_path = parent.join(format!(".{file_name}.{unique}.tmp"));
 
-    let mut file = File::create(&tmp_path)
-        .map_err(|e| AppError::io(format!("create temp file failed: {e}")))?;
-    if let Err(e) = file.write_all(bytes).and_then(|_| file.sync_all()) {
+    write_synced_file(&tmp_path, bytes)?;
+    if let Err(e) = rename_with_retry(&tmp_path, path) {
         let _ = fs::remove_file(&tmp_path);
-        return Err(AppError::io(format!("write temp file failed: {e}")));
-    }
-    drop(file);
-
-    for attempt in 0..6 {
-        match fs::rename(&tmp_path, path) {
-            Ok(()) => return Ok(()),
-            Err(e) if attempt < 5 && e.kind() == std::io::ErrorKind::PermissionDenied => {
-                thread::sleep(Duration::from_millis(15 * (attempt + 1)));
-            }
-            Err(e) => {
-                let _ = fs::remove_file(&tmp_path);
-                return Err(AppError::io(format!("atomic replace failed: {e}")));
-            }
-        }
+        return Err(e);
     }
     Ok(())
 }

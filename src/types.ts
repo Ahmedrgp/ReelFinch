@@ -2,15 +2,34 @@ export type Language = "ar" | "en";
 
 export type DownloadFormat = "mp4" | "mp3";
 
+export type ConflictPolicy = "rename" | "skip" | "overwrite" | "ask";
+
+export type PostQueueAction = "none" | "exit" | "sleep" | "shutdown";
+
 export type TaskStatus =
+  | "queued"
   | "extracting"
   | "downloading"
   | "processing"
   | "verifying"
   | "finished"
+  | "partial_failure"
+  | "skipped"
+  | "skipped_archive"
   | "paused"
   | "cancelled"
   | "error";
+
+export interface QueueSummary {
+  total_leaf: number;
+  active: number;
+  queued: number;
+  paused: number;
+  succeeded: number;
+  skipped: number;
+  failed: number;
+  cancelled: number;
+}
 
 export interface TaskRecord {
   task_id: number;
@@ -29,6 +48,10 @@ export interface TaskRecord {
   file_size_bytes: number | null;
   error_detail: string | null;
   parent_task_id: number | null;
+  is_parent: boolean;
+  child_summary: QueueSummary | null;
+  use_archive: boolean;
+  conflict_policy: ConflictPolicy;
   updated_at_ms: number;
 }
 
@@ -45,25 +68,61 @@ export interface HistoryEntry {
   completed_at: string;
 }
 
+export interface LibraryItem extends HistoryEntry {
+  file_exists: boolean;
+}
+
+export interface NotificationBanner {
+  kind: "success" | "error" | "warning" | "info";
+  code: string;
+  detail: string;
+  summary: QueueSummary | null;
+}
+
+export interface ConflictPrompt {
+  task_id: number;
+  title: string;
+  existing_path: string;
+  suggested_path: string;
+}
+
+export interface PowerActionStatus {
+  action: PostQueueAction;
+  executed: boolean;
+  skipped_reason: string | null;
+  detail: string;
+}
+
 export interface QueueSnapshot {
   tasks: TaskRecord[];
   overall_percent: number;
+  summary: QueueSummary;
   active_count: number;
   verified_finished_count: number;
   error_count: number;
   notification_banner: NotificationBanner | null;
-}
-
-export interface NotificationBanner {
-  kind: "success" | "error" | "info";
-  code: string;
-  detail: string;
+  power_action_status: PowerActionStatus | null;
+  pending_conflicts: ConflictPrompt[];
 }
 
 export interface AppSettings {
   version: number;
   language: Language;
   default_dir: string;
+  default_quality: string;
+  conflict_policy: ConflictPolicy;
+  concurrent_downloads: number;
+  rate_limit_kbps: number;
+  auto_clean_temp: boolean;
+  proxy_configured: boolean;
+  proxy_warning: string | null;
+  socket_timeout: number;
+  retries_count: number;
+  filename_template: string;
+  theme_mode: string;
+  use_download_archive: boolean;
+  post_queue_action: PostQueueAction;
+  allow_power_action_on_failure: boolean;
 }
 
 export interface EngineToolInfo {
@@ -80,6 +139,69 @@ export interface EngineStatus {
   ffprobe: EngineToolInfo;
   quickjs: EngineToolInfo;
   quickjs_recognized: boolean;
+}
+
+export interface ArchiveInfo {
+  count: number;
+  entries: string[];
+}
+
+export interface BackupExportResult {
+  path: string;
+  format: string;
+  history_count: number;
+  archive_count: number;
+  proxy_stripped: boolean;
+}
+
+export interface BackupImportResult {
+  format: string;
+  settings_restored: boolean;
+  history_count: number;
+  archive_count: number;
+}
+
+export interface LegacyDetection {
+  source_dir: string;
+  exists: boolean;
+  has_settings: boolean;
+  has_queue: boolean;
+  has_history: boolean;
+  has_archive: boolean;
+  queue_count: number;
+  history_count: number;
+  archive_count: number;
+}
+
+export interface LegacyMigrationPreview {
+  source_dir: string;
+  settings_present: boolean;
+  dpapi_proxy_present: boolean;
+  dpapi_proxy_decryptable: boolean;
+  queue_total: number;
+  queue_active_to_paused: number;
+  queue_orphaned_parents_cleared: number;
+  history_count: number;
+  archive_count: number;
+  warnings: string[];
+}
+
+export interface LegacyMigrationResult {
+  source_dir: string;
+  migrated_settings: boolean;
+  dpapi_proxy_migrated: boolean;
+  queue_imported: number;
+  queue_normalized_paused: number;
+  orphaned_parents_cleared: number;
+  history_imported: number;
+  archive_imported: number;
+  rollback_available: boolean;
+  warnings: string[];
+}
+
+export interface MigrationRollbackResult {
+  restored: boolean;
+  restored_files: number;
 }
 
 export interface AppErrorPayload {

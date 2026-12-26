@@ -1,4 +1,4 @@
-use reelfinch_lib::models::{DownloadFormat, TaskRecord, TaskStatus};
+use reelfinch_lib::models::{ConflictPolicy, DownloadFormat, TaskRecord, TaskStatus};
 use reelfinch_lib::queue::QueueIndex;
 use serde::Serialize;
 use std::hint::black_box;
@@ -48,7 +48,7 @@ fn build_dataset(count: usize) -> Vec<TaskRecord> {
             1 => TaskStatus::Downloading,
             2 => TaskStatus::Paused,
             3 => TaskStatus::Error,
-            _ => TaskStatus::Extracting,
+            _ => TaskStatus::Queued,
         };
         let pct = match status {
             TaskStatus::Finished => 100.0,
@@ -77,6 +77,10 @@ fn build_dataset(count: usize) -> Vec<TaskRecord> {
             file_size_bytes: None,
             error_detail: None,
             parent_task_id: p,
+            is_parent,
+            child_summary: None,
+            use_archive: false,
+            conflict_policy: ConflictPolicy::Rename,
             updated_at_ms: i,
         });
     }
@@ -108,7 +112,6 @@ fn main() {
 
     for size in sizes {
         let mut q = QueueIndex::from_tasks(1, build_dataset(size));
-        // Warmup
         for w in 0..warmup {
             let tid = ((w % size) + 1) as u64;
             black_box(q.overall_percent());
@@ -118,7 +121,6 @@ fn main() {
             let _ = q.move_task(tid, if w % 2 == 0 { 1 } else { -1 });
         }
 
-        // 1. Overall queue progress computation (O(1) incremental index)
         let mut prog_samples = Vec::with_capacity(iters);
         let mut last_pct = 0.0;
         for i in 0..iters {
@@ -131,17 +133,18 @@ fn main() {
             prog_samples.push(start.elapsed().as_secs_f64() * 1000.0);
         }
 
-        // 2. Local queue command latency (pause/resume/reorder/status query)
         let mut cmd_samples = Vec::with_capacity(iters);
         for i in 0..iters {
             let tid = ((i * 13) % size + 1) as u64;
             let start = Instant::now();
             q.update_task(tid, |t| {
-                t.status = if t.status == TaskStatus::Paused {
-                    TaskStatus::Downloading
-                } else {
-                    TaskStatus::Paused
-                };
+                if !t.is_parent {
+                    t.status = if t.status == TaskStatus::Paused {
+                        TaskStatus::Downloading
+                    } else {
+                        TaskStatus::Paused
+                    };
+                }
             });
             let _ = q.move_task(tid, if i % 2 == 0 { 1 } else { -1 });
             let _ = black_box(q.get(tid).map(|t| t.status));
@@ -158,7 +161,7 @@ fn main() {
     }
 
     let report = BenchReport {
-        engine: "ReelFinch Rust QueueIndex (O(1) incremental)".to_string(),
+        engine: "ReelFinch RF02 Rust QueueIndex (O(1) incremental parent/child summary)".to_string(),
         mode: if cfg!(debug_assertions) {
             "debug".to_string()
         } else {

@@ -35,6 +35,14 @@ impl AppError {
         Self::new("verification_failed", message)
     }
 
+    pub fn disk_space(message: impl Into<String>) -> Self {
+        Self::new("insufficient_disk_space", message)
+    }
+
+    pub fn security(message: impl Into<String>) -> Self {
+        Self::new("security_violation", message)
+    }
+
     pub fn internal(message: impl Into<String>) -> Self {
         Self::new("internal_error", message)
     }
@@ -48,11 +56,10 @@ impl fmt::Display for AppError {
 
 impl std::error::Error for AppError {}
 
-/// Remove credentials, tokens, cookies, and current Windows user profile paths before logging or display.
+/// Remove credentials, tokens, DPAPI blobs, cookies, and host profile paths before logging or display.
 pub fn sanitize_sensitive_text(input: &str) -> String {
     let mut out = input.to_string();
 
-    // Redact current user profile path and username if present in environment
     for key in ["USERPROFILE", "HOME"] {
         if let Ok(val) = std::env::var(key) {
             if !val.is_empty() {
@@ -71,10 +78,9 @@ pub fn sanitize_sensitive_text(input: &str) -> String {
         }
     }
 
-    // Redact URL credentials scheme://user:pass@host
     out = redact_url_credentials(&out);
+    out = redact_dpapi_blobs(&out);
 
-    // Redact common header/query secrets
     for marker in [
         "X-BYLOAD-Token:",
         "X-YTDN-Token:",
@@ -100,7 +106,6 @@ pub fn sanitize_sensitive_text(input: &str) -> String {
         out = redact_query_secret(&out, key);
     }
 
-    // Never allow em dash or en dash in sanitized diagnostics
     out = out.replace('\u{2014}', "-").replace('\u{2013}', "-");
     out
 }
@@ -124,6 +129,28 @@ fn replace_case_insensitive(text: &str, needle: &str, replacement: &str) -> Stri
     }
     result.push_str(&text[cursor..]);
     result
+}
+
+fn redact_dpapi_blobs(text: &str) -> String {
+    let lower = text.to_lowercase();
+    if lower.len() != text.len() {
+        return text.to_string();
+    }
+    let marker = "dpapi:";
+    let mut out = String::with_capacity(text.len());
+    let mut cursor = 0;
+    while let Some(pos) = lower[cursor..].find(marker) {
+        let abs = cursor + pos;
+        out.push_str(&text[cursor..abs + marker.len()]);
+        out.push_str("[REDACTED]");
+        let rest = &text[abs + marker.len()..];
+        let end_rel = rest
+            .find(|c: char| !c.is_ascii_alphanumeric() && c != '+' && c != '/' && c != '=')
+            .unwrap_or(rest.len());
+        cursor = abs + marker.len() + end_rel;
+    }
+    out.push_str(&text[cursor..]);
+    out
 }
 
 fn redact_url_credentials(text: &str) -> String {
@@ -204,14 +231,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn redacts_proxy_and_tokens() {
-        let raw = "http://alice:supersecret@127.0.0.1:8080/video?token=abc123&x=1 Authorization: Bearer xyz789";
+    fn redacts_proxy_tokens_and_dpapi() {
+        let raw = "http://alice:supersecret@127.0.0.1:8080/video?token=abc123&x=1 dpapi:AQAAANCMnd8= Authorization: Bearer xyz789";
         let clean = sanitize_sensitive_text(raw);
         assert!(!clean.contains("supersecret"));
         assert!(!clean.contains("abc123"));
         assert!(!clean.contains("xyz789"));
+        assert!(!clean.contains("AQAAANCMnd8="));
         assert!(clean.contains("***:***@127.0.0.1:8080"));
         assert!(clean.contains("token=[REDACTED]"));
         assert!(clean.contains("Authorization: [REDACTED]"));
+        assert!(clean.contains("dpapi:[REDACTED]"));
     }
 }
