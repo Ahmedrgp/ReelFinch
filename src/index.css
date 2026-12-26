@@ -47,6 +47,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 16px;
   padding-block-end: 14px;
   border-block-end: 1px solid var(--border);
@@ -89,6 +90,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 12px;
   margin-block-end: 12px;
 }
@@ -118,12 +120,13 @@ body {
 
 .row-inline {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: center;
 }
 
 .row-inline input {
-  flex: 1;
+  flex: 1 1 240px;
 }
 
 input[type="text"],
@@ -288,6 +291,7 @@ button.active-pill {
 .task-title {
   font-weight: 600;
   word-break: break-word;
+  unicode-bidi: plaintext;
   min-width: 0;
   flex: 1;
 }

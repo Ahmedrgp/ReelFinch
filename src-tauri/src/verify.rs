@@ -57,7 +57,7 @@ pub fn validate_dest_dir(raw: &str) -> Result<PathBuf, AppError> {
             "Destination path is not a directory.",
         ));
     }
-    Ok(canonical)
+    Ok(clean_display_path(&canonical))
 }
 
 pub fn is_temp_artifact_name(file_name: &str) -> bool {
@@ -111,6 +111,17 @@ pub fn path_looks_outside_dir(base_dir: &Path, candidate: &Path) -> bool {
 
 fn strip_win_prefix(p: &str) -> String {
     p.strip_prefix(r"\\?\").unwrap_or(p).replace('/', "\\")
+}
+
+/// Remove Windows verbatim `\\?\` prefix for clean display/persistence while keeping absolute paths.
+pub fn clean_display_path(path: &Path) -> PathBuf {
+    let raw = path.to_string_lossy();
+    if let Some(stripped) = raw.strip_prefix(r"\\?\") {
+        if stripped.len() >= 3 && stripped.as_bytes().get(1) == Some(&b':') {
+            return PathBuf::from(stripped);
+        }
+    }
+    path.to_path_buf()
 }
 
 #[derive(Debug, Clone)]
@@ -212,7 +223,7 @@ pub fn verify_final_media(
     }
 
     Ok(VerifiedMedia {
-        filepath: canonical,
+        filepath: clean_display_path(&canonical),
         size_bytes,
         stream_codecs: codecs,
     })

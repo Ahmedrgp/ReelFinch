@@ -61,11 +61,20 @@ impl ToolPaths {
     }
 
     pub fn probe_status(&self, data_dir: &Path) -> EngineStatus {
-        let yt_info = probe_tool(&self.yt_dlp, &["--version"]);
-        let ff_info = probe_tool(&self.ffmpeg, &["-version"]);
-        let fp_info = probe_tool(&self.ffprobe, &["-version"]);
-        let qj_info = probe_tool(&self.quickjs, &["--help"]);
-        let quickjs_recognized = verify_quickjs_with_ytdlp(&self.yt_dlp, &self.quickjs);
+        let (yt_info, ff_info, fp_info, qj_info, quickjs_recognized) = std::thread::scope(|s| {
+            let h_yt = s.spawn(|| probe_tool(&self.yt_dlp, &["--version"]));
+            let h_ff = s.spawn(|| probe_tool(&self.ffmpeg, &["-version"]));
+            let h_fp = s.spawn(|| probe_tool(&self.ffprobe, &["-version"]));
+            let h_qj = s.spawn(|| probe_tool(&self.quickjs, &["--help"]));
+            let h_rec = s.spawn(|| verify_quickjs_with_ytdlp(&self.yt_dlp, &self.quickjs));
+            (
+                h_yt.join().unwrap_or(EngineToolInfo { present: false, path: None, version: None }),
+                h_ff.join().unwrap_or(EngineToolInfo { present: false, path: None, version: None }),
+                h_fp.join().unwrap_or(EngineToolInfo { present: false, path: None, version: None }),
+                h_qj.join().unwrap_or(EngineToolInfo { present: false, path: None, version: None }),
+                h_rec.join().unwrap_or(false),
+            )
+        });
 
         EngineStatus {
             data_dir: data_dir.to_string_lossy().to_string(),

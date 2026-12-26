@@ -90,16 +90,20 @@ export default function App() {
 
   const refreshAll = useCallback(async () => {
     try {
-      const [settings, qSnap, hist, eng] = await Promise.all([
+      const [settings, qSnap, hist] = await Promise.all([
         invoke<AppSettings>("get_settings"),
         invoke<QueueSnapshot>("get_queue_snapshot"),
         invoke<HistoryEntry[]>("get_history"),
-        invoke<EngineStatus>("get_engine_status"),
       ]);
       setLang(settings.language);
       setDestDir((prev) => prev || settings.default_dir);
       setQueue(qSnap);
       setHistory(hist);
+    } catch (err) {
+      setUiError(extractErrorMessage(err));
+    }
+    try {
+      const eng = await invoke<EngineStatus>("get_engine_status");
       setEngine(eng);
     } catch (err) {
       setUiError(extractErrorMessage(err));
@@ -356,7 +360,9 @@ export default function App() {
               return (
                 <article className="task-row" key={task.task_id} data-task-id={task.task_id}>
                   <div className="task-top">
-                    <div className="task-title">{task.title}</div>
+                    <div className="task-title" dir="auto">
+                      {task.title}
+                    </div>
                     <span className={`badge ${task.status}`}>{statusLabel(s, task.status)}</span>
                   </div>
                   <div className="progress-track" aria-hidden="true">
@@ -438,7 +444,9 @@ export default function App() {
             {history.map((entry) => (
               <article className="history-row" key={entry.entry_id} data-entry-id={entry.entry_id}>
                 <div className="history-info">
-                  <div className="task-title">{entry.title}</div>
+                  <div className="task-title" dir="auto">
+                    {entry.title}
+                  </div>
                   <div className="meta-row">
                     <span className="mono">{entry.format.toUpperCase()}</span>
                     <span className="mono">{formatBytes(entry.file_size_bytes, s.unitUnknown)}</span>

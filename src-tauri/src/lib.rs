@@ -96,20 +96,28 @@ fn set_default_dir(dir: String, state: State<'_, AppState>) -> Result<AppSetting
 }
 
 #[tauri::command]
-fn pick_destination_folder(initial_dir: Option<String>) -> Result<Option<String>, AppError> {
-    let mut dialog = rfd::FileDialog::new();
-    if let Some(ref init) = initial_dir {
-        let p = PathBuf::from(init);
-        if p.is_dir() {
-            dialog = dialog.set_directory(p);
+async fn pick_destination_folder(initial_dir: Option<String>) -> Result<Option<String>, AppError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut dialog = rfd::FileDialog::new();
+        if let Some(ref init) = initial_dir {
+            let p = PathBuf::from(init);
+            if p.is_dir() {
+                dialog = dialog.set_directory(p);
+            }
         }
-    }
-    Ok(dialog.pick_folder().map(|p| p.to_string_lossy().to_string()))
+        Ok(dialog.pick_folder().map(|p| p.to_string_lossy().to_string()))
+    })
+    .await
+    .map_err(|e| AppError::internal(format!("folder picker task failed: {e}")))?
 }
 
 #[tauri::command]
-fn get_engine_status(state: State<'_, AppState>) -> Result<EngineStatus, AppError> {
-    Ok(state.tools.probe_status(state.store.data_dir()))
+async fn get_engine_status(state: State<'_, AppState>) -> Result<EngineStatus, AppError> {
+    let tools = Arc::clone(&state.tools);
+    let data_dir = state.store.data_dir().to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || tools.probe_status(&data_dir))
+        .await
+        .map_err(|e| AppError::internal(format!("engine status probe failed: {e}")))
 }
 
 #[tauri::command]
@@ -194,51 +202,55 @@ fn enqueue_download(
 }
 
 #[tauri::command]
-fn pause_task(
+async fn pause_task(
     task_id: u64,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<TaskRecord, AppError> {
-    let ctrl = state
-        .controls
-        .lock()
-        .map_err(|_| AppError::internal("controls lock poisoned"))?
-        .get(&task_id)
-        .cloned();
-    if let Some(c) = ctrl {
-        c.pause_requested.store(true, Ordering::Release);
-        c.terminate_job()?;
-        wait_for_zero_pids(&c, Duration::from_secs(5));
-    }
-
-    let updated = {
-        let mut q = state
-            .queue
+    let controls = Arc::clone(&state.controls);
+    let queue = Arc::clone(&state.queue);
+    let store = Arc::clone(&state.store);
+    tauri::async_runtime::spawn_blocking(move || {
+        let ctrl = controls
             .lock()
-            .map_err(|_| AppError::internal("queue lock poisoned"))?;
-        let rec = q
-            .update_task(task_id, |t| {
-                if !t.status.is_terminal() {
-                    t.status = TaskStatus::Paused;
-                    t.speed_bps = None;
-                    t.eta_secs = None;
-                    t.updated_at_ms = now_ms();
-                }
-            })
-            .ok_or_else(|| AppError::not_found(format!("Task {task_id} not found")))?;
-        if rec.status == TaskStatus::Paused {
-            q.set_banner(Some(NotificationBanner {
-                kind: "info".to_string(),
-                code: "task_paused".to_string(),
-                detail: String::new(),
-            }));
+            .map_err(|_| AppError::internal("controls lock poisoned"))?
+            .get(&task_id)
+            .cloned();
+        if let Some(c) = ctrl {
+            c.pause_requested.store(true, Ordering::Release);
+            c.terminate_job()?;
+            wait_for_zero_pids(&c, Duration::from_secs(5));
         }
-        rec
-    };
 
-    state.persist_queue();
-    state.emit_queue(&app);
-    Ok(updated)
+        let updated = {
+            let mut q = queue
+                .lock()
+                .map_err(|_| AppError::internal("queue lock poisoned"))?;
+            let rec = q
+                .update_task(task_id, |t| {
+                    if !t.status.is_terminal() {
+                        t.status = TaskStatus::Paused;
+                        t.speed_bps = None;
+                        t.eta_secs = None;
+                        t.updated_at_ms = now_ms();
+                    }
+                })
+                .ok_or_else(|| AppError::not_found(format!("Task {task_id} not found")))?;
+            if rec.status == TaskStatus::Paused {
+                q.set_banner(Some(NotificationBanner {
+                    kind: "info".to_string(),
+                    code: "task_paused".to_string(),
+                    detail: String::new(),
+                }));
+            }
+            let _ = store.save_queue(q.next_task_id(), q.tasks());
+            let _ = app.emit("rf-queue-updated", q.snapshot());
+            rec
+        };
+        Ok(updated)
+    })
+    .await
+    .map_err(|e| AppError::internal(format!("pause task failed: {e}")))?
 }
 
 #[tauri::command]
@@ -288,51 +300,58 @@ fn resume_task(
 }
 
 #[tauri::command]
-fn cancel_task(
+async fn cancel_task(
     task_id: u64,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<TaskRecord, AppError> {
-    let ctrl = state
-        .controls
-        .lock()
-        .map_err(|_| AppError::internal("controls lock poisoned"))?
-        .get(&task_id)
-        .cloned();
-    if let Some(c) = ctrl {
-        c.cancel_requested.store(true, Ordering::Release);
-        c.terminate_job()?;
-        wait_for_zero_pids(&c, Duration::from_secs(5));
-    }
-
-    let (updated, dest_dir, attempt_id) = {
-        let mut q = state
-            .queue
+    let controls = Arc::clone(&state.controls);
+    let queue = Arc::clone(&state.queue);
+    let store = Arc::clone(&state.store);
+    tauri::async_runtime::spawn_blocking(move || {
+        let ctrl = controls
             .lock()
-            .map_err(|_| AppError::internal("queue lock poisoned"))?;
-        let rec = q
-            .update_task(task_id, |t| {
-                t.status = TaskStatus::Cancelled;
-                t.speed_bps = None;
-                t.eta_secs = None;
-                t.updated_at_ms = now_ms();
-            })
-            .ok_or_else(|| AppError::not_found(format!("Task {task_id} not found")))?;
-        q.set_banner(Some(NotificationBanner {
-            kind: "info".to_string(),
-            code: "task_cancelled".to_string(),
-            detail: String::new(),
-        }));
-        (rec.clone(), PathBuf::from(rec.dest_dir), rec.attempt_id)
-    };
+            .map_err(|_| AppError::internal("controls lock poisoned"))?
+            .get(&task_id)
+            .cloned();
+        if let Some(c) = ctrl {
+            c.cancel_requested.store(true, Ordering::Release);
+            c.terminate_job()?;
+            wait_for_zero_pids(&c, Duration::from_secs(5));
+        }
 
-    if dest_dir.is_dir() {
-        let _ = cleanup_attempt_temp_files(&dest_dir, &attempt_id);
-    }
+        let (updated, dest_dir, attempt_id) = {
+            let mut q = queue
+                .lock()
+                .map_err(|_| AppError::internal("queue lock poisoned"))?;
+            let rec = q
+                .update_task(task_id, |t| {
+                    t.status = TaskStatus::Cancelled;
+                    t.speed_bps = None;
+                    t.eta_secs = None;
+                    t.updated_at_ms = now_ms();
+                })
+                .ok_or_else(|| AppError::not_found(format!("Task {task_id} not found")))?;
+            q.set_banner(Some(NotificationBanner {
+                kind: "info".to_string(),
+                code: "task_cancelled".to_string(),
+                detail: String::new(),
+            }));
+            (rec.clone(), PathBuf::from(rec.dest_dir), rec.attempt_id)
+        };
 
-    state.persist_queue();
-    state.emit_queue(&app);
-    Ok(updated)
+        if dest_dir.is_dir() {
+            let _ = cleanup_attempt_temp_files(&dest_dir, &attempt_id);
+        }
+
+        if let Ok(q) = queue.lock() {
+            let _ = store.save_queue(q.next_task_id(), q.tasks());
+            let _ = app.emit("rf-queue-updated", q.snapshot());
+        }
+        Ok(updated)
+    })
+    .await
+    .map_err(|e| AppError::internal(format!("cancel task failed: {e}")))?
 }
 
 #[tauri::command]

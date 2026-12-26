@@ -136,21 +136,12 @@ foreach ($art in $ArtifactPaths) {
         continue
     }
     $bytes = [System.IO.File]::ReadAllBytes($art)
-    # Extract printable ASCII runs of length >= 6 and UTF-16LE runs of length >= 6
-    $sb = New-Object System.Text.StringBuilder
-    $cur = New-Object System.Text.StringBuilder
-    foreach ($b in $bytes) {
-        if ($b -ge 32 -and $b -le 126) {
-            [void]$cur.Append([char]$b)
-        } else {
-            if ($cur.Length -ge 6) {
-                [void]$sb.AppendLine($cur.ToString())
-            }
-            $cur.Clear() | Out-Null
-        }
-    }
-    if ($cur.Length -ge 6) {
-        [void]$sb.AppendLine($cur.ToString())
+    # Fast vectorized extraction of printable ASCII runs (length >= 6)
+    $rawAscii = [System.Text.Encoding]::GetEncoding(28591).GetString($bytes)
+    $runs = [regex]::Matches($rawAscii, '[\x20-\x7E]{6,}')
+    $sb = New-Object System.Text.StringBuilder($bytes.Length)
+    foreach ($m in $runs) {
+        [void]$sb.AppendLine($m.Value)
     }
     $asciiText = $sb.ToString()
     $leafName = Split-Path $art -Leaf
