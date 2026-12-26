@@ -81,6 +81,7 @@ fn build_dataset(count: usize) -> Vec<TaskRecord> {
             child_summary: None,
             use_archive: false,
             conflict_policy: ConflictPolicy::Rename,
+            quality_override: None,
             updated_at_ms: i,
         });
     }

@@ -426,6 +426,31 @@ pub fn convert_legacy_settings_value(
             out.theme_mode = low;
         }
     }
+    if let Some(b) = v.get("dark_true_black").and_then(Value::as_bool) {
+        out.dark_true_black = b;
+    }
+    if let Some(b) = v.get("light_pure_white").and_then(Value::as_bool) {
+        out.light_pure_white = b;
+    }
+    if let Some(b) = v.get("reduced_motion").and_then(Value::as_bool) {
+        out.reduced_motion = b;
+    }
+    if let Some(arr) = v.get("pinned_folders").and_then(Value::as_array) {
+        out.pinned_folders = arr
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .take(6)
+            .collect();
+    }
+    if let Some(arr) = v.get("recent_folders").and_then(Value::as_array) {
+        out.recent_folders = arr
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .take(6)
+            .collect();
+    }
     if let Some(ua) = v.get("use_download_archive").and_then(Value::as_bool) {
         out.use_download_archive = ua;
     }
@@ -575,6 +600,7 @@ pub fn convert_legacy_queue_value(v: &Value) -> (u64, Vec<TaskRecord>, usize, us
             child_summary: None,
             use_archive: raw.get("use_archive").and_then(Value::as_bool).unwrap_or(false),
             conflict_policy: ConflictPolicy::Rename,
+            quality_override: None,
             updated_at_ms: now_ms(),
         });
     }

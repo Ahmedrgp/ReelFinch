@@ -382,6 +382,7 @@ fn partial_failure_queue_staging_and_log_rotation() -> Result<(), Box<dyn std::e
         child_summary: None,
         use_archive: false,
         conflict_policy: ConflictPolicy::Rename,
+        quality_override: None,
         updated_at_ms: 0,
     }];
     for i in 2..=101u64 {
@@ -406,6 +407,7 @@ fn partial_failure_queue_staging_and_log_rotation() -> Result<(), Box<dyn std::e
             child_summary: None,
             use_archive: false,
             conflict_policy: ConflictPolicy::Rename,
+            quality_override: None,
             updated_at_ms: 0,
         });
     }

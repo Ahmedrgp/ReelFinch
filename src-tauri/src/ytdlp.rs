@@ -96,6 +96,7 @@ pub fn parse_structured_line(line: &str) -> Option<StructuredSignal> {
 pub struct YtdlpRunOptions<'a> {
     pub url: &'a str,
     pub format: DownloadFormat,
+    pub quality_override: Option<&'a str>,
     pub stage_dir: &'a Path,
     pub tools: &'a ToolPaths,
     pub rate_limit_bps: Option<u64>,
@@ -164,7 +165,13 @@ pub fn build_ytdlp_args(opts: &YtdlpRunOptions<'_>) -> Vec<String> {
     match opts.format {
         DownloadFormat::Mp4 => {
             args.push("-f".to_string());
-            args.push("bv*+ba/b".to_string());
+            let fmt_expr = opts
+                .quality_override
+                .map(str::trim)
+                .filter(|q| !q.is_empty() && q.chars().all(|c| c.is_ascii_digit()))
+                .map(|h| format!("bv*[height<={h}]+ba/b[height<={h}]/b"))
+                .unwrap_or_else(|| "bv*+ba/b".to_string());
+            args.push(fmt_expr);
             args.push("--merge-output-format".to_string());
             args.push("mp4".to_string());
         }

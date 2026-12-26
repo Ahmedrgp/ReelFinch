@@ -2,34 +2,70 @@ import type { Language, QueueSummary, TaskStatus } from "./types";
 
 export interface LocaleStrings {
   appName: string;
-  subtitle: string;
-  langToggleLabel: string;
+  tagline: string;
+  navLabel: string;
+  navDownload: string;
+  navQueue: string;
+  navLibrary: string;
+  navSettings: string;
+  themeLabel: string;
+  themeSystem: string;
+  themeDark: string;
+  themeLight: string;
+  langLabel: string;
   langArabic: string;
   langEnglish: string;
-  tabQueue: string;
-  tabLibrary: string;
-  tabData: string;
-  sectionDownload: string;
+  downloadTitle: string;
+  downloadLead: string;
   urlLabel: string;
   urlPlaceholder: string;
-  batchHint: string;
-  batchGroupLabel: string;
-  formatLabel: string;
+  btnInspect: string;
+  batchDetectedLabel: string;
+  previewLoading: string;
+  previewPlaceholderTitle: string;
+  previewPlaylistChoice: string;
+  previewSingleVideo: string;
+  previewFullPlaylist: string;
+  previewFallbackPrefix: string;
+  previewQualitiesLabel: string;
+  previewUnknownDuration: string;
+  previewItemsLabel: string;
+  qualityBestLabel: string;
+  summaryBarTitle: string;
+  summaryEffectiveFormat: string;
+  summaryAudioSubs: string;
+  summaryAudioSubsDefault: string;
+  summaryDestination: string;
   formatMp4: string;
   formatMp3: string;
+  quickFoldersLabel: string;
+  pinnedLabel: string;
+  recentLabel: string;
+  btnPinFolder: string;
+  btnUnpinFolder: string;
+  destLabel: string;
+  destPlaceholder: string;
+  btnBrowse: string;
+  btnStartDownload: string;
+  advancedOptions: string;
   conflictLabel: string;
   conflictRename: string;
   conflictSkip: string;
   conflictOverwrite: string;
   conflictAsk: string;
   useArchiveLabel: string;
-  destLabel: string;
-  destPlaceholder: string;
-  btnBrowse: string;
-  btnStart: string;
-  sectionQueue: string;
+  filenameTemplateLabel: string;
+  postQueueActionLabel: string;
+  powerNone: string;
+  powerExit: string;
+  powerSleep: string;
+  powerShutdown: string;
+  batchGroupLabel: string;
+  queueTitle: string;
   overallProgress: string;
-  queueEmpty: string;
+  queueEmptyTitle: string;
+  queueEmptyBody: string;
+  queueEmptyCta: string;
   summaryTotal: string;
   summaryActive: string;
   summaryQueued: string;
@@ -50,28 +86,34 @@ export interface LocaleStrings {
   btnCancelAll: string;
   btnRetryFailedOnly: string;
   btnClearFinished: string;
-  conflictPromptTitle: string;
-  conflictExisting: string;
-  conflictSuggested: string;
-  conflictBtnRename: string;
-  conflictBtnOverwrite: string;
-  conflictBtnSkip: string;
-  powerBlockedTitle: string;
-  powerBlockedReason: string;
-  powerExecutedTitle: string;
+  traySavedTitle: string;
+  traySavedBatchTitle: string;
+  traySavingTitle: string;
   speedLabel: string;
   etaLabel: string;
   sizeLabel: string;
   pagePrev: string;
   pageNext: string;
   pageLabel: string;
-  sectionLibrary: string;
+  conflictModalTitle: string;
+  conflictExisting: string;
+  conflictSuggested: string;
+  conflictApplyAll: string;
+  conflictBtnRename: string;
+  conflictBtnOverwrite: string;
+  conflictBtnSkip: string;
+  deleteModalTitle: string;
+  deleteModalBody: string;
+  deleteModalConfirm: string;
+  deleteModalCancel: string;
+  libraryTitle: string;
   librarySearchPlaceholder: string;
   filterAll: string;
   filterVideo: string;
   filterAudio: string;
   filterMissing: string;
-  libraryEmpty: string;
+  libraryEmptyTitle: string;
+  libraryEmptyBody: string;
   badgePresent: string;
   badgeMissing: string;
   btnOpenFile: string;
@@ -79,36 +121,38 @@ export interface LocaleStrings {
   btnRedownload: string;
   btnRemoveRecord: string;
   btnDeleteFile: string;
-  btnConfirmDelete: string;
-  btnKeepFile: string;
-  sectionSettings: string;
+  settingsTitle: string;
+  groupAppearance: string;
+  trueBlackLabel: string;
+  pureWhiteLabel: string;
+  reducedMotionLabel: string;
+  groupDownloads: string;
+  defaultQualityLabel: string;
   concurrentLabel: string;
   rateLimitLabel: string;
-  postQueueActionLabel: string;
-  powerNone: string;
-  powerExit: string;
-  powerSleep: string;
-  powerShutdown: string;
+  autoCleanLabel: string;
   allowPowerOnFailLabel: string;
+  groupNetwork: string;
   proxyLabel: string;
   proxyConfigured: string;
   proxyNotConfigured: string;
   proxyPlaceholder: string;
+  socketTimeoutLabel: string;
+  retriesLabel: string;
   btnSaveSettings: string;
   btnClearProxy: string;
   settingsSaved: string;
-  sectionBackup: string;
+  groupData: string;
   backupPathLabel: string;
   btnExportBackup: string;
   btnImportBackup: string;
   backupExported: string;
   backupImported: string;
-  sectionArchive: string;
-  archiveCountLabel: string;
+  archiveTitle: string;
   archiveEmpty: string;
   btnClearArchive: string;
-  btnRemoveArchiveEntry: string;
-  sectionMigration: string;
+  btnDeleteShort: string;
+  migrationTitle: string;
   migrationSourceLabel: string;
   migrationSourcePlaceholder: string;
   btnDetectLegacy: string;
@@ -120,17 +164,28 @@ export interface LocaleStrings {
   migrationPreviewReady: string;
   migrationDone: string;
   migrationRolledBack: string;
-  sectionErrorLog: string;
+  migrationQueueCount: string;
+  migrationHistoryCount: string;
+  migrationArchiveCount: string;
+  migrationProxyEncrypted: string;
+  migrationPausedReset: string;
+  migrationOrphansCleared: string;
+  yesLabel: string;
+  noLabel: string;
+  errorLogTitle: string;
   btnRefreshLog: string;
   logEmpty: string;
-  sectionEngine: string;
+  engineTitle: string;
   dataDirLabel: string;
   webview2Label: string;
   toolAvailable: string;
   toolMissing: string;
-  quickjsCheckLabel: string;
+  quickjsLabel: string;
   quickjsOk: string;
   quickjsFail: string;
+  powerBlockedTitle: string;
+  powerBlockedReason: string;
+  powerExecutedTitle: string;
   notifFinished: string;
   notifError: string;
   notifCancelled: string;
@@ -160,39 +215,75 @@ export interface LocaleStrings {
   statusError: string;
   unitUnknown: string;
   bytesPerSec: string;
-  ariaStatusRegion: string;
+  closeLabel: string;
 }
 
 const AR: LocaleStrings = {
   appName: "ReelFinch",
-  subtitle: "محرك الطابور والمكتبة والترحيل الآمن",
-  langToggleLabel: "اللغة",
+  tagline: "أداة تنزيل وسائط هادئة",
+  navLabel: "التنقل الرئيسي",
+  navDownload: "تنزيل",
+  navQueue: "الطابور",
+  navLibrary: "المكتبة",
+  navSettings: "الإعدادات",
+  themeLabel: "المظهر",
+  themeSystem: "النظام",
+  themeDark: "داكن",
+  themeLight: "فاتح",
+  langLabel: "اللغة",
   langArabic: "العربية",
   langEnglish: "English",
-  tabQueue: "الطابور",
-  tabLibrary: "المكتبة",
-  tabData: "البيانات والترحيل",
-  sectionDownload: "إضافة تنزيل",
-  urlLabel: "رابط الوسائط (أو عدة روابط كل رابط في سطر)",
-  urlPlaceholder: "http://127.0.0.1:8080/sample.mp4",
-  batchHint: "إضافة أكثر من رابط تنشئ مجموعة دفعة واحدة مع حالة تجميعية دقيقة.",
-  batchGroupLabel: "دفعة",
-  formatLabel: "الصيغة",
-  formatMp4: "فيديو (MP4)",
-  formatMp3: "صوت (MP3)",
+  downloadTitle: "تنزيل وسائط",
+  downloadLead: "ألصق رابط فيديو أو قائمة أو عدة روابط كل رابط في سطر.",
+  urlLabel: "رابط الوسائط",
+  urlPlaceholder: "https://example.com/watch?v=... أو رابط مباشر",
+  btnInspect: "معاينة",
+  batchDetectedLabel: "تم اكتشاف دفعة من الروابط",
+  previewLoading: "جاري قراءة تفاصيل الرابط",
+  previewPlaceholderTitle: "معاينة جاهزة قبل البدء",
+  previewPlaylistChoice: "هذا الفيديو ضمن قائمة تشغيل. ماذا تريد أن تنزل؟",
+  previewSingleVideo: "هذا الفيديو فقط",
+  previewFullPlaylist: "القائمة كاملة",
+  previewFallbackPrefix: "الجودة المطلوبة غير متاحة، تم اختيار",
+  previewQualitiesLabel: "الجودات المتاحة",
+  previewUnknownDuration: "مدة غير محددة",
+  previewItemsLabel: "عناصر",
+  qualityBestLabel: "الأفضل",
+  summaryBarTitle: "ملخص ما سيتم حفظه",
+  summaryEffectiveFormat: "الصيغة والجودة",
+  summaryAudioSubs: "الصوت والترجمة",
+  summaryAudioSubsDefault: "افتراضي (بدون ترجمة إضافية)",
+  summaryDestination: "مجلد الحفظ",
+  formatMp4: "فيديو MP4",
+  formatMp3: "صوت MP3",
+  quickFoldersLabel: "مجلدات سريعة",
+  pinnedLabel: "مثبت",
+  recentLabel: "أخير",
+  btnPinFolder: "تثبيت المجلد الحالي",
+  btnUnpinFolder: "إلغاء تثبيت المجلد",
+  destLabel: "مجلد الحفظ",
+  destPlaceholder: "اختر مجلد الحفظ",
+  btnBrowse: "استعراض",
+  btnStartDownload: "ابدأ التنزيل",
+  advancedOptions: "خيارات متقدمة",
   conflictLabel: "عند وجود الملف",
   conflictRename: "إعادة تسمية",
   conflictSkip: "تخطي",
   conflictOverwrite: "استبدال",
-  conflictAsk: "سؤال المستخدم",
+  conflictAsk: "اسألني",
   useArchiveLabel: "تفعيل أرشيف منع التكرار",
-  destLabel: "مجلد الحفظ",
-  destPlaceholder: "اختر مجلد الحفظ",
-  btnBrowse: "استعراض",
-  btnStart: "إضافة للطابور",
-  sectionQueue: "الطابور والملخص الحقيقي",
+  filenameTemplateLabel: "قالب اسم الملف",
+  postQueueActionLabel: "بعد انتهاء الطابور",
+  powerNone: "لا شيء",
+  powerExit: "إغلاق التطبيق",
+  powerSleep: "وضع السكون",
+  powerShutdown: "إيقاف التشغيل",
+  batchGroupLabel: "دفعة",
+  queueTitle: "الطابور",
   overallProgress: "التقدم الإجمالي",
-  queueEmpty: "لا توجد مهام في الطابور حاليا.",
+  queueEmptyTitle: "الطابور فارغ",
+  queueEmptyBody: "أضف رابطا من تبويب التنزيل ليظهر هنا مع تقدم حقيقي موثق.",
+  queueEmptyCta: "الانتقال إلى التنزيل",
   summaryTotal: "الإجمالي",
   summaryActive: "نشط",
   summaryQueued: "بالانتظار",
@@ -204,117 +295,136 @@ const AR: LocaleStrings = {
   btnPause: "إيقاف مؤقت",
   btnResume: "استئناف",
   btnCancel: "إلغاء",
-  btnRetry: "إعادة المحاولة",
-  btnMoveUp: "أعلى",
-  btnMoveDown: "أسفل",
+  btnRetry: "إعادة",
+  btnMoveUp: "رفع للأعلى",
+  btnMoveDown: "خفض للأسفل",
   btnRemove: "إزالة",
   btnPauseAll: "إيقاف الكل",
   btnResumeAll: "استئناف الكل",
   btnCancelAll: "إلغاء الكل",
   btnRetryFailedOnly: "إعادة الفاشل فقط",
   btnClearFinished: "مسح المكتمل",
-  conflictPromptTitle: "تعارض في اسم الملف",
-  conflictExisting: "الملف الموجود:",
-  conflictSuggested: "الاسم البديل المقترح:",
-  conflictBtnRename: "حفظ بالاسم البديل",
-  conflictBtnOverwrite: "استبدال الموجود",
-  conflictBtnSkip: "تخطي",
-  powerBlockedTitle: "تم إلغاء إجراء الطاقة بعد الطابور:",
-  powerBlockedReason: "وجود عناصر فاشلة أو ملغاة",
-  powerExecutedTitle: "حالة إجراء الطاقة بعد الطابور:",
+  traySavedTitle: "تم التحقق والحفظ على القرص",
+  traySavedBatchTitle: "اكتملت الدفعة وتم التحقق من الملفات",
+  traySavingTitle: "جاري التحقق والنقل الآمن",
   speedLabel: "السرعة",
   etaLabel: "المتبقي",
   sizeLabel: "الحجم",
   pagePrev: "السابق",
   pageNext: "التالي",
   pageLabel: "صفحة",
-  sectionLibrary: "مكتبة التنزيلات",
-  librarySearchPlaceholder: "بحث بالعنوان أو الرابط أو المسار",
+  conflictModalTitle: "تعارض في اسم الملف",
+  conflictExisting: "الملف الموجود",
+  conflictSuggested: "الاسم البديل",
+  conflictApplyAll: "تطبيق هذا الاختيار على باقي العناصر",
+  conflictBtnRename: "حفظ بالاسم البديل",
+  conflictBtnOverwrite: "استبدال الموجود",
+  conflictBtnSkip: "تخطي",
+  deleteModalTitle: "حذف الملف من القرص",
+  deleteModalBody: "سيتم حذف الملف نهائيا من القرص مع إزالة سجله من المكتبة.",
+  deleteModalConfirm: "حذف نهائيا",
+  deleteModalCancel: "إلغاء",
+  libraryTitle: "المكتبة",
+  librarySearchPlaceholder: "ابحث بالعنوان أو الرابط أو المسار",
   filterAll: "الكل",
   filterVideo: "فيديو",
   filterAudio: "صوت",
   filterMissing: "مفقود",
-  libraryEmpty: "لا توجد عناصر مطابقة في المكتبة.",
+  libraryEmptyTitle: "لا توجد ملفات مطابقة",
+  libraryEmptyBody: "ستظهر هنا فقط الملفات التي اجتازت التحقق على القرص.",
   badgePresent: "موجود",
   badgeMissing: "مفقود على القرص",
   btnOpenFile: "فتح الملف",
   btnOpenFolder: "فتح المجلد",
   btnRedownload: "إعادة التنزيل",
   btnRemoveRecord: "إزالة من المكتبة",
-  btnDeleteFile: "حذف الملف من القرص",
-  btnConfirmDelete: "تأكيد الحذف",
-  btnKeepFile: "تراجع",
-  sectionSettings: "إعدادات الطابور والأمان",
+  btnDeleteFile: "حذف الملف",
+  settingsTitle: "الإعدادات",
+  groupAppearance: "المظهر والحركة",
+  trueBlackLabel: "أسود حقيقي في الوضع الداكن (#000000)",
+  pureWhiteLabel: "أبيض نقي في الوضع الفاتح (#FFFFFF)",
+  reducedMotionLabel: "تقليل الحركة",
+  groupDownloads: "التنزيلات والمسارات",
+  defaultQualityLabel: "الجودة الافتراضية",
   concurrentLabel: "التنزيلات المتزامنة (1 إلى 4)",
   rateLimitLabel: "حد السرعة الإجمالي (KB/s، 0 = بلا حد)",
-  postQueueActionLabel: "الإجراء بعد انتهاء الطابور",
-  powerNone: "لا شيء",
-  powerExit: "إغلاق التطبيق",
-  powerSleep: "وضع السكون",
-  powerShutdown: "إيقاف التشغيل",
-  allowPowerOnFailLabel: "السماح بإجراء الطاقة حتى مع وجود فشل أو إلغاء",
-  proxyLabel: "رابط البروكسي (مشفر DPAPI، كتابة فقط)",
+  autoCleanLabel: "تنظيف ملفات التجهيز تلقائيا",
+  allowPowerOnFailLabel: "السماح بإجراء الطاقة رغم الفشل أو الإلغاء",
+  groupNetwork: "الشبكة والأمان",
+  proxyLabel: "رابط البروكسي (DPAPI، كتابة فقط)",
   proxyConfigured: "محفوظ ومشفر",
   proxyNotConfigured: "غير مضبوط",
   proxyPlaceholder: "http://127.0.0.1:8080",
+  socketTimeoutLabel: "مهلة الاتصال (ثانية)",
+  retriesLabel: "عدد المحاولات",
   btnSaveSettings: "حفظ الإعدادات",
   btnClearProxy: "مسح البروكسي",
   settingsSaved: "تم حفظ الإعدادات.",
-  sectionBackup: "النسخ الاحتياطي الذري والاستعادة",
-  backupPathLabel: "مسار ملف النسخة الاحتياطية (ZIP)",
-  btnExportBackup: "تصدير نسخة احتياطية",
-  btnImportBackup: "استيراد نسخة احتياطية",
-  backupExported: "تم تصدير النسخة الاحتياطية مع حذف بيانات البروكسي.",
-  backupImported: "تم استيراد النسخة الاحتياطية بنجاح.",
-  sectionArchive: "أرشيف منع التكرار",
-  archiveCountLabel: "عدد السجلات",
+  groupData: "البيانات والنسخ الاحتياطي والترحيل",
+  backupPathLabel: "مسار النسخة الاحتياطية (ZIP)",
+  btnExportBackup: "تصدير نسخة",
+  btnImportBackup: "استيراد نسخة",
+  backupExported: "تم تصدير النسخة مع حذف بيانات البروكسي.",
+  backupImported: "تم استيراد النسخة الاحتياطية.",
+  archiveTitle: "أرشيف منع التكرار",
   archiveEmpty: "الأرشيف فارغ.",
   btnClearArchive: "تفريغ الأرشيف",
-  btnRemoveArchiveEntry: "حذف",
-  sectionMigration: "الترحيل الاختياري غير التدميري من BYload",
+  btnDeleteShort: "حذف",
+  migrationTitle: "ترحيل اختياري من BYload",
   migrationSourceLabel: "مجلد بيانات BYload القديم",
-  migrationSourcePlaceholder: "مسار مجلد بيانات BYload القديم (اختياري)",
+  migrationSourcePlaceholder: "مسار مجلد BYload القديم",
   btnDetectLegacy: "اكتشاف",
   btnPreviewMigration: "معاينة",
-  btnRunMigration: "تنفيذ الترحيل",
-  btnRollbackMigration: "التراجع عن الترحيل",
-  migrationNoData: "لم يتم العثور على مجلد بيانات قديم في هذا المسار.",
-  migrationDetected: "تم اكتشاف بيانات BYload قديمة.",
+  btnRunMigration: "ترحيل",
+  btnRollbackMigration: "تراجع",
+  migrationNoData: "لم يتم العثور على مجلد بيانات قديم.",
+  migrationDetected: "تم اكتشاف بيانات BYload.",
   migrationPreviewReady: "المعاينة جاهزة.",
-  migrationDone: "تم الترحيل بنجاح دون تعديل المجلد القديم.",
+  migrationDone: "تم الترحيل دون تعديل المجلد القديم.",
   migrationRolledBack: "تم التراجع واستعادة الحالة السابقة.",
-  sectionErrorLog: "سجل الأخطاء المنقح",
-  btnRefreshLog: "تحديث السجل",
+  migrationQueueCount: "الطابور",
+  migrationHistoryCount: "المكتبة",
+  migrationArchiveCount: "الأرشيف",
+  migrationProxyEncrypted: "بروكسي DPAPI (موجود / قابل للفك)",
+  migrationPausedReset: "عناصر حولت لمتوقف مؤقت",
+  migrationOrphansCleared: "آباء يتامى منظفون",
+  yesLabel: "نعم",
+  noLabel: "لا",
+  errorLogTitle: "سجل الأخطاء المنقح",
+  btnRefreshLog: "تحديث",
   logEmpty: "لا توجد أخطاء مسجلة.",
-  sectionEngine: "حالة المحرك والبيئة",
+  engineTitle: "المحرك والبيئة",
   dataDirLabel: "مجلد البيانات",
   webview2Label: "WebView2",
-  toolAvailable: "متوفر",
+  toolAvailable: "جاهز",
   toolMissing: "غير موجود",
-  quickjsCheckLabel: "ربط QuickJS مع yt-dlp",
-  quickjsOk: "متوافق",
+  quickjsLabel: "QuickJS مع yt-dlp",
+  quickjsOk: "متحقق",
   quickjsFail: "غير متحقق",
-  notifFinished: "اكتمل التنزيل وتم التحقق منه ونقله باسم نظيف.",
-  notifError: "فشل التنزيل ولم تتم إضافته للمكتبة.",
+  powerBlockedTitle: "تم إلغاء إجراء الطاقة:",
+  powerBlockedReason: "وجود عناصر فاشلة أو ملغاة",
+  powerExecutedTitle: "حالة إجراء الطاقة:",
+  notifFinished: "تم التحقق والحفظ بنجاح.",
+  notifError: "فشل التنزيل ولم يضف للمكتبة.",
   notifCancelled: "تم إلغاء المهمة وتنظيف ملفات التجهيز.",
   notifPaused: "تم إيقاف المهمة مؤقتا.",
-  notifSkipped: "تم تخطي الملف لوجوده مسبقا.",
-  notifSkippedArchive: "تم التخطي لأنه مسجل في أرشيف منع التكرار.",
+  notifSkipped: "تم التخطي لوجود الملف مسبقا.",
+  notifSkippedArchive: "تم التخطي لأنه مسجل في الأرشيف.",
   notifOpened: "تم فتح الملف من المكتبة.",
   notifFolderSelected: "تم فتح المجلد وتحديد الملف.",
-  notifFolderOnly: "الملف مفقود: تم فتح المجلد الحاوي فقط.",
+  notifFolderOnly: "الملف مفقود: تم فتح المجلد الحاوي.",
   notifQueueCompleted: "اكتمل الطابور.",
   notifQueuePartial: "انتهى الطابور بفشل جزئي.",
-  notifQueueFailed: "انتهى الطابور بالفشل.",
+  notifQueueFailed: "انتهى الطابور بأخطاء.",
   notifQueueCancelled: "تم إلغاء الطابور.",
-  notifConflictRequired: "يوجد تعارض اسم ملف يتطلب قرارك.",
+  notifConflictRequired: "يلزم اختيار إجراء لتعارض اسم الملف.",
   errorPrefix: "خطأ",
   statusQueued: "بالانتظار",
   statusExtracting: "جاري الاستخراج",
   statusDownloading: "جاري التنزيل",
   statusProcessing: "جاري المعالجة",
   statusVerifying: "جاري التحقق",
-  statusFinished: "مكتمل وموثق",
+  statusFinished: "محفوظ وموثق",
   statusPartialFailure: "فشل جزئي",
   statusSkipped: "متخطى",
   statusSkippedArchive: "متخطى (أرشيف)",
@@ -323,39 +433,75 @@ const AR: LocaleStrings = {
   statusError: "فاشل",
   unitUnknown: "--",
   bytesPerSec: "/ث",
-  ariaStatusRegion: "إشعارات الحالة",
+  closeLabel: "إغلاق",
 };
 
 const EN: LocaleStrings = {
   appName: "ReelFinch",
-  subtitle: "Queue Engine, Library, Atomic Backup & Migration",
-  langToggleLabel: "Language",
+  tagline: "Calm media utility",
+  navLabel: "Main navigation",
+  navDownload: "Download",
+  navQueue: "Queue",
+  navLibrary: "Library",
+  navSettings: "Settings",
+  themeLabel: "Theme",
+  themeSystem: "System",
+  themeDark: "Dark",
+  themeLight: "Light",
+  langLabel: "Language",
   langArabic: "العربية",
   langEnglish: "English",
-  tabQueue: "Queue",
-  tabLibrary: "Library",
-  tabData: "Data & Migration",
-  sectionDownload: "Add Download",
-  urlLabel: "Media URL (or one URL per line for a batch group)",
-  urlPlaceholder: "http://127.0.0.1:8080/sample.mp4",
-  batchHint: "Multiple URLs create a parent/child batch group with truthful aggregate counts.",
-  batchGroupLabel: "Batch",
-  formatLabel: "Format",
-  formatMp4: "Video (MP4)",
-  formatMp3: "Audio (MP3)",
-  conflictLabel: "If File Exists",
+  downloadTitle: "Download Media",
+  downloadLead: "Paste a video URL, playlist, or multiple URLs (one per line).",
+  urlLabel: "Media URL",
+  urlPlaceholder: "https://example.com/watch?v=... or direct media link",
+  btnInspect: "Preview",
+  batchDetectedLabel: "Batch URLs detected",
+  previewLoading: "Inspecting link metadata",
+  previewPlaceholderTitle: "Live preview before you start",
+  previewPlaylistChoice: "This video is part of a playlist. Choose scope:",
+  previewSingleVideo: "This video only",
+  previewFullPlaylist: "Full playlist",
+  previewFallbackPrefix: "Requested quality unavailable; selected",
+  previewQualitiesLabel: "Available qualities",
+  previewUnknownDuration: "Unknown duration",
+  previewItemsLabel: "items",
+  qualityBestLabel: "Best",
+  summaryBarTitle: "Ready to save",
+  summaryEffectiveFormat: "Format and quality",
+  summaryAudioSubs: "Audio and subtitles",
+  summaryAudioSubsDefault: "Default (no extra subtitles)",
+  summaryDestination: "Destination",
+  formatMp4: "Video MP4",
+  formatMp3: "Audio MP3",
+  quickFoldersLabel: "Quick folders",
+  pinnedLabel: "Pinned",
+  recentLabel: "Recent",
+  btnPinFolder: "Pin current folder",
+  btnUnpinFolder: "Unpin folder",
+  destLabel: "Destination folder",
+  destPlaceholder: "Choose destination folder",
+  btnBrowse: "Browse",
+  btnStartDownload: "Start Download",
+  advancedOptions: "Advanced options",
+  conflictLabel: "If file exists",
   conflictRename: "Rename",
   conflictSkip: "Skip",
   conflictOverwrite: "Overwrite",
   conflictAsk: "Ask",
   useArchiveLabel: "Use deduplication archive",
-  destLabel: "Destination Folder",
-  destPlaceholder: "Choose destination folder",
-  btnBrowse: "Browse",
-  btnStart: "Enqueue",
-  sectionQueue: "Queue & Truthful Summary",
-  overallProgress: "Overall Progress",
-  queueEmpty: "No tasks in the queue.",
+  filenameTemplateLabel: "Filename template",
+  postQueueActionLabel: "After queue completes",
+  powerNone: "None",
+  powerExit: "Exit app",
+  powerSleep: "Sleep",
+  powerShutdown: "Shutdown",
+  batchGroupLabel: "Batch",
+  queueTitle: "Queue",
+  overallProgress: "Overall progress",
+  queueEmptyTitle: "Queue is quiet",
+  queueEmptyBody: "Add a link from Download to track live verified progress here.",
+  queueEmptyCta: "Go to Download",
   summaryTotal: "Total",
   summaryActive: "Active",
   summaryQueued: "Queued",
@@ -368,116 +514,135 @@ const EN: LocaleStrings = {
   btnResume: "Resume",
   btnCancel: "Cancel",
   btnRetry: "Retry",
-  btnMoveUp: "Up",
-  btnMoveDown: "Down",
+  btnMoveUp: "Move up",
+  btnMoveDown: "Move down",
   btnRemove: "Remove",
-  btnPauseAll: "Pause All",
-  btnResumeAll: "Resume All",
-  btnCancelAll: "Cancel All",
-  btnRetryFailedOnly: "Retry Failed Only",
-  btnClearFinished: "Clear Finished",
-  conflictPromptTitle: "Filename Conflict",
-  conflictExisting: "Existing file:",
-  conflictSuggested: "Suggested rename:",
-  conflictBtnRename: "Save Renamed",
-  conflictBtnOverwrite: "Overwrite Existing",
-  conflictBtnSkip: "Skip",
-  powerBlockedTitle: "Post-queue power action blocked:",
-  powerBlockedReason: "incomplete items (failed or cancelled)",
-  powerExecutedTitle: "Post-queue power action status:",
+  btnPauseAll: "Pause all",
+  btnResumeAll: "Resume all",
+  btnCancelAll: "Cancel all",
+  btnRetryFailedOnly: "Retry failed only",
+  btnClearFinished: "Clear finished",
+  traySavedTitle: "Verified and saved to disk",
+  traySavedBatchTitle: "Batch finished and verified",
+  traySavingTitle: "Verifying and committing file",
   speedLabel: "Speed",
   etaLabel: "ETA",
   sizeLabel: "Size",
   pagePrev: "Prev",
   pageNext: "Next",
   pageLabel: "Page",
-  sectionLibrary: "Downloads Library",
-  librarySearchPlaceholder: "Search title, URL, or file path",
+  conflictModalTitle: "Filename conflict",
+  conflictExisting: "Existing file",
+  conflictSuggested: "Suggested rename",
+  conflictApplyAll: "Apply this choice to remaining items",
+  conflictBtnRename: "Save renamed",
+  conflictBtnOverwrite: "Overwrite existing",
+  conflictBtnSkip: "Skip",
+  deleteModalTitle: "Delete file from disk",
+  deleteModalBody: "This permanently removes the file from disk and clears its library record.",
+  deleteModalConfirm: "Delete permanently",
+  deleteModalCancel: "Cancel",
+  libraryTitle: "Library",
+  librarySearchPlaceholder: "Search title, URL, or path",
   filterAll: "All",
   filterVideo: "Video",
   filterAudio: "Audio",
   filterMissing: "Missing",
-  libraryEmpty: "No matching library entries.",
+  libraryEmptyTitle: "No matching files",
+  libraryEmptyBody: "Only downloads that pass disk and media verification appear here.",
   badgePresent: "Present",
   badgeMissing: "Missing on disk",
-  btnOpenFile: "Open File",
-  btnOpenFolder: "Open Folder",
+  btnOpenFile: "Open file",
+  btnOpenFolder: "Open folder",
   btnRedownload: "Re-download",
-  btnRemoveRecord: "Remove from Library",
-  btnDeleteFile: "Delete File",
-  btnConfirmDelete: "Confirm Delete",
-  btnKeepFile: "Cancel",
-  sectionSettings: "Queue & Security Settings",
-  concurrentLabel: "Concurrent Downloads (1 to 4)",
-  rateLimitLabel: "Global Rate Limit (KB/s, 0 = unlimited)",
-  postQueueActionLabel: "Post-Queue Action",
-  powerNone: "None",
-  powerExit: "Exit App",
-  powerSleep: "Sleep",
-  powerShutdown: "Shutdown",
-  allowPowerOnFailLabel: "Allow power action even when items fail or cancel",
+  btnRemoveRecord: "Remove from library",
+  btnDeleteFile: "Delete file",
+  settingsTitle: "Settings",
+  groupAppearance: "Appearance and motion",
+  trueBlackLabel: "True black canvas in dark mode (#000000)",
+  pureWhiteLabel: "Pure white canvas in light mode (#FFFFFF)",
+  reducedMotionLabel: "Reduce motion",
+  groupDownloads: "Downloads and paths",
+  defaultQualityLabel: "Default quality",
+  concurrentLabel: "Concurrent downloads (1 to 4)",
+  rateLimitLabel: "Global rate limit (KB/s, 0 = unlimited)",
+  autoCleanLabel: "Auto-clean staging files",
+  allowPowerOnFailLabel: "Allow power action even on failure or cancel",
+  groupNetwork: "Network and security",
   proxyLabel: "Proxy URL (DPAPI encrypted, write-only)",
-  proxyConfigured: "Configured (encrypted)",
+  proxyConfigured: "Saved (encrypted)",
   proxyNotConfigured: "Not configured",
   proxyPlaceholder: "http://127.0.0.1:8080",
-  btnSaveSettings: "Save Settings",
-  btnClearProxy: "Clear Proxy",
+  socketTimeoutLabel: "Socket timeout (seconds)",
+  retriesLabel: "Retry count",
+  btnSaveSettings: "Save settings",
+  btnClearProxy: "Clear proxy",
   settingsSaved: "Settings saved.",
-  sectionBackup: "Atomic Backup & Restore",
-  backupPathLabel: "Backup ZIP Path",
-  btnExportBackup: "Export Backup",
-  btnImportBackup: "Import Backup",
+  groupData: "Data, backup, and migration",
+  backupPathLabel: "Backup ZIP path",
+  btnExportBackup: "Export backup",
+  btnImportBackup: "Import backup",
   backupExported: "Backup exported with proxy credentials stripped.",
   backupImported: "Backup imported transactionally.",
-  sectionArchive: "Deduplication Archive",
-  archiveCountLabel: "Entries",
+  archiveTitle: "Deduplication archive",
   archiveEmpty: "Archive is empty.",
-  btnClearArchive: "Clear Archive",
-  btnRemoveArchiveEntry: "Delete",
-  sectionMigration: "Optional Non-Destructive BYload Migration",
-  migrationSourceLabel: "Legacy BYload Data Directory",
+  btnClearArchive: "Clear archive",
+  btnDeleteShort: "Delete",
+  migrationTitle: "Optional BYload migration",
+  migrationSourceLabel: "Legacy BYload folder",
   migrationSourcePlaceholder: "Optional legacy BYload folder path",
   btnDetectLegacy: "Detect",
   btnPreviewMigration: "Preview",
   btnRunMigration: "Migrate",
-  btnRollbackMigration: "Rollback Migration",
-  migrationNoData: "No legacy data folder found at that path.",
+  btnRollbackMigration: "Rollback",
+  migrationNoData: "No legacy data folder found.",
   migrationDetected: "Legacy BYload data detected.",
   migrationPreviewReady: "Preview ready.",
-  migrationDone: "Migration completed without modifying the legacy folder.",
-  migrationRolledBack: "Rollback restored the prior ReelFinch state.",
-  sectionErrorLog: "Sanitized Error Log",
-  btnRefreshLog: "Refresh Log",
+  migrationDone: "Migrated without modifying legacy folder.",
+  migrationRolledBack: "Rolled back to prior state.",
+  migrationQueueCount: "Queue",
+  migrationHistoryCount: "History",
+  migrationArchiveCount: "Archive",
+  migrationProxyEncrypted: "DPAPI proxy (present / decryptable)",
+  migrationPausedReset: "Active reset to paused",
+  migrationOrphansCleared: "Orphan parents cleared",
+  yesLabel: "Yes",
+  noLabel: "No",
+  errorLogTitle: "Sanitized error log",
+  btnRefreshLog: "Refresh",
   logEmpty: "No errors logged.",
-  sectionEngine: "Engine & Environment Status",
-  dataDirLabel: "Data Directory",
+  engineTitle: "Engine and environment",
+  dataDirLabel: "Data directory",
   webview2Label: "WebView2",
   toolAvailable: "Ready",
   toolMissing: "Missing",
-  quickjsCheckLabel: "QuickJS with yt-dlp",
-  quickjsOk: "Recognized",
+  quickjsLabel: "QuickJS with yt-dlp",
+  quickjsOk: "Verified",
   quickjsFail: "Not verified",
-  notifFinished: "Download verified and committed with clean filename.",
+  powerBlockedTitle: "Power action skipped:",
+  powerBlockedReason: "incomplete items (failed or cancelled)",
+  powerExecutedTitle: "Power action status:",
+  notifFinished: "Verified and saved to disk.",
   notifError: "Download failed and was not added to library.",
   notifCancelled: "Task cancelled and staging files cleaned.",
   notifPaused: "Task paused.",
-  notifSkipped: "File already exists and was skipped.",
-  notifSkippedArchive: "Skipped because it is already recorded in archive.",
+  notifSkipped: "Skipped because file already exists.",
+  notifSkippedArchive: "Skipped because item is in archive.",
   notifOpened: "Opened file from library.",
   notifFolderSelected: "Opened folder and selected file.",
-  notifFolderOnly: "File is missing: opened containing folder.",
+  notifFolderOnly: "File missing: opened containing folder.",
   notifQueueCompleted: "Queue completed.",
   notifQueuePartial: "Queue finished with partial failures.",
   notifQueueFailed: "Queue finished with errors.",
   notifQueueCancelled: "Queue cancelled.",
-  notifConflictRequired: "Filename conflict requires your choice.",
+  notifConflictRequired: "Filename conflict needs your decision.",
   errorPrefix: "Error",
   statusQueued: "Queued",
   statusExtracting: "Extracting",
   statusDownloading: "Downloading",
   statusProcessing: "Processing",
   statusVerifying: "Verifying",
-  statusFinished: "Verified",
+  statusFinished: "Saved",
   statusPartialFailure: "Partial failure",
   statusSkipped: "Skipped",
   statusSkippedArchive: "Skipped (archive)",
@@ -486,7 +651,7 @@ const EN: LocaleStrings = {
   statusError: "Failed",
   unitUnknown: "--",
   bytesPerSec: "/s",
-  ariaStatusRegion: "Status notifications",
+  closeLabel: "Close",
 };
 
 export const LOCALES: Record<Language, LocaleStrings> = { ar: AR, en: EN };

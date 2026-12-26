@@ -152,6 +152,11 @@ impl AppStore {
             retries_count: p.retries_count.clamp(0, 20),
             filename_template: p.filename_template.clone(),
             theme_mode: p.theme_mode.clone(),
+            dark_true_black: p.dark_true_black,
+            light_pure_white: p.light_pure_white,
+            reduced_motion: p.reduced_motion,
+            pinned_folders: p.pinned_folders.clone(),
+            recent_folders: p.recent_folders.clone(),
             use_download_archive: p.use_download_archive,
             post_queue_action: p.post_queue_action,
             allow_power_action_on_failure: p.allow_power_action_on_failure,
@@ -226,6 +231,21 @@ impl AppStore {
             if matches!(low.as_str(), "system" | "dark" | "light") {
                 current.theme_mode = low;
             }
+        }
+        if let Some(v) = patch.dark_true_black {
+            current.dark_true_black = v;
+        }
+        if let Some(v) = patch.light_pure_white {
+            current.light_pure_white = v;
+        }
+        if let Some(v) = patch.reduced_motion {
+            current.reduced_motion = v;
+        }
+        if let Some(pf) = patch.pinned_folders {
+            current.pinned_folders = dedup_paths(pf, 6);
+        }
+        if let Some(rf) = patch.recent_folders {
+            current.recent_folders = dedup_paths(rf, 6);
         }
         if let Some(ua) = patch.use_download_archive {
             current.use_download_archive = ua;
@@ -666,6 +686,11 @@ pub fn default_persisted_settings() -> PersistedSettings {
         retries_count: 5,
         filename_template: "{title}".to_string(),
         theme_mode: "system".to_string(),
+        dark_true_black: false,
+        light_pure_white: false,
+        reduced_motion: false,
+        pinned_folders: Vec::new(),
+        recent_folders: Vec::new(),
         use_download_archive: false,
         post_queue_action: PostQueueAction::None,
         allow_power_action_on_failure: false,
@@ -692,6 +717,31 @@ fn normalize_persisted_settings(s: &mut PersistedSettings, fallback_dir: &str) {
     } else {
         "system".to_string()
     };
+    s.pinned_folders = dedup_paths(std::mem::take(&mut s.pinned_folders), 6);
+    s.recent_folders = dedup_paths(std::mem::take(&mut s.recent_folders), 6);
+}
+
+fn dedup_paths(input: Vec<String>, limit: usize) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for p in input {
+        let trimmed = p.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let key = if cfg!(windows) {
+            trimmed.to_lowercase()
+        } else {
+            trimmed.to_string()
+        };
+        if seen.insert(key) {
+            out.push(trimmed.to_string());
+            if out.len() >= limit {
+                break;
+            }
+        }
+    }
+    out
 }
 
 fn backup_corrupt(path: &Path) {

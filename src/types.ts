@@ -1,5 +1,7 @@
 export type Language = "ar" | "en";
 
+export type ThemeMode = "system" | "dark" | "light";
+
 export type DownloadFormat = "mp4" | "mp3";
 
 export type ConflictPolicy = "rename" | "skip" | "overwrite" | "ask";
@@ -52,6 +54,7 @@ export interface TaskRecord {
   child_summary: QueueSummary | null;
   use_archive: boolean;
   conflict_policy: ConflictPolicy;
+  quality_override?: string | null;
   updated_at_ms: number;
 }
 
@@ -119,10 +122,46 @@ export interface AppSettings {
   socket_timeout: number;
   retries_count: number;
   filename_template: string;
-  theme_mode: string;
+  theme_mode: ThemeMode;
+  dark_true_black: boolean;
+  light_pure_white: boolean;
+  reduced_motion: boolean;
+  pinned_folders: string[];
+  recent_folders: string[];
   use_download_archive: boolean;
   post_queue_action: PostQueueAction;
   allow_power_action_on_failure: boolean;
+}
+
+export interface ThemeState {
+  system_prefers_dark: boolean;
+  resolved_dark: boolean;
+}
+
+export interface MediaQualityOption {
+  id: string;
+  label: string;
+  height: number | null;
+  ext: string;
+  filesize_approx: number | null;
+  is_audio_only: boolean;
+}
+
+export interface MediaPreview {
+  request_id: number;
+  url: string;
+  title: string;
+  uploader: string | null;
+  duration_secs: number | null;
+  thumbnail_url: string | null;
+  is_playlist: boolean;
+  is_video_in_playlist: boolean;
+  playlist_count: number | null;
+  playlist_title: string | null;
+  available_qualities: MediaQualityOption[];
+  preferred_quality_available: boolean;
+  effective_quality: string;
+  fallback_notice: string | null;
 }
 
 export interface EngineToolInfo {

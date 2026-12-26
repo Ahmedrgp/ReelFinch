@@ -127,6 +127,8 @@ pub struct TaskRecord {
     pub use_archive: bool,
     #[serde(default)]
     pub conflict_policy: ConflictPolicy,
+    #[serde(default)]
+    pub quality_override: Option<String>,
     pub updated_at_ms: u64,
 }
 
@@ -219,6 +221,16 @@ pub struct PersistedSettings {
     #[serde(default = "default_theme_mode")]
     pub theme_mode: String,
     #[serde(default)]
+    pub dark_true_black: bool,
+    #[serde(default)]
+    pub light_pure_white: bool,
+    #[serde(default)]
+    pub reduced_motion: bool,
+    #[serde(default)]
+    pub pinned_folders: Vec<String>,
+    #[serde(default)]
+    pub recent_folders: Vec<String>,
+    #[serde(default)]
     pub use_download_archive: bool,
     #[serde(default)]
     pub post_queue_action: PostQueueAction,
@@ -243,6 +255,11 @@ pub struct AppSettings {
     pub retries_count: u32,
     pub filename_template: String,
     pub theme_mode: String,
+    pub dark_true_black: bool,
+    pub light_pure_white: bool,
+    pub reduced_motion: bool,
+    pub pinned_folders: Vec<String>,
+    pub recent_folders: Vec<String>,
     pub use_download_archive: bool,
     pub post_queue_action: PostQueueAction,
     pub allow_power_action_on_failure: bool,
@@ -263,6 +280,11 @@ pub struct SettingsPatch {
     pub retries_count: Option<u32>,
     pub filename_template: Option<String>,
     pub theme_mode: Option<String>,
+    pub dark_true_black: Option<bool>,
+    pub light_pure_white: Option<bool>,
+    pub reduced_motion: Option<bool>,
+    pub pinned_folders: Option<Vec<String>>,
+    pub recent_folders: Option<Vec<String>>,
     pub use_download_archive: Option<bool>,
     pub post_queue_action: Option<PostQueueAction>,
     pub allow_power_action_on_failure: Option<bool>,
@@ -379,4 +401,38 @@ pub struct LegacyMigrationResult {
 pub struct MigrationRollbackResult {
     pub restored: bool,
     pub restored_files: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MediaQualityOption {
+    pub id: String,
+    pub label: String,
+    pub height: Option<u32>,
+    pub ext: String,
+    pub filesize_approx: Option<u64>,
+    pub is_audio_only: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MediaPreview {
+    pub request_id: u64,
+    pub url: String,
+    pub title: String,
+    pub uploader: Option<String>,
+    pub duration_secs: Option<f64>,
+    pub thumbnail_url: Option<String>,
+    pub is_playlist: bool,
+    pub is_video_in_playlist: bool,
+    pub playlist_count: Option<usize>,
+    pub playlist_title: Option<String>,
+    pub available_qualities: Vec<MediaQualityOption>,
+    pub preferred_quality_available: bool,
+    pub effective_quality: String,
+    pub fallback_notice: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ThemeState {
+    pub system_prefers_dark: bool,
+    pub resolved_dark: bool,
 }

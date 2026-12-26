@@ -29,6 +29,11 @@ Downloaded locally by `scripts/fetch_tools.ps1` with pinned SHA-256 verification
 - **FFmpeg / ffprobe** (`9.1` essentials build by gyan.dev, `ffmpeg.exe`, `ffprobe.exe`) - GPL-3.0-or-later (essentials build includes GPL-licensed components). Source: https://github.com/GyanD/codexffmpeg
 - **QuickJS-ng** (`v0.19.0`, `qjs.exe`) - MIT. Source: https://github.com/quickjs-ng/quickjs
 
+## Bundled Typography (SIL Open Font License 1.1)
+
+- **Cairo** (variable WOFF2, weights 400 to 700, Arabic and Latin subsets) - SIL OFL 1.1. Source: Google Fonts (`src/assets/fonts/Cairo-OFL.txt`).
+- **Plus Jakarta Sans** (variable WOFF2, weights 400 to 700, Latin subset) - SIL OFL 1.1. Source: Google Fonts (`src/assets/fonts/PlusJakartaSans-OFL.txt`).
+
 ## Runtime Platform Dependency
 
 - **Microsoft Edge WebView2 Evergreen Runtime** - Proprietary Microsoft system component (not bundled).

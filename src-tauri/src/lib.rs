@@ -4,8 +4,10 @@ pub mod error;
 pub mod job;
 pub mod migration;
 pub mod models;
+pub mod probe;
 pub mod queue;
 pub mod store;
+pub mod theme;
 pub mod tools;
 pub mod updater;
 pub mod verify;
@@ -15,8 +17,9 @@ use crate::error::AppError;
 use crate::models::{
     AppSettings, ArchiveInfo, BackupExportResult, BackupImportResult, ConflictPolicy,
     ConflictPrompt, DownloadFormat, EngineStatus, HistoryEntry, Language, LegacyDetection,
-    LegacyMigrationPreview, LegacyMigrationResult, LibraryItem, MigrationRollbackResult,
-    NotificationBanner, QueueSnapshot, SettingsPatch, TaskRecord, TaskStatus,
+    LegacyMigrationPreview, LegacyMigrationResult, LibraryItem, MediaPreview,
+    MigrationRollbackResult, NotificationBanner, QueueSnapshot, SettingsPatch, TaskRecord,
+    TaskStatus, ThemeState,
 };
 use crate::queue::{
     allocate_worker_rate_limit_bps, evaluate_power_action, PowerActionExecutor, QueueIndex,
@@ -49,6 +52,7 @@ pub struct AppState {
     pub controls: Arc<Mutex<HashMap<u64, Arc<TaskControl>>>>,
     pub reservation_lock: Arc<Mutex<()>>,
     pub power_executor: Arc<dyn PowerActionExecutor>,
+    pub probe_controller: Arc<probe::ProbeController>,
 }
 
 impl AppState {
@@ -309,6 +313,7 @@ impl SchedulerCtx {
             let run_opts = YtdlpRunOptions {
                 url: &task.url,
                 format: task.format,
+                quality_override: task.quality_override.as_deref(),
                 stage_dir: &stage_dir,
                 tools: &self.tools,
                 rate_limit_bps,
@@ -699,12 +704,116 @@ fn get_settings(state: State<'_, AppState>) -> Result<AppSettings, AppError> {
 #[tauri::command]
 fn update_settings(
     patch: SettingsPatch,
+    app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<AppSettings, AppError> {
     if let Some(ref d) = patch.default_dir {
         let _ = validate_dest_dir(d)?;
     }
-    state.store.update_settings(patch)
+    let updated = state.store.update_settings(patch)?;
+    let theme_state = theme::resolve_theme_state(&updated.theme_mode);
+    apply_main_window_theme(&app, theme_state.resolved_dark);
+    Ok(updated)
+}
+
+#[tauri::command]
+fn get_theme_state(state: State<'_, AppState>) -> Result<ThemeState, AppError> {
+    let settings = state.store.load_settings()?;
+    Ok(theme::resolve_theme_state(&settings.theme_mode))
+}
+
+#[tauri::command]
+fn sync_window_theme(dark: bool, app: AppHandle) -> bool {
+    apply_main_window_theme(&app, dark)
+}
+
+#[cfg(windows)]
+fn apply_main_window_theme(app: &AppHandle, dark: bool) -> bool {
+    if let Some(win) = app.get_webview_window("main") {
+        if let Ok(hwnd) = win.hwnd() {
+            return theme::apply_window_titlebar_theme(hwnd.0 as isize, dark);
+        }
+    }
+    false
+}
+
+#[cfg(not(windows))]
+fn apply_main_window_theme(_app: &AppHandle, _dark: bool) -> bool {
+    false
+}
+
+#[tauri::command]
+async fn probe_media_url(
+    url: String,
+    preferred_quality: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<MediaPreview, AppError> {
+    let tools = Arc::clone(&state.tools);
+    let controller = Arc::clone(&state.probe_controller);
+    let pref = match preferred_quality {
+        Some(q) if !q.trim().is_empty() => q,
+        _ => state
+            .store
+            .load_settings()
+            .map(|s| s.default_quality)
+            .unwrap_or_else(|_| "1080".to_string()),
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        probe::probe_media_url(&url, &pref, &tools, &controller)
+    })
+    .await
+    .map_err(|e| AppError::internal(format!("probe task failed: {e}")))?
+}
+
+#[tauri::command]
+fn cancel_media_probe(state: State<'_, AppState>) {
+    state.probe_controller.cancel_active();
+}
+
+#[tauri::command]
+async fn expand_playlist_urls(
+    url: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<String>, AppError> {
+    let tools = Arc::clone(&state.tools);
+    tauri::async_runtime::spawn_blocking(move || probe::expand_playlist_urls(&url, &tools))
+        .await
+        .map_err(|e| AppError::internal(format!("playlist expand failed: {e}")))?
+}
+
+#[tauri::command]
+fn toggle_pin_folder(dir: String, state: State<'_, AppState>) -> Result<AppSettings, AppError> {
+    let clean = validate_dest_dir(&dir)?.to_string_lossy().to_string();
+    let mut settings = state.store.load_settings()?;
+    let key = clean.to_lowercase();
+    if let Some(pos) = settings
+        .pinned_folders
+        .iter()
+        .position(|p| p.to_lowercase() == key)
+    {
+        settings.pinned_folders.remove(pos);
+    } else {
+        settings.pinned_folders.insert(0, clean);
+        settings.pinned_folders.truncate(6);
+    }
+    state.store.update_settings(SettingsPatch {
+        pinned_folders: Some(settings.pinned_folders),
+        ..Default::default()
+    })
+}
+
+#[tauri::command]
+fn record_recent_folder(dir: String, state: State<'_, AppState>) -> Result<AppSettings, AppError> {
+    let clean = validate_dest_dir(&dir)?.to_string_lossy().to_string();
+    let mut settings = state.store.load_settings()?;
+    let key = clean.to_lowercase();
+    settings.recent_folders.retain(|p| p.to_lowercase() != key);
+    settings.recent_folders.insert(0, clean);
+    settings.recent_folders.truncate(6);
+    state.store.update_settings(SettingsPatch {
+        recent_folders: Some(settings.recent_folders),
+        ..Default::default()
+    })
 }
 
 #[tauri::command]
@@ -791,6 +900,7 @@ fn enqueue_download(
     dest_dir: String,
     conflict_policy: Option<ConflictPolicy>,
     use_archive: Option<bool>,
+    quality_override: Option<String>,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<TaskRecord, AppError> {
@@ -800,6 +910,9 @@ fn enqueue_download(
     let settings = state.store.load_settings()?;
     let cp = conflict_policy.unwrap_or(settings.conflict_policy);
     let arc_flag = use_archive.unwrap_or(settings.use_download_archive);
+    let qual_opt = quality_override
+        .map(|q| q.trim().to_string())
+        .filter(|q| !q.is_empty() && q != "mp3" && q != "best");
     let attempt_id = uuid::Uuid::new_v4().simple().to_string()[..12].to_string();
 
     let rec = {
@@ -829,6 +942,7 @@ fn enqueue_download(
             child_summary: None,
             use_archive: arc_flag,
             conflict_policy: cp,
+            quality_override: qual_opt,
             updated_at_ms: now_ms(),
         };
         q.insert_existing(task.clone());
@@ -851,6 +965,7 @@ fn enqueue_batch_group(
     dest_dir: String,
     conflict_policy: Option<ConflictPolicy>,
     use_archive: Option<bool>,
+    quality_override: Option<String>,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<TaskRecord, AppError> {
@@ -864,6 +979,9 @@ fn enqueue_batch_group(
     let settings = state.store.load_settings()?;
     let cp = conflict_policy.unwrap_or(settings.conflict_policy);
     let arc_flag = use_archive.unwrap_or(settings.use_download_archive);
+    let qual_opt = quality_override
+        .map(|q| q.trim().to_string())
+        .filter(|q| !q.is_empty() && q != "mp3" && q != "best");
     let dest_str = valid_dest.to_string_lossy().to_string();
 
     let parent = {
@@ -873,7 +991,7 @@ fn enqueue_batch_group(
             .map_err(|_| AppError::internal("queue lock poisoned"))?;
         let pid = q.allocate_task_id();
         let group_title = if title.trim().is_empty() {
-            format!("Batch ({} items)", valid_urls.len())
+            format!("Batch ({})", valid_urls.len())
         } else {
             title.trim().to_string()
         };
@@ -898,6 +1016,7 @@ fn enqueue_batch_group(
             child_summary: None,
             use_archive: arc_flag,
             conflict_policy: cp,
+            quality_override: qual_opt.clone(),
             updated_at_ms: now_ms(),
         };
         q.insert_existing(parent_rec);
@@ -925,6 +1044,7 @@ fn enqueue_batch_group(
                 child_summary: None,
                 use_archive: arc_flag,
                 conflict_policy: cp,
+                quality_override: qual_opt.clone(),
                 updated_at_ms: now_ms(),
             });
         }
@@ -1381,94 +1501,136 @@ fn clear_finished(app: AppHandle, state: State<'_, AppState>) -> Result<usize, A
 fn resolve_conflict(
     task_id: u64,
     decision: String,
+    apply_to_remaining: Option<bool>,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<TaskRecord, AppError> {
+    let norm_decision = decision.trim().to_lowercase();
+    let apply_all = apply_to_remaining.unwrap_or(false);
+    let target_ids: Vec<u64> = if apply_all {
+        let q = state
+            .queue
+            .lock()
+            .map_err(|_| AppError::internal("queue lock poisoned"))?;
+        let mut ids: Vec<u64> = q.pending_conflicts().iter().map(|c| c.task_id).collect();
+        if !ids.contains(&task_id) {
+            ids.insert(0, task_id);
+        }
+        ids
+    } else {
+        vec![task_id]
+    };
+
+    if apply_all {
+        let policy = match norm_decision.as_str() {
+            "overwrite" => Some(ConflictPolicy::Overwrite),
+            "skip" => Some(ConflictPolicy::Skip),
+            "rename" => Some(ConflictPolicy::Rename),
+            _ => None,
+        };
+        if let Some(p) = policy {
+            if let Ok(mut q) = state.queue.lock() {
+                let queued_ids: Vec<u64> = q
+                    .tasks()
+                    .iter()
+                    .filter(|t| !t.is_parent && t.status.is_queued_or_active())
+                    .map(|t| t.task_id)
+                    .collect();
+                for qid in queued_ids {
+                    q.update_task(qid, |t| t.conflict_policy = p);
+                }
+            }
+        }
+    }
+
     let ctx = SchedulerCtx::from_state(&app, &state);
     let _res_guard = state
         .reservation_lock
         .lock()
         .map_err(|_| AppError::internal("reservation lock poisoned"))?;
 
-    let (task, prompt) = {
-        let q = state
-            .queue
-            .lock()
-            .map_err(|_| AppError::internal("queue lock poisoned"))?;
-        let t = q
-            .get(task_id)
-            .cloned()
-            .ok_or_else(|| AppError::not_found("Task not found."))?;
-        let p = q
-            .pending_conflicts()
-            .iter()
-            .find(|c| c.task_id == task_id)
-            .cloned()
-            .ok_or_else(|| AppError::not_found("No pending conflict prompt for this task."))?;
-        (t, p)
-    };
+    let mut last_record: Option<TaskRecord> = None;
+    for cur_id in target_ids {
+        let (task, prompt) = {
+            let q = state
+                .queue
+                .lock()
+                .map_err(|_| AppError::internal("queue lock poisoned"))?;
+            let t = q
+                .get(cur_id)
+                .cloned()
+                .ok_or_else(|| AppError::not_found("Task not found."))?;
+            let p = q
+                .pending_conflicts()
+                .iter()
+                .find(|c| c.task_id == cur_id)
+                .cloned()
+                .ok_or_else(|| AppError::not_found("No pending conflict prompt for this task."))?;
+            (t, p)
+        };
 
-    let dest_dir = PathBuf::from(&task.dest_dir);
-    let stage_dir = attempt_stage_dir(&dest_dir, &task.attempt_id);
-    let staged_path = PathBuf::from(task.filepath.clone().unwrap_or_default());
+        let dest_dir = PathBuf::from(&task.dest_dir);
+        let stage_dir = attempt_stage_dir(&dest_dir, &task.attempt_id);
+        let staged_path = PathBuf::from(task.filepath.clone().unwrap_or_default());
 
-    match decision.trim().to_lowercase().as_str() {
-        "skip" => {
-            let _ = fs::remove_dir_all(&stage_dir);
-            let updated = {
-                let mut q = state
-                    .queue
-                    .lock()
-                    .map_err(|_| AppError::internal("queue lock poisoned"))?;
-                q.remove_pending_conflict(task_id);
-                let r = q
-                    .update_task(task_id, |t| {
+        match norm_decision.as_str() {
+            "skip" => {
+                let _ = fs::remove_dir_all(&stage_dir);
+                let updated = {
+                    let mut q = state
+                        .queue
+                        .lock()
+                        .map_err(|_| AppError::internal("queue lock poisoned"))?;
+                    q.remove_pending_conflict(cur_id);
+                    q.update_task(cur_id, |t| {
                         t.status = TaskStatus::Skipped;
                         t.percent = 100.0;
                         t.filepath = Some(prompt.existing_path.clone());
                         t.updated_at_ms = now_ms();
                     })
-                    .ok_or_else(|| AppError::not_found("Task not found."))?;
-                r
-            };
-            state.persist_queue()?;
-            state.emit_queue(&app);
-            ctx.pump();
-            return Ok(updated);
+                    .ok_or_else(|| AppError::not_found("Task not found."))?
+                };
+                last_record = Some(updated);
+            }
+            "rename" | "overwrite" => {
+                let overwrite = norm_decision == "overwrite";
+                let target = if overwrite {
+                    PathBuf::from(&prompt.existing_path)
+                } else {
+                    crate::verify::next_renamed_path(&dest_dir, &prompt.title)
+                };
+                let committed =
+                    commit_staged_file(&staged_path, &dest_dir, &target, overwrite, &stage_dir)?;
+                let display_title = committed
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| prompt.title.clone());
+                let size_bytes = fs::metadata(&committed).map(|m| m.len()).unwrap_or(0);
+                ctx.finalize_verified_history(
+                    &task,
+                    display_title,
+                    committed.to_string_lossy().to_string(),
+                    size_bytes,
+                );
+                last_record = state
+                    .queue
+                    .lock()
+                    .map_err(|_| AppError::internal("queue lock poisoned"))?
+                    .get(cur_id)
+                    .cloned();
+            }
+            other => {
+                return Err(AppError::invalid_input(format!(
+                    "Unsupported conflict decision '{other}'. Use 'rename', 'overwrite', or 'skip'."
+                )));
+            }
         }
-        "rename" | "overwrite" => {
-            let overwrite = decision.eq_ignore_ascii_case("overwrite");
-            let target = if overwrite {
-                PathBuf::from(&prompt.existing_path)
-            } else {
-                crate::verify::next_renamed_path(&dest_dir, &prompt.title)
-            };
-            let committed =
-                commit_staged_file(&staged_path, &dest_dir, &target, overwrite, &stage_dir)?;
-            let display_title = committed
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_else(|| prompt.title.clone());
-            let size_bytes = fs::metadata(&committed).map(|m| m.len()).unwrap_or(0);
-            ctx.finalize_verified_history(
-                &task,
-                display_title,
-                committed.to_string_lossy().to_string(),
-                size_bytes,
-            );
-            ctx.pump();
-            state
-                .queue
-                .lock()
-                .map_err(|_| AppError::internal("queue lock poisoned"))?
-                .get(task_id)
-                .cloned()
-                .ok_or_else(|| AppError::not_found("Task not found."))
-        }
-        other => Err(AppError::invalid_input(format!(
-            "Unsupported conflict decision '{other}'. Use 'rename', 'overwrite', or 'skip'."
-        ))),
     }
+
+    state.persist_queue()?;
+    state.emit_queue(&app);
+    ctx.pump();
+    last_record.ok_or_else(|| AppError::not_found("No conflict task resolved."))
 }
 
 // ---------- Downloads Library Commands ----------
@@ -1572,6 +1734,7 @@ fn redownload_history_entry(
         entry.dest_dir,
         None,
         Some(false),
+        None,
         app,
         state,
     )
@@ -1799,6 +1962,10 @@ pub fn run() {
             return;
         }
     };
+    let initial_theme_dark = store
+        .load_settings()
+        .map(|s| theme::resolve_theme_state(&s.theme_mode).resolved_dark)
+        .unwrap_or(true);
     let (next_id, restored_tasks) = store.load_queue().unwrap_or((1, Vec::new()));
     let state = AppState {
         store,
@@ -1807,14 +1974,26 @@ pub fn run() {
         controls: Arc::new(Mutex::new(HashMap::new())),
         reservation_lock: Arc::new(Mutex::new(())),
         power_executor: Arc::new(SafeHostPowerExecutor),
+        probe_controller: Arc::new(probe::ProbeController::new()),
     };
 
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(state)
+        .setup(move |app| {
+            apply_main_window_theme(app.handle(), initial_theme_dark);
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             get_settings,
             update_settings,
+            get_theme_state,
+            sync_window_theme,
+            probe_media_url,
+            cancel_media_probe,
+            expand_playlist_urls,
+            toggle_pin_folder,
+            record_recent_folder,
             set_language,
             set_default_dir,
             pick_destination_folder,
@@ -1861,6 +2040,7 @@ pub fn run() {
             app.run(|app_handle, event| {
                 if let RunEvent::ExitRequested { .. } | RunEvent::Exit = event {
                     let st = app_handle.state::<AppState>();
+                    st.probe_controller.cancel_active();
                     st.terminate_all_jobs();
                     let _ = st.persist_queue();
                 }
