@@ -152,16 +152,23 @@ try {
     $portSig = $null
     if (-not [string]::IsNullOrWhiteSpace($SignKeyPath) -and (Test-Path $SignKeyPath)) {
         Write-Output "Signing artifacts with Minisign key (outside repository)..."
-        $pwArgs = if (-not [string]::IsNullOrWhiteSpace($SignPassword)) { @("--password", $SignPassword) } else { @("--password", "") }
-        & pnpm tauri signer sign -f $SignKeyPath @pwArgs $instTarget | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "tauri signer sign failed for installer ($LASTEXITCODE)" }
-        $instSigFile = "$instTarget.sig"
-        if (Test-Path $instSigFile) { $instSig = (Get-Content -LiteralPath $instSigFile -Raw).Trim() }
+        $oldPw = $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+        $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = $SignPassword
+        try {
+            & pnpm tauri signer sign -f $SignKeyPath $instTarget | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "tauri signer sign failed for installer ($LASTEXITCODE)" }
+            $instSigFile = "$instTarget.sig"
+            if (Test-Path $instSigFile) { $instSig = (Get-Content -LiteralPath $instSigFile -Raw).Trim() }
 
-        & pnpm tauri signer sign -f $SignKeyPath @pwArgs $portZipTarget | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "tauri signer sign failed for portable zip ($LASTEXITCODE)" }
-        $portSigFile = "$portZipTarget.sig"
-        if (Test-Path $portSigFile) { $portSig = (Get-Content -LiteralPath $portSigFile -Raw).Trim() }
+            & pnpm tauri signer sign -f $SignKeyPath $portZipTarget | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "tauri signer sign failed for portable zip ($LASTEXITCODE)" }
+            $portSigFile = "$portZipTarget.sig"
+            if (Test-Path $portSigFile) { $portSig = (Get-Content -LiteralPath $portSigFile -Raw).Trim() }
+        }
+        finally {
+            if ($null -eq $oldPw) { Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -ErrorAction SilentlyContinue }
+            else { $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = $oldPw }
+        }
     }
 
     $instManifest = [ordered]@{
