@@ -58,6 +58,7 @@ import { LOCALES, formatSummaryInline, isRtl, statusLabel } from "./i18n";
 import type {
   AppErrorPayload,
   AppSettings,
+  AppUpdateStatus,
   ArchiveInfo,
   BackupExportResult,
   BackupImportResult,
@@ -83,6 +84,7 @@ import type {
   PostQueueAction,
   PowerCountdownState,
   QueueSnapshot,
+  RuntimeModeInfo,
   ScheduledDownload,
   SponsorBlockMode,
   SubsMode,
@@ -282,6 +284,9 @@ export default function App() {
   const [engineUpdate, setEngineUpdate] = useState<EngineUpdateState | null>(null);
   const [engineUpdateBusy, setEngineUpdateBusy] = useState(false);
   const [powerCountdown, setPowerCountdown] = useState<PowerCountdownState | null>(null);
+  const [runtimeMode, setRuntimeMode] = useState<RuntimeModeInfo | null>(null);
+  const [appUpdate, setAppUpdate] = useState<AppUpdateStatus | null>(null);
+  const [appUpdateBusy, setAppUpdateBusy] = useState(false);
 
   // Toasts (pause on hover/focus)
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -387,18 +392,22 @@ export default function App() {
 
   const refreshDataPanel = useCallback(async () => {
     try {
-      const [arc, logTxt, canRb, winInt, brStat] = await Promise.all([
+      const [arc, logTxt, canRb, winInt, brStat, rtMode, appUpd] = await Promise.all([
         invoke<ArchiveInfo>("get_archive_info"),
         invoke<string>("get_error_log_tail", { maxLines: 120 }),
         invoke<boolean>("has_migration_rollback"),
         invoke<WindowsIntegrationStatus>("get_windows_integration_status"),
         invoke<BridgeStatus>("get_bridge_status"),
+        invoke<RuntimeModeInfo>("get_runtime_mode"),
+        invoke<AppUpdateStatus>("get_app_update_status"),
       ]);
       setArchiveInfo(arc);
       setErrorLogTail(logTxt);
       setRollbackAvailable(canRb);
       setWinIntegration(winInt);
       setBridgeStatus(brStat);
+      setRuntimeMode(rtMode);
+      setAppUpdate(appUpd);
       void invoke<EngineUpdateState>("get_engine_update_state")
         .then((engUpd) => setEngineUpdate(engUpd))
         .catch(() => {});
@@ -411,7 +420,7 @@ export default function App() {
     let mounted = true;
     void (async () => {
       try {
-        const [st, ts, qSnap, arc, canRb, subs, schs, missed, winInt, brStat, pwrCd, handoffs] = await Promise.all([
+        const [st, ts, qSnap, arc, canRb, subs, schs, missed, winInt, brStat, pwrCd, handoffs, rtMode, appUpd] = await Promise.all([
           invoke<AppSettings>("get_settings"),
           invoke<ThemeState>("get_theme_state"),
           invoke<QueueSnapshot>("get_queue_snapshot"),
@@ -424,6 +433,8 @@ export default function App() {
           invoke<BridgeStatus>("get_bridge_status"),
           invoke<PowerCountdownState | null>("get_power_countdown"),
           invoke<InboundHandoffEvent[]>("take_pending_handoffs"),
+          invoke<RuntimeModeInfo>("get_runtime_mode"),
+          invoke<AppUpdateStatus>("get_app_update_status"),
         ]);
         if (!mounted) return;
         applySettings(st);
@@ -436,6 +447,8 @@ export default function App() {
         setMissedSchedules(missed);
         setWinIntegration(winInt);
         setBridgeStatus(brStat);
+        setRuntimeMode(rtMode);
+        setAppUpdate(appUpd);
         if (pwrCd && pwrCd.active) setPowerCountdown(pwrCd);
         if (handoffs.length > 0) {
           const last = handoffs[handoffs.length - 1];
@@ -2110,7 +2123,33 @@ export default function App() {
 
             {/* Group 3B: Windows Integration & System Tray */}
             <section className="card stack" id="settings-windows-tray">
-              <h2 className="card-title"><IconMonitor /><span>{s.groupWindowsTray}</span></h2>
+              <div className="settings-row-split">
+                <h2 className="card-title"><IconMonitor /><span>{s.groupWindowsTray}</span></h2>
+                <span
+                  id="runtime-mode-badge"
+                  className={`badge ${runtimeMode?.is_portable ? "paused" : "finished"}`}
+                >
+                  {runtimeMode?.is_portable ? s.portableModeBadge : s.installedModeBadge}
+                </span>
+              </div>
+
+              {runtimeMode?.is_portable && (
+                <div className="card-subtle stack-sm" id="portable-isolation-panel">
+                  <p className="settings-hint" style={{ margin: 0 }}>{s.portableModeNotice}</p>
+                  <div className="engine-grid">
+                    <div className="engine-tile">
+                      <span>{s.portableDataPathLabel}</span>
+                      <span className="mono" id="portable-data-path">{runtimeMode.data_dir}</span>
+                    </div>
+                    {runtimeMode.webview2_dir && (
+                      <div className="engine-tile">
+                        <span>{s.portableWebview2PathLabel}</span>
+                        <span className="mono" id="portable-webview2-path">{runtimeMode.webview2_dir}</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
 
               <div className="stack-sm">
                 <label className="checkbox-hit">
@@ -2349,6 +2388,95 @@ export default function App() {
                 >
                   <IconDownload size={15} />
                   <span>{s.engineApplyUpdateBtn}</span>
+                </button>
+              </div>
+            </section>
+
+            {/* Group 3E: Signed App Updates & Package Channel */}
+            <section className="card stack" id="app-updater-card">
+              <div className="settings-row-split">
+                <h2 className="card-title">
+                  <IconShield />
+                  <span>{s.appUpdaterTitle}</span>
+                </h2>
+                <span
+                  id="app-update-status-badge"
+                  className={`badge ${
+                    appUpdate?.status === "up_to_date" || appUpdate?.status === "verified_staged"
+                      ? "finished"
+                      : appUpdate?.status === "available" || appUpdate?.status === "unconfigured"
+                      ? "paused"
+                      : appUpdate?.status === "error"
+                      ? "error"
+                      : ""
+                  }`}
+                >
+                  {appUpdate?.status === "unconfigured"
+                    ? s.appUpdaterStatusUnconfigured
+                    : appUpdate?.status === "available"
+                    ? s.appUpdaterStatusAvailable
+                    : appUpdate?.status === "up_to_date"
+                    ? s.appUpdaterStatusUpToDate
+                    : appUpdate?.status === "verified_staged"
+                    ? s.appUpdaterStatusStaged
+                    : appUpdate?.status === "error"
+                    ? s.appUpdaterStatusError
+                    : s.appUpdaterStatusIdle}
+                </span>
+              </div>
+              <div className="engine-grid">
+                <div className="engine-tile">
+                  <span>{s.appUpdaterPackageLabel}</span>
+                  <span className="mono" id="app-update-pkg-kind">
+                    {runtimeMode?.is_portable ? s.portableModeBadge : s.installedModeBadge}
+                  </span>
+                </div>
+                <div className="engine-tile">
+                  <span>{s.appUpdaterVersionLabel}</span>
+                  <span className="mono num" id="app-update-version">
+                    v{appUpdate?.current_version ?? runtimeMode?.app_version ?? "1.0.0"}
+                  </span>
+                </div>
+              </div>
+              <p className="settings-hint">{s.appUpdaterMinisignHint}</p>
+              {appUpdate?.last_message && (
+                <div
+                  id="app-update-message"
+                  className={`notice ${appUpdate.status === "error" ? "err" : "info"}`}
+                >
+                  {appUpdate.status === "error" ? <IconAlert /> : <IconInfo />}
+                  <span>{appUpdate.last_message}</span>
+                </div>
+              )}
+              <div className="actions-row">
+                <button
+                  type="button"
+                  id="btn-check-app-update"
+                  className="btn"
+                  disabled={appUpdateBusy}
+                  onClick={() => {
+                    setAppUpdateBusy(true);
+                    void invoke<AppUpdateStatus>("check_app_update")
+                      .then((res) => setAppUpdate(res))
+                      .catch((err) => {
+                        const msg = extractError(err);
+                        setAppUpdate((prev) => ({
+                          current_version: prev?.current_version ?? runtimeMode?.app_version ?? "1.0.0",
+                          package_kind: prev?.package_kind ?? (runtimeMode?.is_portable ? "portable" : "installer"),
+                          status: "error",
+                          latest_version: null,
+                          update_available: false,
+                          staged_path: null,
+                          manifest_url: prev?.manifest_url ?? null,
+                          last_message: msg,
+                          error_code: "rejected",
+                        }));
+                      })
+                      .finally(() => setAppUpdateBusy(false));
+                  }}
+                >
+                  <IconRefresh />
+                  <span>{s.appUpdaterCheckBtn}</span>
                 </button>
               </div>
             </section>

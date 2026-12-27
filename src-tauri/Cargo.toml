@@ -1,6 +1,6 @@
 [package]
 name = "reelfinch"
-version = "0.1.0"
+version = "1.0.0"
 description = "ReelFinch desktop media downloader"
 license = "GPL-3.0-only"
 edition = "2021"
@@ -21,6 +21,10 @@ path = "src/bin/rf_bench.rs"
 [[bin]]
 name = "rf_verify_update"
 path = "src/bin/rf_verify_update.rs"
+
+[[bin]]
+name = "rf_portable_updater"
+path = "src/bin/rf_portable_updater.rs"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -44,6 +48,7 @@ subtle = "2.6"
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [
   "Win32_Foundation",
+  "Win32_Globalization",
   "Win32_Graphics_Dwm",
   "Win32_Graphics_Gdi",
   "Win32_Networking_WinHttp",

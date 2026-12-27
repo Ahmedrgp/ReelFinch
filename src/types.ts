@@ -477,3 +477,26 @@ export interface EngineUpdateState {
   download_url: string | null;
   checksums_url: string | null;
 }
+
+// ---------- RF06 Portable Mode & Signed App Updater Types ----------
+
+export interface RuntimeModeInfo {
+  is_portable: boolean;
+  package_kind: "portable" | "installer";
+  app_version: string;
+  data_dir: string;
+  webview2_dir: string | null;
+  downloads_dir: string;
+}
+
+export interface AppUpdateStatus {
+  current_version: string;
+  package_kind: "portable" | "installer";
+  status: string;
+  latest_version: string | null;
+  update_available: boolean;
+  staged_path: string | null;
+  manifest_url: string | null;
+  last_message: string | null;
+  error_code: string | null;
+}

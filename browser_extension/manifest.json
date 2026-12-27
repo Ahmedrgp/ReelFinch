@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ReelFinch Companion",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Send videos, playlists, and media previews cleanly to ReelFinch with confirmed local receipt.",
   "permissions": [
     "contextMenus",

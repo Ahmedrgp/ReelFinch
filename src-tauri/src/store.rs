@@ -118,6 +118,10 @@ impl AppStore {
         match serde_json::from_str::<PersistedSettings>(&raw) {
             Ok(mut parsed) => {
                 normalize_persisted_settings(&mut parsed, &fallback.default_dir);
+                if let Some(pctx) = crate::portable::resolve_portable_context() {
+                    parsed.default_dir =
+                        crate::portable::resolve_portable_download_dir(&parsed.default_dir, &pctx.exe_dir);
+                }
                 Ok(parsed)
             }
             Err(_) => {
@@ -210,6 +214,10 @@ impl AppStore {
         let mut normalized = settings.clone();
         let fallback_dir = default_download_dir();
         normalize_persisted_settings(&mut normalized, &fallback_dir);
+        if let Some(pctx) = crate::portable::resolve_portable_context() {
+            normalized.default_dir =
+                crate::portable::normalize_portable_dir_for_save(&normalized.default_dir, &pctx.exe_dir);
+        }
         if !normalized.proxy_url.trim().is_empty() {
             normalized.proxy_url = protect_secret(&normalized.proxy_url)?;
         }
@@ -339,7 +347,14 @@ impl AppStore {
         }
         let fallback_dir = default_download_dir();
         normalize_persisted_settings(&mut current, &fallback_dir);
-        let json = serde_json::to_string_pretty(&current)
+        let mut to_write = current.clone();
+        if let Some(pctx) = crate::portable::resolve_portable_context() {
+            to_write.default_dir =
+                crate::portable::normalize_portable_dir_for_save(&to_write.default_dir, &pctx.exe_dir);
+            current.default_dir =
+                crate::portable::resolve_portable_download_dir(&current.default_dir, &pctx.exe_dir);
+        }
+        let json = serde_json::to_string_pretty(&to_write)
             .map_err(|e| AppError::internal(format!("serialize settings failed: {e}")))?;
         atomic_write(&self.settings_path, json.as_bytes())?;
         Ok(self.to_public_settings(&current))
@@ -866,6 +881,9 @@ pub fn format_archive_text(entries: &[String]) -> String {
 }
 
 pub fn resolve_data_dir() -> Result<PathBuf, AppError> {
+    if let Some(pctx) = crate::portable::resolve_portable_context() {
+        return Ok(pctx.data_dir);
+    }
     if let Ok(override_dir) = std::env::var("REELFINCH_DATA_DIR") {
         let trimmed = override_dir.trim();
         if !trimmed.is_empty() {
@@ -884,6 +902,9 @@ pub fn resolve_data_dir() -> Result<PathBuf, AppError> {
 }
 
 fn default_download_dir() -> String {
+    if let Some(pctx) = crate::portable::resolve_portable_context() {
+        return pctx.downloads_dir.to_string_lossy().to_string();
+    }
     std::env::var("USERPROFILE")
         .ok()
         .map(|p| PathBuf::from(p).join("Downloads"))

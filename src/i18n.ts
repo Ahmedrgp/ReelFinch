@@ -392,6 +392,22 @@ export interface LocaleStrings {
   countdownExecuteNowBtn: string;
   handoffReceivedToast: string;
   minutesUnit: string;
+  portableModeBadge: string;
+  installedModeBadge: string;
+  portableModeNotice: string;
+  portableDataPathLabel: string;
+  portableWebview2PathLabel: string;
+  appUpdaterTitle: string;
+  appUpdaterPackageLabel: string;
+  appUpdaterVersionLabel: string;
+  appUpdaterCheckBtn: string;
+  appUpdaterStatusIdle: string;
+  appUpdaterStatusUnconfigured: string;
+  appUpdaterStatusAvailable: string;
+  appUpdaterStatusUpToDate: string;
+  appUpdaterStatusStaged: string;
+  appUpdaterStatusError: string;
+  appUpdaterMinisignHint: string;
 }
 
 const AR: LocaleStrings = {
@@ -785,6 +801,22 @@ const AR: LocaleStrings = {
   countdownExecuteNowBtn: "تنفيذ الآن",
   handoffReceivedToast: "تم استلام رابط من إضافة المتصفح أو البروتوكول.",
   minutesUnit: "دقيقة",
+  portableModeBadge: "Portable Lite",
+  installedModeBadge: "مثبّت (Installer)",
+  portableModeNotice: "تعمل النسخة المحمولة بعزل كامل: تُحفظ كل البيانات وملف WebView2 داخل مجلد data بجانب البرنامج ولا يُكتب أي ملف في AppData.",
+  portableDataPathLabel: "مجلد البيانات المعزول",
+  portableWebview2PathLabel: "ملف WebView2 المعزول",
+  appUpdaterTitle: "تحديثات تطبيق ReelFinch الموقّعة",
+  appUpdaterPackageLabel: "نوع الحزمة",
+  appUpdaterVersionLabel: "الإصدار الحالي",
+  appUpdaterCheckBtn: "فحص تحديث التطبيق",
+  appUpdaterStatusIdle: "جاهز",
+  appUpdaterStatusUnconfigured: "بانتظار رابط التحديث العام",
+  appUpdaterStatusAvailable: "تحديث متاح",
+  appUpdaterStatusUpToDate: "محدّث لأحدث إصدار",
+  appUpdaterStatusStaged: "تم التحقق من توقيع Minisign وتجهيز الحزمة",
+  appUpdaterStatusError: "رُفض التحديث",
+  appUpdaterMinisignHint: "يتحقق التحديث من توقيع Minisign ونوع الحزمة بصرامة (ترفض النسخة المحمولة حزم المثبت والعكس).",
 };
 
 const EN: LocaleStrings = {
@@ -1178,6 +1210,22 @@ const EN: LocaleStrings = {
   countdownExecuteNowBtn: "Execute now",
   handoffReceivedToast: "Received link handoff from browser extension or protocol.",
   minutesUnit: "min",
+  portableModeBadge: "Portable Lite",
+  installedModeBadge: "Installed",
+  portableModeNotice: "Portable Lite runs strictly isolated: all data and the WebView2 profile live inside data\\ beside the executable with zero AppData writes.",
+  portableDataPathLabel: "Isolated data folder",
+  portableWebview2PathLabel: "Isolated WebView2 profile",
+  appUpdaterTitle: "Signed ReelFinch App Updates",
+  appUpdaterPackageLabel: "Package type",
+  appUpdaterVersionLabel: "Current version",
+  appUpdaterCheckBtn: "Check for app update",
+  appUpdaterStatusIdle: "Ready",
+  appUpdaterStatusUnconfigured: "Release endpoint not configured",
+  appUpdaterStatusAvailable: "Update available",
+  appUpdaterStatusUpToDate: "Up to date",
+  appUpdaterStatusStaged: "Minisign verified and staged",
+  appUpdaterStatusError: "Update rejected",
+  appUpdaterMinisignHint: "Strict Minisign verification and cross-package isolation (Portable rejects Installer updates and vice versa).",
 };
 
 export const LOCALES: Record<Language, LocaleStrings> = { ar: AR, en: EN };

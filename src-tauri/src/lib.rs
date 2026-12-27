@@ -1,3 +1,4 @@
+pub mod app_updater;
 pub mod backup;
 pub mod bridge;
 pub mod dpapi;
@@ -8,6 +9,7 @@ pub mod media_ops;
 pub mod migration;
 pub mod models;
 pub mod monitor;
+pub mod portable;
 pub mod probe;
 pub mod queue;
 pub mod scheduler;
@@ -18,6 +20,7 @@ pub mod tools;
 pub mod tray;
 pub mod updater;
 pub mod verify;
+pub mod webview_check;
 pub mod win_integration;
 pub mod ytdlp;
 
@@ -3349,6 +3352,68 @@ impl BridgeHandler for AppBridgeHandler {
     }
 }
 
+#[derive(serde::Serialize)]
+struct RuntimeModeInfo {
+    is_portable: bool,
+    package_kind: String,
+    app_version: String,
+    data_dir: String,
+    webview2_dir: Option<String>,
+    downloads_dir: String,
+}
+
+#[tauri::command]
+fn get_runtime_mode(state: tauri::State<'_, AppState>) -> Result<RuntimeModeInfo, AppError> {
+    let settings = state.store.load_settings()?;
+    if let Some(pctx) = portable::resolve_portable_context() {
+        return Ok(RuntimeModeInfo {
+            is_portable: true,
+            package_kind: "portable".to_string(),
+            app_version: app_updater::APP_VERSION.to_string(),
+            data_dir: pctx.data_dir.to_string_lossy().to_string(),
+            webview2_dir: Some(pctx.webview2_dir.to_string_lossy().to_string()),
+            downloads_dir: settings.default_dir,
+        });
+    }
+    Ok(RuntimeModeInfo {
+        is_portable: false,
+        package_kind: "installer".to_string(),
+        app_version: app_updater::APP_VERSION.to_string(),
+        data_dir: state.store.data_dir().to_string_lossy().to_string(),
+        webview2_dir: None,
+        downloads_dir: settings.default_dir,
+    })
+}
+
+#[tauri::command]
+fn get_app_update_status() -> app_updater::AppUpdateStatus {
+    app_updater::get_app_update_status()
+}
+
+#[tauri::command]
+fn check_app_update() -> Result<app_updater::AppUpdateStatus, AppError> {
+    app_updater::check_app_update(portable::current_package_kind())
+}
+
+#[tauri::command]
+fn download_and_verify_app_update(
+    state: tauri::State<'_, AppState>,
+    manifest_url: Option<String>,
+    pubkey_override: Option<String>,
+) -> Result<app_updater::AppUpdateStatus, AppError> {
+    let staging_dir = state.store.data_dir().join("app_updates");
+    let res = app_updater::download_and_verify_app_update(
+        manifest_url.as_deref(),
+        portable::current_package_kind(),
+        pubkey_override.as_deref(),
+        &staging_dir,
+    );
+    if let Err(ref e) = res {
+        let _ = state.store.append_error_log("app_updater", &e.message);
+    }
+    res
+}
+
 fn dispatch_inbound_cli_args(app: &AppHandle, args: &[String], restore_window: bool) {
     let st = app.state::<AppState>();
     if restore_window {
@@ -3828,6 +3893,11 @@ pub fn run() {
             get_engine_update_state,
             check_ytdlp_update,
             apply_ytdlp_update,
+            // RF06 Commands
+            get_runtime_mode,
+            get_app_update_status,
+            check_app_update,
+            download_and_verify_app_update,
         ]);
 
     let app_result = builder.build(tauri::generate_context!());

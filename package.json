@@ -1,8 +1,8 @@
 {
   "name": "reelfinch",
   "private": true,
-  "version": "0.1.0",
-  "description": "ReelFinch desktop media downloader (RF01 architecture proof)",
+  "version": "1.0.0",
+  "description": "ReelFinch desktop media downloader",
   "license": "GPL-3.0-only",
   "type": "module",
   "scripts": {
