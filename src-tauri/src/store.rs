@@ -1,8 +1,9 @@
 use crate::dpapi::{protect_secret, unprotect_secret};
 use crate::error::{sanitize_sensitive_text, AppError};
 use crate::models::{
-    AppSettings, ConflictPolicy, HistoryEntry, Language, PersistedSettings, PostQueueAction,
-    SettingsPatch, SponsorBlockMode, SubsMode, TaskRecord,
+    AppSettings, ChannelSubscription, ConflictPolicy, EngineUpdateState, HistoryEntry, Language,
+    LifecycleState, PersistedSettings, PostQueueAction, ScheduledDownload, SettingsPatch,
+    SponsorBlockMode, SubsMode, TaskRecord,
 };
 use chrono::Local;
 use serde::{Deserialize, Serialize};
@@ -18,7 +19,21 @@ pub const MAX_HISTORY_ENTRIES: usize = 500;
 pub const SETTINGS_VERSION: u32 = 1;
 pub const QUEUE_VERSION: u32 = 1;
 pub const HISTORY_VERSION: u32 = 1;
+pub const SUBSCRIPTIONS_VERSION: u32 = 1;
+pub const SCHEDULES_VERSION: u32 = 1;
 pub const ERROR_LOG_MAX_BYTES: u64 = 524_288;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PersistedSubscriptions {
+    pub version: u32,
+    pub subscriptions: Vec<ChannelSubscription>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PersistedSchedules {
+    pub version: u32,
+    pub schedules: Vec<ScheduledDownload>,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PersistedQueue {
@@ -47,6 +62,11 @@ pub struct AppStore {
     pub archive_path: PathBuf,
     pub error_log_path: PathBuf,
     pub rollback_dir: PathBuf,
+    pub subscriptions_path: PathBuf,
+    pub schedules_path: PathBuf,
+    pub lifecycle_path: PathBuf,
+    pub bridge_state_path: PathBuf,
+    pub engine_state_path: PathBuf,
     io_lock: Mutex<()>,
 }
 
@@ -66,6 +86,11 @@ impl AppStore {
             archive_path: dir.join("archive.txt"),
             error_log_path: dir.join("error.log"),
             rollback_dir: dir.join("migration_rollback"),
+            subscriptions_path: dir.join("subscriptions.json"),
+            schedules_path: dir.join("schedules.json"),
+            lifecycle_path: dir.join("lifecycle.json"),
+            bridge_state_path: dir.join("bridge_state.json"),
+            engine_state_path: dir.join("engine_state.json"),
             data_dir: dir,
             io_lock: Mutex::new(()),
         })
@@ -172,6 +197,8 @@ impl AppStore {
             embed_thumbnail: p.embed_thumbnail,
             create_playlist_subfolder: p.create_playlist_subfolder,
             number_playlist_files: p.number_playlist_files,
+            minimize_to_tray: p.minimize_to_tray,
+            start_with_windows: p.start_with_windows,
         }
     }
 
@@ -303,6 +330,12 @@ impl AppStore {
         }
         if let Some(v) = patch.number_playlist_files {
             current.number_playlist_files = v;
+        }
+        if let Some(v) = patch.minimize_to_tray {
+            current.minimize_to_tray = v;
+        }
+        if let Some(v) = patch.start_with_windows {
+            current.start_with_windows = v;
         }
         let fallback_dir = default_download_dir();
         normalize_persisted_settings(&mut current, &fallback_dir);
@@ -667,6 +700,146 @@ impl AppStore {
     pub fn has_migration_rollback(&self) -> bool {
         self.rollback_dir.join("snapshot_manifest.json").is_file()
     }
+
+    // ---------- RF05 Atomic Persistence: Subscriptions, Schedules, Lifecycle, Engine ----------
+
+    pub fn load_subscriptions(&self) -> Result<Vec<ChannelSubscription>, AppError> {
+        let _guard = self
+            .io_lock
+            .lock()
+            .map_err(|_| AppError::internal("store lock poisoned"))?;
+        if !self.subscriptions_path.is_file() {
+            return Ok(Vec::new());
+        }
+        let raw = fs::read_to_string(&self.subscriptions_path)
+            .map_err(|e| AppError::io(format!("read subscriptions failed: {e}")))?;
+        match serde_json::from_str::<PersistedSubscriptions>(&raw) {
+            Ok(p) => Ok(p.subscriptions),
+            Err(_) => {
+                backup_corrupt(&self.subscriptions_path);
+                let _ = self.append_error_log_unlocked(
+                    "store",
+                    "subscriptions.json was corrupt; backed up and started empty",
+                );
+                Ok(Vec::new())
+            }
+        }
+    }
+
+    pub fn save_subscriptions(&self, subscriptions: &[ChannelSubscription]) -> Result<(), AppError> {
+        let _guard = self
+            .io_lock
+            .lock()
+            .map_err(|_| AppError::internal("store lock poisoned"))?;
+        let payload = PersistedSubscriptions {
+            version: SUBSCRIPTIONS_VERSION,
+            subscriptions: subscriptions.to_vec(),
+        };
+        let json = serde_json::to_string_pretty(&payload)
+            .map_err(|e| AppError::internal(format!("serialize subscriptions failed: {e}")))?;
+        atomic_write(&self.subscriptions_path, json.as_bytes())
+    }
+
+    pub fn load_schedules(&self) -> Result<Vec<ScheduledDownload>, AppError> {
+        let _guard = self
+            .io_lock
+            .lock()
+            .map_err(|_| AppError::internal("store lock poisoned"))?;
+        if !self.schedules_path.is_file() {
+            return Ok(Vec::new());
+        }
+        let raw = fs::read_to_string(&self.schedules_path)
+            .map_err(|e| AppError::io(format!("read schedules failed: {e}")))?;
+        match serde_json::from_str::<PersistedSchedules>(&raw) {
+            Ok(p) => Ok(p.schedules),
+            Err(_) => {
+                backup_corrupt(&self.schedules_path);
+                let _ = self.append_error_log_unlocked(
+                    "store",
+                    "schedules.json was corrupt; backed up and started empty",
+                );
+                Ok(Vec::new())
+            }
+        }
+    }
+
+    pub fn save_schedules(&self, schedules: &[ScheduledDownload]) -> Result<(), AppError> {
+        let _guard = self
+            .io_lock
+            .lock()
+            .map_err(|_| AppError::internal("store lock poisoned"))?;
+        let payload = PersistedSchedules {
+            version: SCHEDULES_VERSION,
+            schedules: schedules.to_vec(),
+        };
+        let json = serde_json::to_string_pretty(&payload)
+            .map_err(|e| AppError::internal(format!("serialize schedules failed: {e}")))?;
+        atomic_write(&self.schedules_path, json.as_bytes())
+    }
+
+    pub fn load_lifecycle(&self) -> Result<LifecycleState, AppError> {
+        let _guard = self
+            .io_lock
+            .lock()
+            .map_err(|_| AppError::internal("store lock poisoned"))?;
+        if !self.lifecycle_path.is_file() {
+            return Ok(LifecycleState::default());
+        }
+        let raw = fs::read_to_string(&self.lifecycle_path)
+            .map_err(|e| AppError::io(format!("read lifecycle failed: {e}")))?;
+        match serde_json::from_str::<LifecycleState>(&raw) {
+            Ok(s) => Ok(s),
+            Err(_) => {
+                backup_corrupt(&self.lifecycle_path);
+                Ok(LifecycleState::default())
+            }
+        }
+    }
+
+    pub fn save_lifecycle(&self, state: &LifecycleState) -> Result<(), AppError> {
+        let _guard = self
+            .io_lock
+            .lock()
+            .map_err(|_| AppError::internal("store lock poisoned"))?;
+        let json = serde_json::to_string_pretty(state)
+            .map_err(|e| AppError::internal(format!("serialize lifecycle failed: {e}")))?;
+        atomic_write(&self.lifecycle_path, json.as_bytes())
+    }
+
+    pub fn load_engine_state(&self) -> Result<EngineUpdateState, AppError> {
+        let _guard = self
+            .io_lock
+            .lock()
+            .map_err(|_| AppError::internal("store lock poisoned"))?;
+        if !self.engine_state_path.is_file() {
+            return Ok(EngineUpdateState {
+                status: "idle".to_string(),
+                ..Default::default()
+            });
+        }
+        let raw = fs::read_to_string(&self.engine_state_path)
+            .map_err(|e| AppError::io(format!("read engine_state failed: {e}")))?;
+        match serde_json::from_str::<EngineUpdateState>(&raw) {
+            Ok(s) => Ok(s),
+            Err(_) => {
+                backup_corrupt(&self.engine_state_path);
+                Ok(EngineUpdateState {
+                    status: "idle".to_string(),
+                    ..Default::default()
+                })
+            }
+        }
+    }
+
+    pub fn save_engine_state(&self, state: &EngineUpdateState) -> Result<(), AppError> {
+        let _guard = self
+            .io_lock
+            .lock()
+            .map_err(|_| AppError::internal("store lock poisoned"))?;
+        let json = serde_json::to_string_pretty(state)
+            .map_err(|e| AppError::internal(format!("serialize engine_state failed: {e}")))?;
+        atomic_write(&self.engine_state_path, json.as_bytes())
+    }
 }
 
 pub fn parse_archive_text(raw: &str) -> Vec<String> {
@@ -754,6 +927,8 @@ pub fn default_persisted_settings() -> PersistedSettings {
         embed_thumbnail: false,
         create_playlist_subfolder: true,
         number_playlist_files: true,
+        minimize_to_tray: false,
+        start_with_windows: false,
     }
 }
 

@@ -522,6 +522,7 @@ mod tests {
         let tools = ToolPaths {
             tools_dir: None,
             yt_dlp: None,
+            bundled_yt_dlp: None,
             ffmpeg: None,
             ffprobe: None,
             quickjs: None,

@@ -8,12 +8,14 @@ import {
   IconArrowDown,
   IconArrowUp,
   IconAudio,
+  IconAutomation,
   IconBackup,
   IconChapters,
   IconCheck,
   IconChevron,
   IconClock,
   IconClose,
+  IconCopy,
   IconDownload,
   IconExternal,
   IconFileImport,
@@ -27,6 +29,8 @@ import {
   IconPause,
   IconPin,
   IconPlay,
+  IconPlug,
+  IconPower,
   IconQueue,
   IconRefresh,
   IconRemoveList,
@@ -38,8 +42,10 @@ import {
   IconTrash,
   IconVideo,
 } from "./components/Icons";
+import { AutomationView, type AutomationTab } from "./components/AutomationView";
 import { MediaTools, parseHms, type MediaToolTab } from "./components/MediaTools";
 import { PlaylistPickerModal } from "./components/PlaylistPickerModal";
+import { PowerCountdownModal } from "./components/PowerCountdownModal";
 import { SearchView } from "./components/SearchView";
 import {
   FinchError,
@@ -55,11 +61,15 @@ import type {
   ArchiveInfo,
   BackupExportResult,
   BackupImportResult,
+  BridgeStatus,
+  ChannelSubscription,
   ChapterInfo,
   ConflictPolicy,
   DownloadFormat,
   DownloadOptions,
   EngineStatus,
+  EngineUpdateState,
+  InboundHandoffEvent,
   Language,
   LegacyDetection,
   LegacyMigrationPreview,
@@ -67,18 +77,22 @@ import type {
   LibraryItem,
   MediaPreview,
   MigrationRollbackResult,
+  MissedScheduleItem,
   NotificationBanner,
   PlaylistInfo,
   PostQueueAction,
+  PowerCountdownState,
   QueueSnapshot,
+  ScheduledDownload,
   SponsorBlockMode,
   SubsMode,
   TaskRecord,
   ThemeMode,
   ThemeState,
+  WindowsIntegrationStatus,
 } from "./types";
 
-type ActiveView = "download" | "search" | "queue" | "library" | "settings";
+type ActiveView = "download" | "search" | "automation" | "queue" | "library" | "settings";
 type LibraryFilter = "all" | "video" | "audio" | "missing";
 
 interface ToastItem {
@@ -87,7 +101,7 @@ interface ToastItem {
   text: string;
 }
 
-const VIEW_ORDER: ActiveView[] = ["download", "search", "queue", "library", "settings"];
+const VIEW_ORDER: ActiveView[] = ["download", "search", "automation", "queue", "library", "settings"];
 const PAGE_SIZE = 50;
 
 function formatBytes(bytes: number | null, fallback: string): string {
@@ -256,6 +270,19 @@ export default function App() {
   const [errorLogTail, setErrorLogTail] = useState("");
   const [engine, setEngine] = useState<EngineStatus | null>(null);
 
+  // RF05 Automation, Tray, Windows Integration, Bridge, Power Countdown & Engine Updater state
+  const [autoTab, setAutoTab] = useState<AutomationTab>("channels");
+  const [subscriptions, setSubscriptions] = useState<ChannelSubscription[]>([]);
+  const [schedules, setSchedules] = useState<ScheduledDownload[]>([]);
+  const [missedSchedules, setMissedSchedules] = useState<MissedScheduleItem[]>([]);
+  const [minimizeToTrayDraft, setMinimizeToTrayDraft] = useState(false);
+  const [winIntegration, setWinIntegration] = useState<WindowsIntegrationStatus | null>(null);
+  const [bridgeStatus, setBridgeStatus] = useState<BridgeStatus | null>(null);
+  const [tokenCopied, setTokenCopied] = useState(false);
+  const [engineUpdate, setEngineUpdate] = useState<EngineUpdateState | null>(null);
+  const [engineUpdateBusy, setEngineUpdateBusy] = useState(false);
+  const [powerCountdown, setPowerCountdown] = useState<PowerCountdownState | null>(null);
+
   // Toasts (pause on hover/focus)
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [toastPaused, setToastPaused] = useState(false);
@@ -330,7 +357,23 @@ export default function App() {
     setEmbedThumbnail(st.embed_thumbnail);
     setCreateSubfolderDraft(st.create_playlist_subfolder);
     setNumberFilesDraft(st.number_playlist_files);
+    setMinimizeToTrayDraft(st.minimize_to_tray);
   }, []);
+
+  const refreshAutomation = useCallback(async () => {
+    try {
+      const [subs, schs, missed] = await Promise.all([
+        invoke<ChannelSubscription[]>("list_subscriptions"),
+        invoke<ScheduledDownload[]>("list_schedules"),
+        invoke<MissedScheduleItem[]>("list_missed_schedules"),
+      ]);
+      setSubscriptions(subs);
+      setSchedules(schs);
+      setMissedSchedules(missed);
+    } catch (err) {
+      pushToast("err", extractError(err));
+    }
+  }, [pushToast]);
 
   const refreshLibrary = useCallback(async (search: string, filter: LibraryFilter) => {
     try {
@@ -344,31 +387,43 @@ export default function App() {
 
   const refreshDataPanel = useCallback(async () => {
     try {
-      const [arc, logTxt, canRb, st] = await Promise.all([
+      const [arc, logTxt, canRb, winInt, brStat] = await Promise.all([
         invoke<ArchiveInfo>("get_archive_info"),
         invoke<string>("get_error_log_tail", { maxLines: 120 }),
         invoke<boolean>("has_migration_rollback"),
-        invoke<AppSettings>("get_settings"),
+        invoke<WindowsIntegrationStatus>("get_windows_integration_status"),
+        invoke<BridgeStatus>("get_bridge_status"),
       ]);
       setArchiveInfo(arc);
       setErrorLogTail(logTxt);
       setRollbackAvailable(canRb);
-      applySettings(st);
+      setWinIntegration(winInt);
+      setBridgeStatus(brStat);
+      void invoke<EngineUpdateState>("get_engine_update_state")
+        .then((engUpd) => setEngineUpdate(engUpd))
+        .catch(() => {});
     } catch (err) {
       pushToast("err", extractError(err));
     }
-  }, [applySettings, pushToast]);
+  }, [pushToast]);
 
   useEffect(() => {
     let mounted = true;
     void (async () => {
       try {
-        const [st, ts, qSnap, arc, canRb] = await Promise.all([
+        const [st, ts, qSnap, arc, canRb, subs, schs, missed, winInt, brStat, pwrCd, handoffs] = await Promise.all([
           invoke<AppSettings>("get_settings"),
           invoke<ThemeState>("get_theme_state"),
           invoke<QueueSnapshot>("get_queue_snapshot"),
           invoke<ArchiveInfo>("get_archive_info"),
           invoke<boolean>("has_migration_rollback"),
+          invoke<ChannelSubscription[]>("list_subscriptions"),
+          invoke<ScheduledDownload[]>("list_schedules"),
+          invoke<MissedScheduleItem[]>("list_missed_schedules"),
+          invoke<WindowsIntegrationStatus>("get_windows_integration_status"),
+          invoke<BridgeStatus>("get_bridge_status"),
+          invoke<PowerCountdownState | null>("get_power_countdown"),
+          invoke<InboundHandoffEvent[]>("take_pending_handoffs"),
         ]);
         if (!mounted) return;
         applySettings(st);
@@ -376,35 +431,73 @@ export default function App() {
         setQueue(qSnap);
         setArchiveInfo(arc);
         setRollbackAvailable(canRb);
+        setSubscriptions(subs);
+        setSchedules(schs);
+        setMissedSchedules(missed);
+        setWinIntegration(winInt);
+        setBridgeStatus(brStat);
+        if (pwrCd && pwrCd.active) setPowerCountdown(pwrCd);
+        if (handoffs.length > 0) {
+          const last = handoffs[handoffs.length - 1];
+          if (last.kind === "batch_file" && last.urls.length > 0) {
+            setUrlInput(last.urls.join("\n"));
+            setView("download");
+          } else if (last.url) {
+            setUrlInput(last.url);
+            if (last.mode === "audio" || last.mode === "mp3") setFormat("mp3");
+            if (last.quality) setSelectedQuality(last.quality);
+            setView("download");
+          }
+        }
         await refreshLibrary("", "all");
       } catch (err) {
         if (mounted) pushToast("err", extractError(err));
       }
       try {
-        const eng = await invoke<EngineStatus>("get_engine_status");
-        if (mounted) setEngine(eng);
+        const [eng, engUpd] = await Promise.all([
+          invoke<EngineStatus>("get_engine_status"),
+          invoke<EngineUpdateState>("get_engine_update_state"),
+        ]);
+        if (mounted) {
+          setEngine(eng);
+          setEngineUpdate(engUpd);
+        }
       } catch (err) {
         if (mounted) pushToast("err", extractError(err));
       }
     })();
 
-    let unQueue: (() => void) | null = null;
-    let unHist: (() => void) | null = null;
-    void listen<QueueSnapshot>("rf-queue-updated", (ev) => {
-      setQueue(ev.payload);
-    }).then((fn) => {
-      unQueue = fn;
-    });
+    const unsubs: (() => void)[] = [];
+    void listen<QueueSnapshot>("rf-queue-updated", (ev) => setQueue(ev.payload)).then((fn) => unsubs.push(fn));
     void listen("rf-history-updated", () => {
       void refreshLibrary(libSearchRef.current, libFilterRef.current);
-    }).then((fn) => {
-      unHist = fn;
-    });
+    }).then((fn) => unsubs.push(fn));
+    void listen<ChannelSubscription[]>("rf-subscriptions-updated", (ev) => setSubscriptions(ev.payload)).then((fn) => unsubs.push(fn));
+    void listen<ScheduledDownload[]>("rf-schedules-updated", (ev) => setSchedules(ev.payload)).then((fn) => unsubs.push(fn));
+    void listen<MissedScheduleItem[]>("rf-missed-schedules-updated", (ev) => setMissedSchedules(ev.payload)).then((fn) => unsubs.push(fn));
+    void listen<PowerCountdownState>("rf-power-countdown", (ev) => {
+      setPowerCountdown(ev.payload.active ? ev.payload : null);
+    }).then((fn) => unsubs.push(fn));
+    void listen<EngineUpdateState>("rf-engine-update-changed", (ev) => {
+      setEngineUpdate(ev.payload);
+    }).then((fn) => unsubs.push(fn));
+    void listen<InboundHandoffEvent>("rf-inbound-handoff", (ev) => {
+      const p = ev.payload;
+      if (p.kind === "batch_file" && p.urls.length > 0) {
+        setUrlInput(p.urls.join("\n"));
+        setView("download");
+      } else if (p.url) {
+        setUrlInput(p.url);
+        if (p.mode === "audio" || p.mode === "mp3") setFormat("mp3");
+        if (p.quality) setSelectedQuality(p.quality);
+        setView("download");
+      }
+      pushToast("info", LOCALES[document.documentElement.lang === "en" ? "en" : "ar"].handoffReceivedToast);
+    }).then((fn) => unsubs.push(fn));
 
     return () => {
       mounted = false;
-      if (unQueue) unQueue();
-      if (unHist) unHist();
+      for (const u of unsubs) u();
     };
   }, [applySettings, pushToast, refreshLibrary]);
 
@@ -413,15 +506,18 @@ export default function App() {
       void refreshLibrary(libSearch, libFilter);
     } else if (view === "settings") {
       void refreshDataPanel();
+    } else if (view === "automation") {
+      void refreshAutomation();
     }
-  }, [libFilter, libSearch, refreshDataPanel, refreshLibrary, view]);
+  }, [libFilter, libSearch, refreshAutomation, refreshDataPanel, refreshLibrary, view]);
 
   // Modal focus trap & Escape close with focus return
   const hasModal =
     queue.pending_conflicts.length > 0 ||
     deleteTarget !== null ||
     playlistModal !== null ||
-    duplicatePrompt !== null;
+    duplicatePrompt !== null ||
+    Boolean(powerCountdown?.active);
   useEffect(() => {
     if (hasModal) {
       lastFocusedRef.current = document.activeElement as HTMLElement | null;
@@ -720,10 +816,15 @@ export default function App() {
     [applySettings, buildCurrentOptions, conflictPolicy, destDir, format, preview, pushToast, selectedQuality]
   );
 
-  // Global keyboard shortcuts (Ctrl+1..5, Ctrl+L, Ctrl+Enter, Escape)
+  // Global keyboard shortcuts (Ctrl+1..6, Ctrl+L, Ctrl+Enter, Escape)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        if (powerCountdown?.active) {
+          void invoke("cancel_power_countdown");
+          setPowerCountdown(null);
+          return;
+        }
         if (deleteTarget) { setDeleteTarget(null); return; }
         if (playlistModal) { setPlaylistModal(null); return; }
         if (duplicatePrompt) { setDuplicatePrompt(null); return; }
@@ -731,9 +832,10 @@ export default function App() {
       if (e.ctrlKey && !e.shiftKey && !e.altKey) {
         if (e.key === "1") { e.preventDefault(); setView("download"); }
         else if (e.key === "2") { e.preventDefault(); setView("search"); }
-        else if (e.key === "3") { e.preventDefault(); setView("queue"); }
-        else if (e.key === "4") { e.preventDefault(); setView("library"); }
-        else if (e.key === "5") { e.preventDefault(); setView("settings"); }
+        else if (e.key === "3") { e.preventDefault(); setView("automation"); }
+        else if (e.key === "4") { e.preventDefault(); setView("queue"); }
+        else if (e.key === "5") { e.preventDefault(); setView("library"); }
+        else if (e.key === "6") { e.preventDefault(); setView("settings"); }
         else if (e.key.toLowerCase() === "l") {
           e.preventDefault();
           setView("download");
@@ -746,7 +848,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [deleteTarget, duplicatePrompt, handleEnqueue, playlistModal, view]);
+  }, [deleteTarget, duplicatePrompt, handleEnqueue, playlistModal, powerCountdown, view]);
 
   const handleLanguage = async (next: Language) => {
     try {
@@ -820,6 +922,7 @@ export default function App() {
         embed_thumbnail: embedThumbnail,
         create_playlist_subfolder: createSubfolderDraft,
         number_playlist_files: numberFilesDraft,
+        minimize_to_tray: minimizeToTrayDraft,
       };
       if (proxyDraft.trim()) patch.proxy_url = proxyDraft.trim();
       const st = await invoke<AppSettings>("update_settings", { patch });
@@ -912,6 +1015,7 @@ export default function App() {
               [
                 ["download", s.navDownload, <IconDownload key="d" />],
                 ["search", s.navSearch, <IconSearch key="r" />],
+                ["automation", s.navAutomation, <IconAutomation key="a" />],
                 ["queue", s.navQueue, <IconQueue key="q" />],
                 ["library", s.navLibrary, <IconLibrary key="l" />],
                 ["settings", s.navSettings, <IconSettings key="s" />],
@@ -929,6 +1033,9 @@ export default function App() {
               >
                 <span className="nav-icon">{icon}</span>
                 <span className="nav-label-text">{label}</span>
+                {key === "automation" && missedSchedules.length > 0 && (
+                  <span className="nav-badge" id="nav-missed-badge">{missedSchedules.length}</span>
+                )}
                 {key === "queue" && sum.active + sum.queued > 0 && (
                   <span className="nav-badge">{sum.active + sum.queued}</span>
                 )}
@@ -1004,6 +1111,27 @@ export default function App() {
       </aside>
 
       <main className="main-area">
+        {/* Global Missed Schedules quick-jump banner when missed items exist after explicit Full Exit */}
+        {missedSchedules.length > 0 && view !== "automation" && (
+          <div className="notice warn" id="global-missed-banner" style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+              <IconAlert />
+              <strong>{s.missedBannerTitle} (<span className="num">{missedSchedules.length}</span>)</strong>
+            </span>
+            <button
+              type="button"
+              id="btn-jump-missed-review"
+              className="btn btn-warning"
+              onClick={() => {
+                setAutoTab("schedules");
+                setView("automation");
+              }}
+            >
+              <span>{s.missedReviewJumpBtn}</span>
+            </button>
+          </div>
+        )}
+
         {/* ================= DOWNLOAD VIEW ================= */}
         {view === "download" && (
           <>
@@ -1395,6 +1523,23 @@ export default function App() {
                 setView("queue");
               });
             }}
+          />
+        )}
+
+        {/* ================= AUTOMATION VIEW ================= */}
+        {view === "automation" && (
+          <AutomationView
+            s={s}
+            lang={lang}
+            activeTab={autoTab}
+            onTabChange={setAutoTab}
+            defaultDestDir={destDir || settings?.default_dir || ""}
+            defaultQuality={selectedQuality}
+            subscriptions={subscriptions}
+            schedules={schedules}
+            missedSchedules={missedSchedules}
+            onRefresh={refreshAutomation}
+            onToast={pushToast}
           />
         )}
 
@@ -1963,6 +2108,251 @@ export default function App() {
               {settings?.proxy_warning && <div className="notice err"><IconAlert /><span>{settings.proxy_warning}</span></div>}
             </section>
 
+            {/* Group 3B: Windows Integration & System Tray */}
+            <section className="card stack" id="settings-windows-tray">
+              <h2 className="card-title"><IconMonitor /><span>{s.groupWindowsTray}</span></h2>
+
+              <div className="stack-sm">
+                <label className="checkbox-hit">
+                  <input
+                    id="chk-minimize-to-tray"
+                    type="checkbox"
+                    checked={minimizeToTrayDraft}
+                    onChange={(e) => setMinimizeToTrayDraft(e.target.checked)}
+                  />
+                  <span>{s.minimizeToTrayLabel}</span>
+                </label>
+                <p className="settings-hint">{s.minimizeToTrayHint}</p>
+              </div>
+
+              <div className="card-subtle stack-sm">
+                <div className="settings-row-split">
+                  <label className="rf-switch-wrap">
+                    <input
+                      id="chk-start-with-windows"
+                      type="checkbox"
+                      className="rf-switch-input"
+                      checked={Boolean(winIntegration?.start_with_windows)}
+                      onChange={(e) => {
+                        const next = e.target.checked;
+                        void runAction(async () => {
+                          const res = await invoke<WindowsIntegrationStatus>("set_start_with_windows", { enabled: next });
+                          setWinIntegration(res);
+                          pushToast("ok", s.settingsSaved);
+                        });
+                      }}
+                    />
+                    <span className="rf-switch-track" aria-hidden="true">
+                      <span className="rf-switch-thumb" />
+                    </span>
+                    <span>{s.startWithWindowsLabel}</span>
+                  </label>
+                  <span
+                    id="startup-reg-badge"
+                    className={`badge ${winIntegration?.startup_registry_present ? "finished" : ""}`}
+                  >
+                    {winIntegration?.startup_registry_present ? s.startupRegisteredBadge : s.startupNotRegisteredBadge}
+                  </span>
+                </div>
+                <p className="settings-hint">{s.startWithWindowsHint}</p>
+              </div>
+
+              <div className="card-subtle stack-sm">
+                <div className="settings-row-split">
+                  <div className="stack-sm">
+                    <strong style={{ fontSize: 13 }}>
+                      {s.protocolsLabel} (<bdi dir="ltr" className="mono">reelfinch://</bdi> / <bdi dir="ltr" className="mono">byload://</bdi>)
+                    </strong>
+                    <span
+                      id="protocols-status-badge"
+                      className={`badge ${winIntegration?.reelfinch_protocol_registered && winIntegration?.byload_protocol_registered ? "finished" : ""}`}
+                    >
+                      {winIntegration?.reelfinch_protocol_registered && winIntegration?.byload_protocol_registered
+                        ? s.protocolsRegisteredBadge
+                        : s.protocolsNotRegisteredBadge}
+                    </span>
+                  </div>
+                  <div className="actions-row">
+                    <button
+                      type="button"
+                      id="btn-register-protocols"
+                      className="btn"
+                      onClick={() => void runAction(async () => {
+                        const res = await invoke<WindowsIntegrationStatus>("register_protocols");
+                        setWinIntegration(res);
+                        pushToast("ok", s.protocolsRegisteredBadge);
+                      })}
+                    >
+                      <IconPlug size={15} />
+                      <span>{s.btnRegisterProtocols}</span>
+                    </button>
+                    <button
+                      type="button"
+                      id="btn-unregister-protocols"
+                      className="btn"
+                      onClick={() => void runAction(async () => {
+                        const res = await invoke<WindowsIntegrationStatus>("unregister_protocols");
+                        setWinIntegration(res);
+                        pushToast("info", s.protocolsNotRegisteredBadge);
+                      })}
+                    >
+                      <span>{s.btnUnregisterProtocols}</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="settings-row-split">
+                <p className="settings-hint">{s.fullExitHint}</p>
+                <button
+                  type="button"
+                  id="btn-full-exit"
+                  className="btn btn-danger"
+                  onClick={() => void runAction(() => invoke("full_exit_app"))}
+                >
+                  <IconPower size={15} />
+                  <span>{s.btnFullExit}</span>
+                </button>
+              </div>
+            </section>
+
+            {/* Group 3C: Browser Extension Local Bridge */}
+            <section className="card stack" id="settings-browser-bridge">
+              <div className="card-header" style={{ marginBlockEnd: 0 }}>
+                <h2 className="card-title"><IconPlug /><span>{s.groupBridge}</span></h2>
+                <span
+                  id="bridge-status-badge"
+                  className={`badge ${bridgeStatus?.running ? "finished" : "error"}`}
+                >
+                  {bridgeStatus?.running ? s.bridgeRunningBadge : s.bridgeStoppedBadge}
+                </span>
+              </div>
+
+              <div className="engine-grid">
+                <div className="engine-tile">
+                  <span>{s.bridgeEndpointLabel}</span>
+                  <span className="mono num" id="bridge-endpoint-val">
+                    {bridgeStatus?.running ? `http://${bridgeStatus.host}:${bridgeStatus.port}` : s.unitUnknown}
+                  </span>
+                </div>
+                <div className="engine-tile">
+                  <span>{s.bridgeTokenLabel}</span>
+                  <span className="mono" id="bridge-token-preview">{bridgeStatus?.token_preview || s.unitUnknown}</span>
+                </div>
+                <div className="engine-tile">
+                  <span>{s.bridgeRequestsLabel}</span>
+                  <span className="mono num">
+                    {bridgeStatus ? `${bridgeStatus.requests_accepted} / ${bridgeStatus.requests_rejected}` : "0 / 0"}
+                  </span>
+                </div>
+              </div>
+
+              <div className="settings-row-split">
+                <p className="settings-hint">{s.bridgeExtensionNote}</p>
+                <button
+                  type="button"
+                  id="btn-copy-bridge-token"
+                  className="btn"
+                  disabled={!bridgeStatus?.running}
+                  onClick={() => void runAction(async () => {
+                    const tok = await invoke<string>("get_bridge_token");
+                    if (navigator.clipboard && navigator.clipboard.writeText) {
+                      await navigator.clipboard.writeText(tok);
+                    }
+                    setTokenCopied(true);
+                    window.setTimeout(() => setTokenCopied(false), 2000);
+                  })}
+                >
+                  {tokenCopied ? <IconCheck /> : <IconCopy />}
+                  <span>{tokenCopied ? s.bridgeTokenCopied : s.bridgeCopyTokenBtn}</span>
+                </button>
+              </div>
+            </section>
+
+            {/* Group 3D: Safe Deferred yt-dlp Engine Updater */}
+            <section className="card stack" id="engine-updater-card">
+              <div className="settings-row-split">
+                <h2 className="card-title">
+                  <IconRefresh />
+                  <span>{s.engineUpdaterTitle}</span>
+                </h2>
+                <span
+                  id="engine-update-status-badge"
+                  className={`badge ${
+                    engineUpdate?.status === "applied" || engineUpdate?.status === "up_to_date"
+                      ? "finished"
+                      : engineUpdate?.status === "pending_apply" || engineUpdate?.status === "rolled_back" || engineUpdate?.status === "available"
+                      ? "paused"
+                      : engineUpdate?.status === "error"
+                      ? "error"
+                      : ""
+                  }`}
+                >
+                  {engineUpdate?.status === "up_to_date"
+                    ? s.engineStatusUpToDate
+                    : engineUpdate?.status === "available"
+                    ? s.engineStatusAvailable
+                    : engineUpdate?.status === "pending_apply"
+                    ? s.engineStatusPendingApply
+                    : engineUpdate?.status === "applied"
+                    ? s.engineStatusApplied
+                    : engineUpdate?.status === "rolled_back"
+                    ? s.engineStatusRolledBack
+                    : engineUpdate?.status === "error"
+                    ? s.engineStatusError
+                    : s.engineStatusIdle}
+                </span>
+              </div>
+              <div className="meta-row">
+                <span className="mono num">
+                  yt-dlp: {engineUpdate?.current_version ?? engine?.yt_dlp.version ?? s.unitUnknown}
+                </span>
+                {engineUpdate?.last_message && (
+                  <span id="engine-update-message">{engineUpdate.last_message}</span>
+                )}
+              </div>
+              <div className="actions-row">
+                <button
+                  type="button"
+                  id="btn-check-engine-update"
+                  className="btn"
+                  disabled={engineUpdateBusy}
+                  onClick={() => void runAction(async () => {
+                    setEngineUpdateBusy(true);
+                    try {
+                      const res = await invoke<EngineUpdateState>("check_ytdlp_update");
+                      setEngineUpdate(res);
+                    } finally {
+                      setEngineUpdateBusy(false);
+                    }
+                  })}
+                >
+                  <IconRefresh />
+                  <span>{s.engineCheckUpdateBtn}</span>
+                </button>
+                <button
+                  type="button"
+                  id="btn-apply-engine-update"
+                  className="btn"
+                  disabled={engineUpdateBusy || !engineUpdate?.download_url}
+                  onClick={() => void runAction(async () => {
+                    setEngineUpdateBusy(true);
+                    try {
+                      const res = await invoke<EngineUpdateState>("apply_ytdlp_update");
+                      setEngineUpdate(res);
+                      const eng = await invoke<EngineStatus>("get_engine_status");
+                      setEngine(eng);
+                    } finally {
+                      setEngineUpdateBusy(false);
+                    }
+                  })}
+                >
+                  <IconDownload size={15} />
+                  <span>{s.engineApplyUpdateBtn}</span>
+                </button>
+              </div>
+            </section>
+
             {/* Group 4: Data, Backup, Archive & Optional Migration */}
             <section className="card stack">
               <h2 className="card-title"><IconBackup /><span>{s.groupData}</span></h2>
@@ -2277,6 +2667,23 @@ export default function App() {
               setPreview(null);
               setView("queue");
             });
+          }}
+        />
+      )}
+
+      {/* Power Action Countdown Modal */}
+      {powerCountdown?.active && (
+        <PowerCountdownModal
+          s={s}
+          countdown={powerCountdown}
+          modalRef={modalRef}
+          onCancel={() => {
+            void invoke("cancel_power_countdown");
+            setPowerCountdown(null);
+          }}
+          onExecuteNow={() => {
+            void invoke("execute_power_countdown_now");
+            setPowerCountdown(null);
           }}
         />
       )}

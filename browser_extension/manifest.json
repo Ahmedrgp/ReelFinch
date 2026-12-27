@@ -1,0 +1,33 @@
+{
+  "manifest_version": 3,
+  "name": "ReelFinch Companion",
+  "version": "0.1.0",
+  "description": "Send videos, playlists, and media previews cleanly to ReelFinch with confirmed local receipt.",
+  "permissions": [
+    "contextMenus",
+    "tabs",
+    "storage",
+    "notifications"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*"
+  ],
+  "action": {
+    "default_title": "ReelFinch Companion",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "background": {
+    "service_worker": "service-worker.js",
+    "type": "module"
+  }
+}

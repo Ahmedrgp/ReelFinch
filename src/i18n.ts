@@ -6,6 +6,7 @@ export interface LocaleStrings {
   navLabel: string;
   navDownload: string;
   navSearch: string;
+  navAutomation: string;
   navQueue: string;
   navLibrary: string;
   navSettings: string;
@@ -292,6 +293,105 @@ export interface LocaleStrings {
   unitUnknown: string;
   bytesPerSec: string;
   closeLabel: string;
+  // RF05 Automation, Channels, Scheduler, Missed Review, Tray, Windows, Bridge, Countdown & Engine Updater
+  automationTitle: string;
+  automationLead: string;
+  tabChannels: string;
+  tabSchedules: string;
+  channelUrlLabel: string;
+  channelUrlPlaceholder: string;
+  channelTitleLabel: string;
+  channelTitlePlaceholder: string;
+  channelIntervalLabel: string;
+  channelSubscribeBtn: string;
+  channelCheckAllBtn: string;
+  channelCheckNowBtn: string;
+  channelUnsubscribeBtn: string;
+  channelBaselineHint: string;
+  channelBaselineBadge: string;
+  channelNewCountBadge: string;
+  channelLastChecked: string;
+  channelNextCheck: string;
+  channelNeverChecked: string;
+  channelEmptyTitle: string;
+  channelEmptyBody: string;
+  channelSubscribedToast: string;
+  channelCheckedToast: string;
+  channelStatusEnabled: string;
+  channelStatusPaused: string;
+  scheduleUrlLabel: string;
+  scheduleTitleLabel: string;
+  scheduleTitlePlaceholder: string;
+  scheduleRunAtLabel: string;
+  scheduleRecurrenceLabel: string;
+  recurrenceOnce: string;
+  recurrenceDaily: string;
+  recurrenceWeekly: string;
+  scheduleAddBtn: string;
+  scheduleSaveBtn: string;
+  scheduleCancelEditBtn: string;
+  scheduleEditBtn: string;
+  scheduleDeleteBtn: string;
+  scheduleNextRun: string;
+  scheduleLastRun: string;
+  scheduleEmptyTitle: string;
+  scheduleEmptyBody: string;
+  scheduleAddedToast: string;
+  scheduleUpdatedToast: string;
+  scheduleWaitingNetwork: string;
+  scheduleEnqueuedWake: string;
+  scheduleEnqueuedOk: string;
+  scheduleEnqueuedReview: string;
+  scheduleMissedPending: string;
+  scheduleDismissed: string;
+  missedBannerTitle: string;
+  missedBannerBody: string;
+  missedRunNowBtn: string;
+  missedDismissBtn: string;
+  missedRunAllBtn: string;
+  missedDismissAllBtn: string;
+  missedReviewJumpBtn: string;
+  missedScheduledFor: string;
+  groupWindowsTray: string;
+  minimizeToTrayLabel: string;
+  minimizeToTrayHint: string;
+  startWithWindowsLabel: string;
+  startWithWindowsHint: string;
+  startupRegisteredBadge: string;
+  startupNotRegisteredBadge: string;
+  protocolsLabel: string;
+  protocolsRegisteredBadge: string;
+  protocolsNotRegisteredBadge: string;
+  btnRegisterProtocols: string;
+  btnUnregisterProtocols: string;
+  btnFullExit: string;
+  fullExitHint: string;
+  groupBridge: string;
+  bridgeRunningBadge: string;
+  bridgeStoppedBadge: string;
+  bridgeEndpointLabel: string;
+  bridgeTokenLabel: string;
+  bridgeCopyTokenBtn: string;
+  bridgeTokenCopied: string;
+  bridgeRequestsLabel: string;
+  bridgeExtensionNote: string;
+  engineUpdaterTitle: string;
+  engineCheckUpdateBtn: string;
+  engineApplyUpdateBtn: string;
+  engineStatusIdle: string;
+  engineStatusUpToDate: string;
+  engineStatusAvailable: string;
+  engineStatusPendingApply: string;
+  engineStatusApplied: string;
+  engineStatusRolledBack: string;
+  engineStatusError: string;
+  countdownModalTitle: string;
+  countdownModalBody: string;
+  countdownSecondsLabel: string;
+  countdownCancelBtn: string;
+  countdownExecuteNowBtn: string;
+  handoffReceivedToast: string;
+  minutesUnit: string;
 }
 
 const AR: LocaleStrings = {
@@ -300,6 +400,7 @@ const AR: LocaleStrings = {
   navLabel: "التنقل الرئيسي",
   navDownload: "تنزيل",
   navSearch: "بحث",
+  navAutomation: "الأتمتة",
   navQueue: "الطابور",
   navLibrary: "المكتبة",
   navSettings: "الإعدادات",
@@ -586,6 +687,104 @@ const AR: LocaleStrings = {
   unitUnknown: "--",
   bytesPerSec: "/ث",
   closeLabel: "إغلاق",
+  automationTitle: "الأتمتة والمراقبة",
+  automationLead: "راقب القنوات دون تنزيل الأرشيف القديم وجدول التنزيلات مع استدراك ذكي بعد الاستيقاظ.",
+  tabChannels: "مراقبة القنوات",
+  tabSchedules: "جدولة التنزيلات",
+  channelUrlLabel: "رابط القناة",
+  channelUrlPlaceholder: "https://www.youtube.com/@channel",
+  channelTitleLabel: "اسم القناة (اختياري)",
+  channelTitlePlaceholder: "يُجلب تلقائيا عند الاشتراك",
+  channelIntervalLabel: "فترة الفحص",
+  channelSubscribeBtn: "اشتراك في القناة",
+  channelCheckAllBtn: "فحص كل القنوات الآن",
+  channelCheckNowBtn: "فحص الآن",
+  channelUnsubscribeBtn: "إلغاء الاشتراك",
+  channelBaselineHint: "عند الاشتراك تُسجل الفيديوهات الحالية كخط أساس دون تنزيل الأرشيف القديم، وتُضاف المقاطع الجديدة فقط لاحقا.",
+  channelBaselineBadge: "خط الأساس",
+  channelNewCountBadge: "جديد مضاف",
+  channelLastChecked: "آخر فحص",
+  channelNextCheck: "الفحص القادم",
+  channelNeverChecked: "لم يُفحص بعد",
+  channelEmptyTitle: "لا توجد قنوات مراقبة بعد",
+  channelEmptyBody: "أضف رابط قناة أعلاه لتسجيل خط الأساس ومتابعة الرفوعات الجديدة تلقائيا.",
+  channelSubscribedToast: "تم الاشتراك وتسجيل خط الأساس دون تنزيل المقاطع القديمة.",
+  channelCheckedToast: "اكتمل فحص القناة.",
+  channelStatusEnabled: "نشط",
+  channelStatusPaused: "متوقف",
+  scheduleUrlLabel: "رابط التنزيل المجدول",
+  scheduleTitleLabel: "عنوان المهمة (اختياري)",
+  scheduleTitlePlaceholder: "عنوان اختياري للمهمة المجدولة",
+  scheduleRunAtLabel: "موعد التشغيل",
+  scheduleRecurrenceLabel: "التكرار",
+  recurrenceOnce: "مرة واحدة",
+  recurrenceDaily: "يوميا",
+  recurrenceWeekly: "أسبوعيا",
+  scheduleAddBtn: "إضافة جدول",
+  scheduleSaveBtn: "حفظ التعديلات",
+  scheduleCancelEditBtn: "إلغاء التعديل",
+  scheduleEditBtn: "تعديل",
+  scheduleDeleteBtn: "حذف",
+  scheduleNextRun: "التشغيل القادم",
+  scheduleLastRun: "آخر نتيجة",
+  scheduleEmptyTitle: "لا توجد جداول تنزيل",
+  scheduleEmptyBody: "أنشئ مهمة مجدولة لمرة واحدة أو يوميا أو أسبوعيا مع استدراك آمن عند الاستيقاظ.",
+  scheduleAddedToast: "تم حفظ الجدول بنجاح.",
+  scheduleUpdatedToast: "تم تحديث الجدول.",
+  scheduleWaitingNetwork: "بانتظار عودة الشبكة",
+  scheduleEnqueuedWake: "نُفّذ تلقائيا بعد الاستيقاظ",
+  scheduleEnqueuedOk: "أُضيف للطابور",
+  scheduleEnqueuedReview: "نُفّذ من مراجعة الفائتة",
+  scheduleMissedPending: "بانتظار المراجعة",
+  scheduleDismissed: "تم تجاهله",
+  missedBannerTitle: "مهام مجدولة فات موعدها أثناء الإغلاق الكامل",
+  missedBannerBody: "لأنك أغلقت التطبيق بالكامل، لم ننفذ هذه المهام بصمت. اختر تشغيلها الآن أو تجاهلها.",
+  missedRunNowBtn: "تشغيل الآن",
+  missedDismissBtn: "تجاهل",
+  missedRunAllBtn: "تشغيل الكل الآن",
+  missedDismissAllBtn: "تجاهل الكل",
+  missedReviewJumpBtn: "مراجعة الجداول الفائتة",
+  missedScheduledFor: "الموعد الأصلي",
+  groupWindowsTray: "تكامل Windows وشريط النظام",
+  minimizeToTrayLabel: "التصغير إلى شريط النظام عند إغلاق النافذة دائما",
+  minimizeToTrayHint: "عند وجود تنزيلات نشطة أو قنوات أو جداول مفعلة يبقى التطبيق تلقائيا في شريط النظام عند إغلاق النافذة.",
+  startWithWindowsLabel: "تشغيل ReelFinch تلقائيا مع Windows (اختياري)",
+  startWithWindowsHint: "مُعطّل افتراضيا. لا يُكتب أي مفتاح في سجل Windows إلا عند تفعيل هذا الخيار يدويا.",
+  startupRegisteredBadge: "مفعل في بدء التشغيل",
+  startupNotRegisteredBadge: "غير مفعل",
+  protocolsLabel: "روابط البروتوكول",
+  protocolsRegisteredBadge: "مسجل في HKCU",
+  protocolsNotRegisteredBadge: "غير مسجل",
+  btnRegisterProtocols: "تسجيل البروتوكولات",
+  btnUnregisterProtocols: "إلغاء التسجيل",
+  btnFullExit: "خروج كامل من ReelFinch",
+  fullExitHint: "يوقف كل العمليات الخلفية وأيقونة شريط النظام فورا دون أي عمليات عالقة.",
+  groupBridge: "جسر إضافة المتصفح المحلي",
+  bridgeRunningBadge: "يعمل محليا",
+  bridgeStoppedBadge: "متوقف",
+  bridgeEndpointLabel: "العنوان المحلي",
+  bridgeTokenLabel: "رمز المصادقة (X-REELFINCH-Token)",
+  bridgeCopyTokenBtn: "نسخ الرمز",
+  bridgeTokenCopied: "تم النسخ",
+  bridgeRequestsLabel: "الطلبات (مقبول / مرفوض)",
+  bridgeExtensionNote: "حمّل مجلد browser_extension في متصفح Chromium أو Edge وأدخل الرمز للاتصال المباشر المؤكد.",
+  engineUpdaterTitle: "تحديث محرك yt-dlp بأمان",
+  engineCheckUpdateBtn: "فحص التحديثات",
+  engineApplyUpdateBtn: "تنزيل وتطبيق التحديث",
+  engineStatusIdle: "جاهز",
+  engineStatusUpToDate: "محدث لأحدث إصدار",
+  engineStatusAvailable: "تحديث متاح",
+  engineStatusPendingApply: "مؤجل حتى انتهاء الطابور النشط",
+  engineStatusApplied: "تم التحديث والتحقق",
+  engineStatusRolledBack: "تم التراجع تلقائيا لنسخة مستقرة",
+  engineStatusError: "تعذر التحقق من التحديث",
+  countdownModalTitle: "تنفيذ إجراء الطاقة بعد انتهاء الطابور",
+  countdownModalBody: "اكتمل الطابور بنجاح. سيُنفذ الإجراء التالي تلقائيا ما لم تلغِ العد التنازلي.",
+  countdownSecondsLabel: "ثانية متبقية",
+  countdownCancelBtn: "إلغاء الإجراء",
+  countdownExecuteNowBtn: "تنفيذ الآن",
+  handoffReceivedToast: "تم استلام رابط من إضافة المتصفح أو البروتوكول.",
+  minutesUnit: "دقيقة",
 };
 
 const EN: LocaleStrings = {
@@ -594,6 +793,7 @@ const EN: LocaleStrings = {
   navLabel: "Main navigation",
   navDownload: "Download",
   navSearch: "Search",
+  navAutomation: "Automation",
   navQueue: "Queue",
   navLibrary: "Library",
   navSettings: "Settings",
@@ -880,6 +1080,104 @@ const EN: LocaleStrings = {
   unitUnknown: "--",
   bytesPerSec: "/s",
   closeLabel: "Close",
+  automationTitle: "Automation",
+  automationLead: "Monitor channels without downloading old archives and schedule jobs with single-fire wake catch-up.",
+  tabChannels: "Channel Monitoring",
+  tabSchedules: "Download Scheduler",
+  channelUrlLabel: "Channel URL",
+  channelUrlPlaceholder: "https://www.youtube.com/@channel",
+  channelTitleLabel: "Channel label (optional)",
+  channelTitlePlaceholder: "Fetched automatically on subscribe",
+  channelIntervalLabel: "Check interval",
+  channelSubscribeBtn: "Subscribe to channel",
+  channelCheckAllBtn: "Check all channels",
+  channelCheckNowBtn: "Check now",
+  channelUnsubscribeBtn: "Unsubscribe",
+  channelBaselineHint: "Subscribing records current uploads as a baseline without downloading old archive videos. Only future uploads are enqueued.",
+  channelBaselineBadge: "Baseline",
+  channelNewCountBadge: "New queued",
+  channelLastChecked: "Last checked",
+  channelNextCheck: "Next check",
+  channelNeverChecked: "Not checked yet",
+  channelEmptyTitle: "No channel subscriptions yet",
+  channelEmptyBody: "Subscribe to a channel URL above to capture its baseline and auto-queue new uploads.",
+  channelSubscribedToast: "Subscribed and baseline recorded with 0 old videos queued.",
+  channelCheckedToast: "Channel check completed.",
+  channelStatusEnabled: "Active",
+  channelStatusPaused: "Paused",
+  scheduleUrlLabel: "Scheduled media URL",
+  scheduleTitleLabel: "Job title (optional)",
+  scheduleTitlePlaceholder: "Optional label for this schedule",
+  scheduleRunAtLabel: "Run at",
+  scheduleRecurrenceLabel: "Recurrence",
+  recurrenceOnce: "Once",
+  recurrenceDaily: "Daily",
+  recurrenceWeekly: "Weekly",
+  scheduleAddBtn: "Add schedule",
+  scheduleSaveBtn: "Save changes",
+  scheduleCancelEditBtn: "Cancel edit",
+  scheduleEditBtn: "Edit",
+  scheduleDeleteBtn: "Delete",
+  scheduleNextRun: "Next run",
+  scheduleLastRun: "Last result",
+  scheduleEmptyTitle: "No scheduled downloads",
+  scheduleEmptyBody: "Create a one-time, daily, or weekly schedule with reliable wake catch-up.",
+  scheduleAddedToast: "Schedule saved.",
+  scheduleUpdatedToast: "Schedule updated.",
+  scheduleWaitingNetwork: "Waiting for network",
+  scheduleEnqueuedWake: "Enqueued on wake catch-up",
+  scheduleEnqueuedOk: "Enqueued",
+  scheduleEnqueuedReview: "Enqueued from missed review",
+  scheduleMissedPending: "Awaiting missed review",
+  scheduleDismissed: "Dismissed",
+  missedBannerTitle: "Missed Schedules Review (after Full Exit)",
+  missedBannerBody: "ReelFinch was explicitly exited before these scheduled times. Choose whether to run or dismiss them.",
+  missedRunNowBtn: "Run Now",
+  missedDismissBtn: "Dismiss",
+  missedRunAllBtn: "Run all now",
+  missedDismissAllBtn: "Dismiss all",
+  missedReviewJumpBtn: "Review missed schedules",
+  missedScheduledFor: "Scheduled for",
+  groupWindowsTray: "Windows Integration and System Tray",
+  minimizeToTrayLabel: "Always minimize to System Tray on window close",
+  minimizeToTrayHint: "When downloads, channels, or schedules are active, closing the window automatically keeps ReelFinch in the System Tray.",
+  startWithWindowsLabel: "Start ReelFinch with Windows (opt-in)",
+  startWithWindowsHint: "Off by default. Zero Windows Startup registry keys are written unless you explicitly enable this toggle.",
+  startupRegisteredBadge: "Startup enabled",
+  startupNotRegisteredBadge: "Off (not registered)",
+  protocolsLabel: "Protocol handlers",
+  protocolsRegisteredBadge: "Registered (HKCU)",
+  protocolsNotRegisteredBadge: "Not registered",
+  btnRegisterProtocols: "Register protocols",
+  btnUnregisterProtocols: "Unregister",
+  btnFullExit: "Full Exit ReelFinch",
+  fullExitHint: "Stops all background workers, tray icon, and local bridge with 0 lingering processes.",
+  groupBridge: "Browser Extension Local Bridge",
+  bridgeRunningBadge: "Listening locally",
+  bridgeStoppedBadge: "Stopped",
+  bridgeEndpointLabel: "Loopback endpoint",
+  bridgeTokenLabel: "Auth token (X-REELFINCH-Token)",
+  bridgeCopyTokenBtn: "Copy token",
+  bridgeTokenCopied: "Copied",
+  bridgeRequestsLabel: "Requests (accepted / rejected)",
+  bridgeExtensionNote: "Load browser_extension/ in Chrome or Edge and paste this token for confirmed local handoffs.",
+  engineUpdaterTitle: "Safe yt-dlp Engine Updater",
+  engineCheckUpdateBtn: "Check for update",
+  engineApplyUpdateBtn: "Download and update",
+  engineStatusIdle: "Ready",
+  engineStatusUpToDate: "Up to date",
+  engineStatusAvailable: "Update available",
+  engineStatusPendingApply: "Deferred until active queue is idle",
+  engineStatusApplied: "Updated and verified",
+  engineStatusRolledBack: "Auto-rolled back to working engine",
+  engineStatusError: "Update verification error",
+  countdownModalTitle: "Post-Queue Power Action Countdown",
+  countdownModalBody: "Queue finished cleanly. The selected power action will run automatically unless cancelled.",
+  countdownSecondsLabel: "seconds remaining",
+  countdownCancelBtn: "Cancel action",
+  countdownExecuteNowBtn: "Execute now",
+  handoffReceivedToast: "Received link handoff from browser extension or protocol.",
+  minutesUnit: "min",
 };
 
 export const LOCALES: Record<Language, LocaleStrings> = { ar: AR, en: EN };

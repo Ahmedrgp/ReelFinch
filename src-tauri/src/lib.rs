@@ -1,31 +1,42 @@
 pub mod backup;
+pub mod bridge;
 pub mod dpapi;
+pub mod engine_updater;
 pub mod error;
 pub mod job;
 pub mod media_ops;
 pub mod migration;
 pub mod models;
+pub mod monitor;
 pub mod probe;
 pub mod queue;
+pub mod scheduler;
 pub mod search;
 pub mod store;
 pub mod theme;
 pub mod tools;
+pub mod tray;
 pub mod updater;
 pub mod verify;
+pub mod win_integration;
 pub mod ytdlp;
 
+use crate::bridge::{
+    BridgeEnqueueOutcome, BridgeEnqueuePayload, BridgeHandler, BridgePingInfo, LocalBridgeServer,
+};
 use crate::error::AppError;
 use crate::models::{
-    AppSettings, ArchiveInfo, BackupExportResult, BackupImportResult, ChapterInfo, ConflictPolicy,
-    ConflictPrompt, DownloadFormat, DownloadOptions, DuplicateCheckResult, EngineStatus,
-    HistoryEntry, Language, LegacyDetection, LegacyMigrationPreview, LegacyMigrationResult,
-    LibraryItem, MediaPreview, MigrationRollbackResult, NotificationBanner, PlaylistInfo,
-    QueueSnapshot, SearchResponse, SettingsPatch, SubsMode, TaskRecord, TaskStatus, ThemeState,
+    AppSettings, ArchiveInfo, BackupExportResult, BackupImportResult, BridgeStatus,
+    ChannelCheckResult, ChannelSubscription, ChapterInfo, ConflictPolicy, ConflictPrompt,
+    DownloadFormat, DownloadOptions, DuplicateCheckResult, EngineStatus, EngineUpdateState,
+    HistoryEntry, InboundHandoffEvent, Language, LegacyDetection, LegacyMigrationPreview,
+    LegacyMigrationResult, LibraryItem, MediaPreview, MigrationRollbackResult, MissedScheduleItem,
+    NotificationBanner, PlaylistInfo, PostQueueAction, PowerActionStatus, PowerCountdownState,
+    QueueSnapshot, ScheduleRecurrence, ScheduledDownload, SearchResponse, SettingsPatch, SubsMode,
+    TaskRecord, TaskStatus, ThemeState, TrayLifecycleStatus, WindowsIntegrationStatus,
 };
 use crate::queue::{
     allocate_worker_rate_limit_bps, evaluate_power_action, PowerActionExecutor, QueueIndex,
-    SafeHostPowerExecutor,
 };
 use crate::store::{now_ms, AppStore};
 use crate::tools::ToolPaths;
@@ -34,31 +45,53 @@ use crate::verify::{
     commit_staged_file, ensure_path_inside_dir, resolve_conflict_plan, validate_dest_dir,
     validate_media_url, verify_expected_section_duration, verify_staged_media, ConflictPlan,
 };
+use crate::win_integration::{
+    acquire_single_instance, HostPowerExecutor, PowerBroadcastListener, SingleInstanceGuard,
+    SingleInstanceOutcome,
+};
 use crate::ytdlp::{
     build_ytdlp_args, run_ytdlp_attempt, StructuredSignal, TaskControl, YtdlpRunOptions,
 };
 use chrono::Local;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
 use std::thread;
 use std::time::{Duration, SystemTime};
-use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
 
 pub struct AppState {
     pub store: Arc<AppStore>,
-    pub tools: Arc<ToolPaths>,
+    pub tools: Arc<RwLock<ToolPaths>>,
     pub queue: Arc<Mutex<QueueIndex>>,
     pub controls: Arc<Mutex<HashMap<u64, Arc<TaskControl>>>>,
     pub reservation_lock: Arc<Mutex<()>>,
     pub power_executor: Arc<dyn PowerActionExecutor>,
     pub probe_controller: Arc<probe::ProbeController>,
     pub search_controller: Arc<search::SearchController>,
+    pub scheduler: Arc<scheduler::ScheduleCoordinator>,
+    pub bridge: Arc<Mutex<Option<LocalBridgeServer>>>,
+    pub single_instance: Arc<Mutex<Option<SingleInstanceGuard>>>,
+    pub power_broadcast: Arc<Mutex<Option<PowerBroadcastListener>>>,
+    pub in_tray: Arc<AtomicBool>,
+    pub full_exit_requested: Arc<AtomicBool>,
+    pub shutdown_flag: Arc<AtomicBool>,
+    pub shutdown_started: Arc<AtomicBool>,
+    pub power_countdown: Arc<Mutex<Option<PowerCountdownState>>>,
+    pub power_countdown_seq: Arc<AtomicU64>,
+    pub pending_handoffs: Arc<Mutex<Vec<InboundHandoffEvent>>>,
 }
 
 impl AppState {
+    pub fn current_tools(&self) -> ToolPaths {
+        self.tools
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or_else(|_| ToolPaths::discover())
+    }
+
     pub fn emit_queue(&self, app: &AppHandle) {
         if let Ok(q) = self.queue.lock() {
             let _ = app.emit("rf-queue-updated", q.snapshot());
@@ -68,6 +101,62 @@ impl AppState {
     pub fn emit_history(&self, app: &AppHandle) {
         if let Ok(entries) = self.store.load_history() {
             let _ = app.emit("rf-history-updated", entries);
+        }
+    }
+
+    pub fn emit_subscriptions(&self, app: &AppHandle) {
+        if let Ok(subs) = self.store.load_subscriptions() {
+            let _ = app.emit("rf-subscriptions-updated", subs);
+        }
+    }
+
+    pub fn emit_schedules(&self, app: &AppHandle) {
+        if let Ok(list) = self.store.load_schedules() {
+            let _ = app.emit("rf-schedules-updated", list);
+        }
+        if let Ok(missed) = self.scheduler.list_missed_schedules(&self.store) {
+            let _ = app.emit("rf-missed-schedules-updated", missed);
+        }
+    }
+
+    pub fn emit_tray_status(&self, app: &AppHandle) {
+        let status = self.build_tray_status(app);
+        let _ = app.emit("rf-tray-state-changed", status);
+    }
+
+    pub fn build_tray_status(&self, app: &AppHandle) -> TrayLifecycleStatus {
+        let has_active = self
+            .queue
+            .lock()
+            .map(|q| {
+                let sum = q.summary();
+                sum.active > 0 || sum.queued > 0
+            })
+            .unwrap_or(false);
+        let has_subs = monitor::has_enabled_subscriptions(&self.store);
+        let has_schedules = self.scheduler.has_enabled_schedules(&self.store);
+        let minimize = self
+            .store
+            .load_settings()
+            .map(|s| s.minimize_to_tray)
+            .unwrap_or(false);
+        let clean_exit = self
+            .store
+            .load_lifecycle()
+            .ok()
+            .and_then(|l| l.clean_full_exit_at_ms);
+        let window_visible = app
+            .get_webview_window("main")
+            .and_then(|w| w.is_visible().ok())
+            .unwrap_or(!self.in_tray.load(Ordering::Acquire));
+        TrayLifecycleStatus {
+            in_tray: self.in_tray.load(Ordering::Acquire),
+            window_visible,
+            has_active_downloads: has_active,
+            has_enabled_subscriptions: has_subs,
+            has_enabled_schedules: has_schedules,
+            minimize_to_tray: minimize,
+            clean_full_exit_at_ms: clean_exit,
         }
     }
 
@@ -89,10 +178,29 @@ impl AppState {
             .ok()
             .map(|m| m.values().cloned().collect())
             .unwrap_or_default();
-        for ctrl in list {
+        for ctrl in &list {
             ctrl.pause_requested.store(true, Ordering::Release);
             let _ = ctrl.terminate_job();
         }
+        for ctrl in &list {
+            wait_for_zero_pids(ctrl, Duration::from_secs(3));
+        }
+    }
+
+    pub fn active_duplicate_keys(&self) -> HashSet<String> {
+        self.queue
+            .lock()
+            .map(|q| {
+                q.tasks()
+                    .iter()
+                    .filter(|t| {
+                        !t.is_parent
+                            && (t.status.is_queued_or_active() || t.status == TaskStatus::Paused)
+                    })
+                    .filter_map(|t| t.duplicate_key.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 }
 
@@ -100,11 +208,14 @@ impl AppState {
 struct SchedulerCtx {
     app: AppHandle,
     store: Arc<AppStore>,
-    tools: Arc<ToolPaths>,
+    tools: Arc<RwLock<ToolPaths>>,
     queue: Arc<Mutex<QueueIndex>>,
     controls: Arc<Mutex<HashMap<u64, Arc<TaskControl>>>>,
     reservation_lock: Arc<Mutex<()>>,
     power_executor: Arc<dyn PowerActionExecutor>,
+    shutdown_flag: Arc<AtomicBool>,
+    power_countdown: Arc<Mutex<Option<PowerCountdownState>>>,
+    power_countdown_seq: Arc<AtomicU64>,
 }
 
 impl SchedulerCtx {
@@ -117,7 +228,17 @@ impl SchedulerCtx {
             controls: Arc::clone(&state.controls),
             reservation_lock: Arc::clone(&state.reservation_lock),
             power_executor: Arc::clone(&state.power_executor),
+            shutdown_flag: Arc::clone(&state.shutdown_flag),
+            power_countdown: Arc::clone(&state.power_countdown),
+            power_countdown_seq: Arc::clone(&state.power_countdown_seq),
         }
+    }
+
+    fn current_tools(&self) -> ToolPaths {
+        self.tools
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or_else(|_| ToolPaths::discover())
     }
 
     fn emit_queue(&self) {
@@ -197,22 +318,44 @@ impl SchedulerCtx {
             let active_ctrls = self.controls.lock().map(|m| m.len()).unwrap_or(0);
             (q.summary(), active_ctrls)
         };
+        // Activate any deferred yt-dlp engine update once all active downloads drain to 0.
+        if remaining_controls == 0
+            && summary.active == 0
+            && summary.queued == 0
+            && engine_updater::has_pending_engine_update(&self.store)
+        {
+            let store_u = Arc::clone(&self.store);
+            let tools_u = Arc::clone(&self.tools);
+            let app_u = self.app.clone();
+            thread::spawn(move || {
+                if let Ok(updated) = engine_updater::activate_pending_update(&store_u, &tools_u) {
+                    let _ = app_u.emit("rf-engine-update-changed", updated);
+                }
+            });
+        }
+
         if remaining_controls == 0
             && summary.total_leaf > 0
             && summary.active == 0
             && summary.queued == 0
             && summary.paused == 0
         {
-            let power_res = evaluate_power_action(
-                settings.post_queue_action,
-                &summary,
-                settings.allow_power_action_on_failure,
-                self.power_executor.as_ref(),
-            );
-            let should_exit = power_res
-                .as_ref()
-                .map(|p| p.executed && p.detail == "exit")
-                .unwrap_or(false);
+            let has_failures = summary.failed > 0 || summary.cancelled > 0;
+            let mut immediate_power_res = None;
+            let mut trigger_countdown = false;
+            if settings.post_queue_action != PostQueueAction::None {
+                if has_failures && !settings.allow_power_action_on_failure {
+                    // Honor RF02 failure-abort safety guard immediately (no countdown).
+                    immediate_power_res = evaluate_power_action(
+                        settings.post_queue_action,
+                        &summary,
+                        false,
+                        self.power_executor.as_ref(),
+                    );
+                } else {
+                    trigger_countdown = true;
+                }
+            }
             let banner = if (summary.failed > 0 || summary.cancelled > 0)
                 && (summary.succeeded + summary.skipped) > 0
             {
@@ -246,13 +389,106 @@ impl SchedulerCtx {
             };
             if let Ok(mut q) = self.queue.lock() {
                 q.set_banner(Some(banner));
-                q.set_power_status(power_res);
+                if immediate_power_res.is_some() {
+                    q.set_power_status(immediate_power_res);
+                }
             }
             self.emit_queue();
-            if should_exit {
-                self.app.exit(0);
+            if trigger_countdown {
+                self.start_power_countdown(settings.post_queue_action, summary);
             }
         }
+    }
+
+    fn start_power_countdown(&self, action: PostQueueAction, summary: crate::models::QueueSummary) {
+        let total_secs = std::env::var("REELFINCH_POWER_COUNTDOWN_SECS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u32>().ok())
+            .map(|v| v.clamp(3, 60))
+            .unwrap_or(15);
+        let seq = self.power_countdown_seq.fetch_add(1, Ordering::AcqRel) + 1;
+        let initial = PowerCountdownState {
+            active: true,
+            action,
+            seconds_remaining: total_secs,
+            total_seconds: total_secs,
+            summary: summary.clone(),
+        };
+        if let Ok(mut guard) = self.power_countdown.lock() {
+            *guard = Some(initial.clone());
+        }
+        let _ = self.app.emit("rf-power-countdown", initial);
+
+        let ctx = self.clone();
+        thread::spawn(move || {
+            for rem in (1..=total_secs).rev() {
+                if ctx.power_countdown_seq.load(Ordering::Acquire) != seq
+                    || ctx.shutdown_flag.load(Ordering::Acquire)
+                {
+                    return;
+                }
+                let tick = PowerCountdownState {
+                    active: true,
+                    action,
+                    seconds_remaining: rem,
+                    total_seconds: total_secs,
+                    summary: summary.clone(),
+                };
+                if let Ok(mut guard) = ctx.power_countdown.lock() {
+                    *guard = Some(tick.clone());
+                }
+                let _ = ctx.app.emit("rf-power-countdown", tick);
+                thread::sleep(Duration::from_secs(1));
+            }
+            if ctx.power_countdown_seq.load(Ordering::Acquire) != seq
+                || ctx.shutdown_flag.load(Ordering::Acquire)
+            {
+                return;
+            }
+            let _ = ctx.finalize_power_countdown_execution(action, &summary);
+        });
+    }
+
+    fn finalize_power_countdown_execution(
+        &self,
+        action: PostQueueAction,
+        summary: &crate::models::QueueSummary,
+    ) -> Option<PowerActionStatus> {
+        let cleared = PowerCountdownState {
+            active: false,
+            action,
+            seconds_remaining: 0,
+            total_seconds: 15,
+            summary: summary.clone(),
+        };
+        if let Ok(mut guard) = self.power_countdown.lock() {
+            *guard = None;
+        }
+        let _ = self.app.emit("rf-power-countdown", cleared);
+
+        let settings = self.store.load_persisted_settings().ok();
+        let allow_fail = settings
+            .as_ref()
+            .map(|s| s.allow_power_action_on_failure)
+            .unwrap_or(false);
+        let power_res = evaluate_power_action(
+            action,
+            summary,
+            allow_fail,
+            self.power_executor.as_ref(),
+        );
+        let should_exit = power_res
+            .as_ref()
+            .map(|p| p.executed && p.detail == "exit")
+            .unwrap_or(false);
+        if let Ok(mut q) = self.queue.lock() {
+            q.set_power_status(power_res.clone());
+        }
+        self.emit_queue();
+        if should_exit {
+            perform_clean_shutdown(&self.app, true);
+        }
+        power_res
     }
 
     fn run_worker(&self, task: TaskRecord, control: Arc<TaskControl>, max_workers: usize) {
@@ -275,7 +511,8 @@ impl SchedulerCtx {
                 return Err(());
             }
 
-            let Some(ytdlp_exe) = self.tools.yt_dlp.clone() else {
+            let tools_snap = self.current_tools();
+            let Some(ytdlp_exe) = tools_snap.yt_dlp.clone() else {
                 self.mark_error(task_id, "yt-dlp.exe is missing from tools directory.");
                 return Err(());
             };
@@ -318,7 +555,7 @@ impl SchedulerCtx {
                 format: task.format,
                 quality_override: task.quality_override.as_deref(),
                 stage_dir: &stage_dir,
-                tools: &self.tools,
+                tools: &tools_snap,
                 rate_limit_bps,
                 archive_path: archive_opt,
                 proxy_url: proxy_plain.as_deref(),
@@ -425,7 +662,7 @@ impl SchedulerCtx {
                 outcome.captured_filepath.as_deref(),
                 &stage_dir,
                 started_at,
-                self.tools.ffprobe.as_deref(),
+                tools_snap.ffprobe.as_deref(),
             ) {
                 Ok(v) => v,
                 Err(ver_err) => {
@@ -776,7 +1013,7 @@ async fn probe_media_url(
     preferred_sub_langs: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<MediaPreview, AppError> {
-    let tools = Arc::clone(&state.tools);
+    let tools = state.current_tools();
     let controller = Arc::clone(&state.probe_controller);
     let settings = state.store.load_settings().ok();
     let pref_q = preferred_quality
@@ -808,7 +1045,7 @@ async fn search_youtube(
     limit: Option<usize>,
     state: State<'_, AppState>,
 ) -> Result<SearchResponse, AppError> {
-    let tools = Arc::clone(&state.tools);
+    let tools = state.current_tools();
     let controller = Arc::clone(&state.search_controller);
     let sc = scope.unwrap_or_else(|| "videos".to_string());
     let lim = limit.unwrap_or(10);
@@ -829,7 +1066,7 @@ async fn expand_playlist_entries(
     url: String,
     state: State<'_, AppState>,
 ) -> Result<PlaylistInfo, AppError> {
-    let tools = Arc::clone(&state.tools);
+    let tools = state.current_tools();
     tauri::async_runtime::spawn_blocking(move || probe::expand_playlist_entries(&url, &tools))
         .await
         .map_err(|e| AppError::internal(format!("playlist expand failed: {e}")))?
@@ -840,7 +1077,7 @@ async fn expand_playlist_urls(
     url: String,
     state: State<'_, AppState>,
 ) -> Result<Vec<String>, AppError> {
-    let tools = Arc::clone(&state.tools);
+    let tools = state.current_tools();
     tauri::async_runtime::spawn_blocking(move || probe::expand_playlist_urls(&url, &tools))
         .await
         .map_err(|e| AppError::internal(format!("playlist expand failed: {e}")))?
@@ -936,7 +1173,11 @@ fn record_recent_folder(dir: String, state: State<'_, AppState>) -> Result<AppSe
 }
 
 #[tauri::command]
-fn set_language(language: String, state: State<'_, AppState>) -> Result<AppSettings, AppError> {
+fn set_language(
+    language: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<AppSettings, AppError> {
     let lang = match language.trim().to_lowercase().as_str() {
         "ar" => Language::Ar,
         "en" => Language::En,
@@ -946,10 +1187,12 @@ fn set_language(language: String, state: State<'_, AppState>) -> Result<AppSetti
             )));
         }
     };
-    state.store.update_settings(SettingsPatch {
+    let updated = state.store.update_settings(SettingsPatch {
         language: Some(lang),
         ..Default::default()
-    })
+    })?;
+    tray::refresh_tray_language(&app, lang);
+    Ok(updated)
 }
 
 #[tauri::command]
@@ -994,7 +1237,7 @@ async fn pick_backup_file(save_mode: bool) -> Result<Option<String>, AppError> {
 
 #[tauri::command]
 async fn get_engine_status(state: State<'_, AppState>) -> Result<EngineStatus, AppError> {
-    let tools = Arc::clone(&state.tools);
+    let tools = state.current_tools();
     let data_dir = state.store.data_dir().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || tools.probe_status(&data_dir))
         .await
@@ -2268,6 +2511,1076 @@ fn open_folder_select_os(_path: &Path) -> Result<(), AppError> {
     Err(AppError::io("Explorer reveal is only supported on Windows"))
 }
 
+// ---------- RF05 Shared Enqueue Helper & Automation/Tray/Bridge/Windows/Updater Commands ----------
+
+#[allow(clippy::too_many_arguments)]
+fn enqueue_task_internal(
+    app: &AppHandle,
+    state: &AppState,
+    url: &str,
+    format: DownloadFormat,
+    dest_dir: &str,
+    conflict_policy: Option<ConflictPolicy>,
+    use_archive: Option<bool>,
+    quality_override: Option<String>,
+    options: DownloadOptions,
+    title_override: Option<String>,
+    allow_duplicate: bool,
+) -> Result<TaskRecord, AppError> {
+    let valid_url = validate_media_url(url)?;
+    let valid_dest = validate_dest_dir(dest_dir)?;
+    let settings = state.store.load_settings()?;
+    let cp = conflict_policy.unwrap_or(settings.conflict_policy);
+    let arc_flag = use_archive.unwrap_or(settings.use_download_archive);
+    let qual_opt = quality_override
+        .map(|q| q.trim().to_string())
+        .filter(|q| !q.is_empty() && q != "mp3" && q != "best");
+    if let (Some(st), Some(et)) = (options.trim_start_secs, options.trim_end_secs) {
+        media_ops::validate_trim_range(st, et, None, false)?;
+    }
+    let dup_key = media_ops::build_canonical_duplicate_key(&valid_url, format, &options);
+    if !allow_duplicate {
+        let dup = find_duplicate_match(state, &dup_key);
+        if dup.is_duplicate {
+            return Err(AppError::new(
+                "duplicate_task",
+                format!(
+                    "An identical task is already in the queue ({}).",
+                    dup.existing_title.unwrap_or_default()
+                ),
+            ));
+        }
+    }
+    let attempt_id = uuid::Uuid::new_v4().simple().to_string()[..12].to_string();
+    let display_title = title_override
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .or_else(|| options.output_prefix.clone().filter(|s| !s.trim().is_empty()))
+        .unwrap_or_else(|| derive_display_title(&valid_url));
+
+    let rec = {
+        let mut q = state
+            .queue
+            .lock()
+            .map_err(|_| AppError::internal("queue lock poisoned"))?;
+        let task_id = q.allocate_task_id();
+        let task = TaskRecord {
+            task_id,
+            attempt_id,
+            title: display_title,
+            url: valid_url,
+            format,
+            dest_dir: valid_dest.to_string_lossy().to_string(),
+            status: TaskStatus::Queued,
+            percent: 0.0,
+            downloaded_bytes: 0,
+            total_bytes: None,
+            speed_bps: None,
+            eta_secs: None,
+            filepath: None,
+            file_size_bytes: None,
+            error_detail: None,
+            parent_task_id: None,
+            is_parent: false,
+            child_summary: None,
+            use_archive: arc_flag,
+            conflict_policy: cp,
+            quality_override: qual_opt,
+            options,
+            duplicate_key: Some(dup_key),
+            updated_at_ms: now_ms(),
+        };
+        q.insert_existing(task.clone());
+        q.set_banner(None);
+        q.set_power_status(None);
+        task
+    };
+
+    state.persist_queue()?;
+    state.emit_queue(app);
+    SchedulerCtx::from_state(app, state).pump();
+    Ok(rec)
+}
+
+fn check_single_subscription_internal(
+    app: &AppHandle,
+    state: &AppState,
+    id: &str,
+) -> Result<ChannelCheckResult, AppError> {
+    let fetcher = monitor::DefaultChannelFeedFetcher {
+        tools: state.current_tools(),
+    };
+    let active_keys = state.active_duplicate_keys();
+    let archive_set: HashSet<String> = state
+        .store
+        .load_archive_entries()
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+    let res = monitor::poll_subscription(
+        &state.store,
+        &fetcher,
+        id,
+        &active_keys,
+        &archive_set,
+        |sub, entry| {
+            let rec = enqueue_task_internal(
+                app,
+                state,
+                &entry.url,
+                sub.format,
+                &sub.dest_dir,
+                None,
+                None,
+                Some(sub.quality.clone()),
+                DownloadOptions::default(),
+                Some(entry.title.clone()),
+                false,
+            )?;
+            Ok(rec.task_id)
+        },
+    )?;
+    state.emit_subscriptions(app);
+    Ok(res)
+}
+
+fn evaluate_schedules_internal(
+    app: &AppHandle,
+    state: &AppState,
+    is_wake: bool,
+) -> Result<scheduler::ScheduleEvalReport, AppError> {
+    let report = state
+        .scheduler
+        .evaluate_due(&state.store, is_wake, |sch| {
+            let rec = enqueue_task_internal(
+                app,
+                state,
+                &sch.url,
+                sch.format,
+                &sch.dest_dir,
+                None,
+                None,
+                Some(sch.quality.clone()),
+                DownloadOptions::default(),
+                Some(sch.title.clone()),
+                false,
+            )?;
+            Ok(rec.task_id)
+        })?;
+    if !report.enqueued_task_ids.is_empty()
+        || !report.waiting_network_ids.is_empty()
+        || report.skipped_already_executed > 0
+    {
+        state.emit_schedules(app);
+    }
+    Ok(report)
+}
+
+#[tauri::command]
+fn list_subscriptions(state: State<'_, AppState>) -> Result<Vec<ChannelSubscription>, AppError> {
+    state.store.load_subscriptions()
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn add_subscription(
+    url: String,
+    title: Option<String>,
+    interval_mins: Option<u32>,
+    quality: Option<String>,
+    format: Option<String>,
+    dest_dir: Option<String>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<ChannelSubscription, AppError> {
+    let store = Arc::clone(&state.store);
+    let tools = state.current_tools();
+    let settings = state.store.load_settings()?;
+    let dl_fmt = parse_format(format.as_deref().unwrap_or("mp4"))?;
+    let eff_dir = dest_dir
+        .filter(|d| !d.trim().is_empty())
+        .unwrap_or(settings.default_dir);
+    let eff_quality = quality
+        .filter(|q| !q.trim().is_empty())
+        .unwrap_or(settings.default_quality);
+    let eff_interval = interval_mins.unwrap_or(60);
+
+    let sub = tauri::async_runtime::spawn_blocking(move || {
+        let fetcher = monitor::DefaultChannelFeedFetcher { tools };
+        monitor::subscribe_channel(
+            &store,
+            &fetcher,
+            &url,
+            title,
+            eff_interval,
+            &eff_quality,
+            dl_fmt,
+            &eff_dir,
+        )
+    })
+    .await
+    .map_err(|e| AppError::internal(format!("add_subscription task failed: {e}")))??;
+
+    state.emit_subscriptions(&app);
+    state.emit_tray_status(&app);
+    Ok(sub)
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn update_subscription(
+    id: String,
+    title: Option<String>,
+    interval_mins: Option<u32>,
+    quality: Option<String>,
+    format: Option<String>,
+    dest_dir: Option<String>,
+    enabled: Option<bool>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<ChannelSubscription, AppError> {
+    let dl_fmt = match format {
+        Some(ref f) => Some(parse_format(f)?),
+        None => None,
+    };
+    let updated = monitor::update_subscription(
+        &state.store,
+        &id,
+        title,
+        interval_mins,
+        quality,
+        dl_fmt,
+        dest_dir,
+        enabled,
+    )?;
+    state.emit_subscriptions(&app);
+    state.emit_tray_status(&app);
+    Ok(updated)
+}
+
+#[tauri::command]
+fn toggle_subscription(
+    id: String,
+    enabled: bool,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<ChannelSubscription, AppError> {
+    let updated =
+        monitor::update_subscription(&state.store, &id, None, None, None, None, None, Some(enabled))?;
+    state.emit_subscriptions(&app);
+    state.emit_tray_status(&app);
+    Ok(updated)
+}
+
+#[tauri::command]
+fn remove_subscription(
+    id: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<bool, AppError> {
+    let removed = monitor::remove_subscription(&state.store, &id)?;
+    state.emit_subscriptions(&app);
+    state.emit_tray_status(&app);
+    Ok(removed)
+}
+
+#[tauri::command]
+async fn check_subscription_now(
+    id: String,
+    app: AppHandle,
+) -> Result<ChannelCheckResult, AppError> {
+    let app_c = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let st = app_c.state::<AppState>();
+        check_single_subscription_internal(&app_c, &st, &id)
+    })
+    .await
+    .map_err(|e| AppError::internal(format!("check_subscription_now failed: {e}")))?
+}
+
+#[tauri::command]
+async fn check_all_subscriptions_now(app: AppHandle) -> Result<Vec<ChannelCheckResult>, AppError> {
+    let app_c = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let st = app_c.state::<AppState>();
+        let ids: Vec<String> = st
+            .store
+            .load_subscriptions()?
+            .into_iter()
+            .filter(|s| s.enabled)
+            .map(|s| s.id)
+            .collect();
+        let mut results = Vec::with_capacity(ids.len());
+        for id in ids {
+            if let Ok(r) = check_single_subscription_internal(&app_c, &st, &id) {
+                results.push(r);
+            }
+        }
+        Ok::<Vec<ChannelCheckResult>, AppError>(results)
+    })
+    .await
+    .map_err(|e| AppError::internal(format!("check_all_subscriptions_now failed: {e}")))?
+}
+
+#[tauri::command]
+fn list_schedules(state: State<'_, AppState>) -> Result<Vec<ScheduledDownload>, AppError> {
+    state.store.load_schedules()
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn add_schedule(
+    url: String,
+    title: Option<String>,
+    run_at_iso: String,
+    recurrence: Option<ScheduleRecurrence>,
+    format: Option<String>,
+    quality: Option<String>,
+    dest_dir: Option<String>,
+    enabled: Option<bool>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<ScheduledDownload, AppError> {
+    let settings = state.store.load_settings()?;
+    let dl_fmt = parse_format(format.as_deref().unwrap_or("mp4"))?;
+    let eff_dir = dest_dir
+        .filter(|d| !d.trim().is_empty())
+        .unwrap_or(settings.default_dir);
+    let eff_quality = quality
+        .filter(|q| !q.trim().is_empty())
+        .unwrap_or(settings.default_quality);
+    let rec = state.scheduler.add_schedule(
+        &state.store,
+        &url,
+        title,
+        &run_at_iso,
+        recurrence.unwrap_or(ScheduleRecurrence::Once),
+        dl_fmt,
+        &eff_quality,
+        &eff_dir,
+        enabled.unwrap_or(true),
+    )?;
+    state.emit_schedules(&app);
+    state.emit_tray_status(&app);
+    Ok(rec)
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn update_schedule(
+    id: String,
+    url: Option<String>,
+    title: Option<String>,
+    run_at_iso: Option<String>,
+    recurrence: Option<ScheduleRecurrence>,
+    format: Option<String>,
+    quality: Option<String>,
+    dest_dir: Option<String>,
+    enabled: Option<bool>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<ScheduledDownload, AppError> {
+    let dl_fmt = match format {
+        Some(ref f) => Some(parse_format(f)?),
+        None => None,
+    };
+    let rec = state.scheduler.update_schedule(
+        &state.store,
+        &id,
+        url,
+        title,
+        run_at_iso,
+        recurrence,
+        dl_fmt,
+        quality,
+        dest_dir,
+        enabled,
+    )?;
+    state.emit_schedules(&app);
+    state.emit_tray_status(&app);
+    Ok(rec)
+}
+
+#[tauri::command]
+fn toggle_schedule(
+    id: String,
+    enabled: bool,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<ScheduledDownload, AppError> {
+    let rec = state.scheduler.update_schedule(
+        &state.store,
+        &id,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        Some(enabled),
+    )?;
+    state.emit_schedules(&app);
+    state.emit_tray_status(&app);
+    Ok(rec)
+}
+
+#[tauri::command]
+fn delete_schedule(
+    id: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<bool, AppError> {
+    let removed = state.scheduler.cancel_or_delete_schedule(&state.store, &id)?;
+    state.emit_schedules(&app);
+    state.emit_tray_status(&app);
+    Ok(removed)
+}
+
+#[tauri::command]
+fn list_missed_schedules(state: State<'_, AppState>) -> Result<Vec<MissedScheduleItem>, AppError> {
+    state.scheduler.list_missed_schedules(&state.store)
+}
+
+#[tauri::command]
+fn resolve_missed_schedules(
+    action: String,
+    ids: Vec<String>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Vec<MissedScheduleItem>, AppError> {
+    let (_enqueued, remaining) = state.scheduler.resolve_missed_schedules(
+        &state.store,
+        &action,
+        &ids,
+        |item| {
+            let rec = enqueue_task_internal(
+                &app,
+                &state,
+                &item.url,
+                item.format,
+                &item.dest_dir,
+                None,
+                None,
+                Some(item.quality.clone()),
+                DownloadOptions::default(),
+                Some(item.title.clone()),
+                false,
+            )?;
+            Ok(rec.task_id)
+        },
+    )?;
+    state.emit_schedules(&app);
+    Ok(remaining)
+}
+
+/// Deterministic wake-catchup simulation hook strictly gated behind REELFINCH_ENABLE_TEST_HOOKS=1.
+#[tauri::command]
+fn simulate_wake_event(
+    advance_secs: Option<i64>,
+    set_wall_iso: Option<String>,
+    network_online: Option<bool>,
+    duplicate_signals: Option<usize>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<serde_json::Value, AppError> {
+    let hooks_enabled = std::env::var("REELFINCH_ENABLE_TEST_HOOKS")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+    if !hooks_enabled {
+        return Err(AppError::security(
+            "Test wake hook is disabled unless REELFINCH_ENABLE_TEST_HOOKS=1.",
+        ));
+    }
+    if let Some(online) = network_online {
+        state.scheduler.network.set_test_offline(!online);
+    }
+    if let Some(ref iso) = set_wall_iso {
+        let (_, target_ms) = scheduler::parse_run_at_iso(iso)?;
+        state.scheduler.clock.set_wall_ms(target_ms);
+    } else if let Some(delta_s) = advance_secs {
+        state.scheduler.clock.advance_ms(delta_s.saturating_mul(1000));
+    }
+
+    let rounds = duplicate_signals.unwrap_or(1).clamp(1, 5);
+    let mut total_enqueued: Vec<u64> = Vec::new();
+    let mut waiting_ids: Vec<String> = Vec::new();
+    let mut skipped_dup = 0usize;
+
+    for _ in 0..rounds {
+        state.scheduler.notify_wake_signal();
+        let rep = evaluate_schedules_internal(&app, &state, true)?;
+        total_enqueued.extend(rep.enqueued_task_ids);
+        waiting_ids = rep.waiting_network_ids;
+        skipped_dup += rep.skipped_already_executed;
+    }
+
+    Ok(serde_json::json!({
+        "wall_ms": state.scheduler.clock.current_wall_ms(),
+        "wall_iso": scheduler::format_utc_iso(state.scheduler.clock.current_wall_ms()),
+        "network_online": state.scheduler.network.is_online(),
+        "enqueued_task_ids": total_enqueued,
+        "waiting_network_ids": waiting_ids,
+        "skipped_already_executed": skipped_dup,
+    }))
+}
+
+#[tauri::command]
+fn get_tray_status(app: AppHandle, state: State<'_, AppState>) -> TrayLifecycleStatus {
+    state.build_tray_status(&app)
+}
+
+#[tauri::command]
+fn hide_to_tray(app: AppHandle, state: State<'_, AppState>) -> Result<(), AppError> {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.hide();
+    }
+    state.in_tray.store(true, Ordering::Release);
+    state.emit_tray_status(&app);
+    Ok(())
+}
+
+#[tauri::command]
+fn show_from_tray(app: AppHandle, state: State<'_, AppState>) -> Result<(), AppError> {
+    tray::restore_main_window(&app);
+    state.in_tray.store(false, Ordering::Release);
+    state.emit_tray_status(&app);
+    Ok(())
+}
+
+#[tauri::command]
+fn full_exit_app(app: AppHandle) -> Result<(), AppError> {
+    let app_c = app.clone();
+    thread::spawn(move || {
+        thread::sleep(Duration::from_millis(40));
+        perform_clean_shutdown(&app_c, true);
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn get_bridge_status(state: State<'_, AppState>) -> BridgeStatus {
+    if let Ok(guard) = state.bridge.lock() {
+        if let Some(ref srv) = *guard {
+            return srv.status();
+        }
+    }
+    BridgeStatus {
+        running: false,
+        host: "127.0.0.1".to_string(),
+        port: 0,
+        token_preview: String::new(),
+        requests_accepted: 0,
+        requests_rejected: 0,
+    }
+}
+
+#[tauri::command]
+fn get_bridge_token(state: State<'_, AppState>) -> Result<String, AppError> {
+    let guard = state
+        .bridge
+        .lock()
+        .map_err(|_| AppError::internal("bridge lock poisoned"))?;
+    match *guard {
+        Some(ref srv) => Ok(srv.token().to_string()),
+        None => Err(AppError::not_found("Local HTTP bridge is not running.")),
+    }
+}
+
+#[tauri::command]
+fn get_windows_integration_status(
+    state: State<'_, AppState>,
+) -> Result<WindowsIntegrationStatus, AppError> {
+    let st = state.store.load_settings()?;
+    Ok(win_integration::get_windows_integration_status(
+        st.start_with_windows,
+    ))
+}
+
+#[tauri::command]
+fn set_start_with_windows(
+    enabled: bool,
+    state: State<'_, AppState>,
+) -> Result<WindowsIntegrationStatus, AppError> {
+    let exe_path = std::env::current_exe()
+        .map_err(|e| AppError::io(format!("Cannot resolve executable path: {e}")))?;
+    win_integration::apply_startup_setting(enabled, &exe_path)?;
+    let _ = state.store.update_settings(SettingsPatch {
+        start_with_windows: Some(enabled),
+        ..Default::default()
+    })?;
+    Ok(win_integration::get_windows_integration_status(enabled))
+}
+
+#[tauri::command]
+fn register_protocols(state: State<'_, AppState>) -> Result<WindowsIntegrationStatus, AppError> {
+    let exe_path = std::env::current_exe()
+        .map_err(|e| AppError::io(format!("Cannot resolve executable path: {e}")))?;
+    win_integration::register_protocols(&exe_path)?;
+    let st = state.store.load_settings()?;
+    Ok(win_integration::get_windows_integration_status(
+        st.start_with_windows,
+    ))
+}
+
+#[tauri::command]
+fn unregister_protocols(state: State<'_, AppState>) -> Result<WindowsIntegrationStatus, AppError> {
+    win_integration::unregister_protocols()?;
+    let st = state.store.load_settings()?;
+    Ok(win_integration::get_windows_integration_status(
+        st.start_with_windows,
+    ))
+}
+
+#[tauri::command]
+fn take_pending_handoffs(state: State<'_, AppState>) -> Vec<InboundHandoffEvent> {
+    state
+        .pending_handoffs
+        .lock()
+        .map(|mut v| std::mem::take(&mut *v))
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+fn get_power_countdown(state: State<'_, AppState>) -> Option<PowerCountdownState> {
+    state.power_countdown.lock().ok().and_then(|g| g.clone())
+}
+
+#[tauri::command]
+fn cancel_power_countdown(app: AppHandle, state: State<'_, AppState>) -> bool {
+    state.power_countdown_seq.fetch_add(1, Ordering::AcqRel);
+    let prev = state
+        .power_countdown
+        .lock()
+        .ok()
+        .and_then(|mut g| g.take());
+    if let Some(p) = prev {
+        let _ = app.emit(
+            "rf-power-countdown",
+            PowerCountdownState {
+                active: false,
+                action: p.action,
+                seconds_remaining: 0,
+                total_seconds: p.total_seconds,
+                summary: p.summary,
+            },
+        );
+        if let Ok(mut q) = state.queue.lock() {
+            q.set_power_status(Some(PowerActionStatus {
+                action: p.action,
+                executed: false,
+                skipped_reason: Some("cancelled_by_user".to_string()),
+                detail: "Power action countdown cancelled by user.".to_string(),
+            }));
+        }
+        state.emit_queue(&app);
+        return true;
+    }
+    false
+}
+
+#[tauri::command]
+fn execute_power_countdown_now(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Option<PowerActionStatus> {
+    state.power_countdown_seq.fetch_add(1, Ordering::AcqRel);
+    let prev = state
+        .power_countdown
+        .lock()
+        .ok()
+        .and_then(|mut g| g.take())?;
+    let ctx = SchedulerCtx::from_state(&app, &state);
+    ctx.finalize_power_countdown_execution(prev.action, &prev.summary)
+}
+
+#[tauri::command]
+async fn get_engine_update_state(state: State<'_, AppState>) -> Result<EngineUpdateState, AppError> {
+    let store = Arc::clone(&state.store);
+    let tools = state.current_tools();
+    tauri::async_runtime::spawn_blocking(move || {
+        engine_updater::get_engine_update_state(&store, &tools)
+    })
+    .await
+    .map_err(|e| AppError::internal(format!("get_engine_update_state failed: {e}")))?
+}
+
+#[tauri::command]
+async fn check_ytdlp_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<EngineUpdateState, AppError> {
+    let store = Arc::clone(&state.store);
+    let tools = state.current_tools();
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        engine_updater::check_ytdlp_update(&store, &tools)
+    })
+    .await
+    .map_err(|e| AppError::internal(format!("check_ytdlp_update failed: {e}")))??;
+    let _ = app.emit("rf-engine-update-changed", res.clone());
+    Ok(res)
+}
+
+#[tauri::command]
+async fn apply_ytdlp_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<EngineUpdateState, AppError> {
+    let store = Arc::clone(&state.store);
+    let tools_lock = Arc::clone(&state.tools);
+    let active_dl = state
+        .controls
+        .lock()
+        .map(|m| m.len())
+        .unwrap_or(0)
+        + state
+            .queue
+            .lock()
+            .map(|q| q.summary().active)
+            .unwrap_or(0);
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        engine_updater::download_and_stage_or_apply(&store, &tools_lock, active_dl)
+    })
+    .await
+    .map_err(|e| AppError::internal(format!("apply_ytdlp_update failed: {e}")))??;
+    let _ = app.emit("rf-engine-update-changed", res.clone());
+    Ok(res)
+}
+
+struct AppBridgeHandler {
+    app: AppHandle,
+}
+
+impl BridgeHandler for AppBridgeHandler {
+    fn on_ping(&self) -> BridgePingInfo {
+        let st = self.app.state::<AppState>();
+        let active_count = st
+            .queue
+            .lock()
+            .map(|q| {
+                let s = q.summary();
+                s.active + s.queued
+            })
+            .unwrap_or(0);
+        BridgePingInfo {
+            active_count,
+            in_tray: st.in_tray.load(Ordering::Acquire),
+        }
+    }
+
+    fn on_enqueue(&self, payload: BridgeEnqueuePayload) -> Result<BridgeEnqueueOutcome, AppError> {
+        let st = self.app.state::<AppState>();
+        let mode_low = payload
+            .mode
+            .as_deref()
+            .unwrap_or("video")
+            .trim()
+            .to_ascii_lowercase();
+
+        if matches!(mode_low.as_str(), "preview" | "playlist" | "thumbnail") {
+            tray::restore_main_window(&self.app);
+            st.in_tray.store(false, Ordering::Release);
+            st.emit_tray_status(&self.app);
+            let evt = InboundHandoffEvent {
+                kind: "url".to_string(),
+                url: Some(payload.url),
+                mode: Some(mode_low),
+                quality: payload.quality,
+                urls: Vec::new(),
+                source: "bridge".to_string(),
+            };
+            if let Ok(mut pending) = st.pending_handoffs.lock() {
+                pending.push(evt.clone());
+            }
+            let _ = self.app.emit("rf-inbound-handoff", evt);
+            return Ok(BridgeEnqueueOutcome {
+                status: "opened_preview".to_string(),
+                task_id: None,
+            });
+        }
+
+        let dl_fmt = if matches!(mode_low.as_str(), "audio" | "mp3") {
+            DownloadFormat::Mp3
+        } else {
+            DownloadFormat::Mp4
+        };
+        let settings = st.store.load_settings()?;
+        let dest_dir = payload
+            .dest_dir
+            .filter(|d| !d.trim().is_empty())
+            .unwrap_or(settings.default_dir);
+
+        match enqueue_task_internal(
+            &self.app,
+            &st,
+            &payload.url,
+            dl_fmt,
+            &dest_dir,
+            None,
+            None,
+            payload.quality,
+            DownloadOptions::default(),
+            payload.title,
+            false,
+        ) {
+            Ok(rec) => Ok(BridgeEnqueueOutcome {
+                status: "enqueued".to_string(),
+                task_id: Some(rec.task_id),
+            }),
+            Err(e) if e.code == "duplicate_task" => {
+                let dup_key = media_ops::build_canonical_duplicate_key(
+                    &payload.url,
+                    dl_fmt,
+                    &DownloadOptions::default(),
+                );
+                let existing_id = st.queue.lock().ok().and_then(|q| {
+                    q.tasks()
+                        .iter()
+                        .find(|t| t.duplicate_key.as_deref() == Some(dup_key.as_str()))
+                        .map(|t| t.task_id)
+                });
+                Ok(BridgeEnqueueOutcome {
+                    status: "duplicate".to_string(),
+                    task_id: existing_id,
+                })
+            }
+            Err(e) => Err(e),
+        }
+    }
+}
+
+fn dispatch_inbound_cli_args(app: &AppHandle, args: &[String], restore_window: bool) {
+    let st = app.state::<AppState>();
+    if restore_window {
+        tray::restore_main_window(app);
+        st.in_tray.store(false, Ordering::Release);
+        st.emit_tray_status(app);
+    }
+    for raw in args {
+        let arg = raw.trim().trim_matches('"');
+        if arg.is_empty() || arg.starts_with("--") {
+            continue;
+        }
+        let low = arg.to_ascii_lowercase();
+        if low.starts_with("reelfinch://") || low.starts_with("byload://") {
+            match win_integration::parse_protocol_uri(arg) {
+                Ok(parsed) => {
+                    let evt = InboundHandoffEvent {
+                        kind: "url".to_string(),
+                        url: Some(parsed.url.clone()),
+                        mode: parsed.mode.clone(),
+                        quality: parsed.quality.clone(),
+                        urls: Vec::new(),
+                        source: parsed.scheme.clone(),
+                    };
+                    if parsed.action == "enqueue" {
+                        let dl_fmt = match parsed.mode.as_deref() {
+                            Some("audio") | Some("mp3") => DownloadFormat::Mp3,
+                            _ => DownloadFormat::Mp4,
+                        };
+                        if let Ok(settings) = st.store.load_settings() {
+                            let _ = enqueue_task_internal(
+                                app,
+                                &st,
+                                &parsed.url,
+                                dl_fmt,
+                                &settings.default_dir,
+                                None,
+                                None,
+                                parsed.quality,
+                                DownloadOptions::default(),
+                                None,
+                                false,
+                            );
+                        }
+                    }
+                    if let Ok(mut pending) = st.pending_handoffs.lock() {
+                        pending.push(evt.clone());
+                    }
+                    let _ = app.emit("rf-inbound-handoff", evt);
+                }
+                Err(e) => {
+                    let _ = st.store.append_error_log("protocol", &e.message);
+                }
+            }
+        } else {
+            let p = Path::new(arg);
+            let ext = p
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_default();
+            if matches!(ext.as_str(), "byload" | "ytdn" | "txt") && p.is_file() {
+                match media_ops::parse_batch_links_file(p) {
+                    Ok(urls) => {
+                        let evt = InboundHandoffEvent {
+                            kind: "batch_file".to_string(),
+                            url: None,
+                            mode: None,
+                            quality: None,
+                            urls,
+                            source: "file".to_string(),
+                        };
+                        if let Ok(mut pending) = st.pending_handoffs.lock() {
+                            pending.push(evt.clone());
+                        }
+                        let _ = app.emit("rf-inbound-handoff", evt);
+                    }
+                    Err(e) => {
+                        let _ = st.store.append_error_log("batch_handoff", &e.message);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn perform_clean_shutdown(app: &AppHandle, record_full_exit_timestamp: bool) {
+    let st = app.state::<AppState>();
+    if st.shutdown_started.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    st.full_exit_requested.store(true, Ordering::Release);
+    st.shutdown_flag.store(true, Ordering::Release);
+    st.in_tray.store(false, Ordering::Release);
+    st.power_countdown_seq.fetch_add(1, Ordering::AcqRel);
+
+    if record_full_exit_timestamp {
+        let _ = st.scheduler.record_clean_full_exit(&st.store);
+    }
+
+    st.probe_controller.cancel_active();
+    st.search_controller.cancel_active();
+    st.terminate_all_jobs();
+
+    // Normalize any active/queued leaf tasks to paused before persisting cleanly.
+    if let Ok(mut q) = st.queue.lock() {
+        let active_ids: Vec<u64> = q
+            .tasks()
+            .iter()
+            .filter(|t| !t.is_parent && t.status.is_queued_or_active())
+            .map(|t| t.task_id)
+            .collect();
+        for tid in active_ids {
+            q.update_task(tid, |t| {
+                t.status = TaskStatus::Paused;
+                t.speed_bps = None;
+                t.eta_secs = None;
+                t.updated_at_ms = now_ms();
+            });
+        }
+    }
+    let _ = st.persist_queue();
+
+    if let Ok(mut br) = st.bridge.lock() {
+        if let Some(srv) = br.take() {
+            srv.stop();
+        }
+    }
+    if let Ok(mut pb) = st.power_broadcast.lock() {
+        if let Some(listener) = pb.take() {
+            listener.stop();
+        }
+    }
+    if let Ok(mut si) = st.single_instance.lock() {
+        if let Some(guard) = si.take() {
+            guard.stop();
+        }
+    }
+    tray::destroy_system_tray(app);
+    app.exit(0);
+}
+
+fn handle_tray_menu_action(app: &AppHandle, menu_id: &str) {
+    match menu_id {
+        tray::MENU_SHOW => {
+            let st = app.state::<AppState>();
+            tray::restore_main_window(app);
+            st.in_tray.store(false, Ordering::Release);
+            st.emit_tray_status(app);
+        }
+        tray::MENU_PAUSE_RESUME => {
+            let app_c = app.clone();
+            thread::spawn(move || {
+                let st = app_c.state::<AppState>();
+                let has_running = st
+                    .queue
+                    .lock()
+                    .map(|q| {
+                        let sum = q.summary();
+                        sum.active + sum.queued > 0
+                    })
+                    .unwrap_or(false);
+                let ctx = SchedulerCtx::from_state(&app_c, &st);
+                if has_running {
+                    st.terminate_all_jobs();
+                    if let Ok(mut q) = st.queue.lock() {
+                        let ids: Vec<u64> = q
+                            .tasks()
+                            .iter()
+                            .filter(|t| !t.is_parent && t.status.is_queued_or_active())
+                            .map(|t| t.task_id)
+                            .collect();
+                        for id in ids {
+                            q.update_task(id, |t| {
+                                t.status = TaskStatus::Paused;
+                                t.speed_bps = None;
+                                t.eta_secs = None;
+                                t.updated_at_ms = now_ms();
+                            });
+                        }
+                    }
+                    ctx.persist_queue();
+                    ctx.emit_queue();
+                } else {
+                    if let Ok(mut q) = st.queue.lock() {
+                        let pending_c: HashSet<u64> =
+                            q.pending_conflicts().iter().map(|c| c.task_id).collect();
+                        let ids: Vec<u64> = q
+                            .tasks()
+                            .iter()
+                            .filter(|t| {
+                                !t.is_parent
+                                    && t.status == TaskStatus::Paused
+                                    && !pending_c.contains(&t.task_id)
+                            })
+                            .map(|t| t.task_id)
+                            .collect();
+                        for id in ids {
+                            q.update_task(id, |t| {
+                                t.status = TaskStatus::Queued;
+                                t.error_detail = None;
+                                t.updated_at_ms = now_ms();
+                            });
+                        }
+                    }
+                    ctx.persist_queue();
+                    ctx.emit_queue();
+                    ctx.pump();
+                }
+            });
+        }
+        tray::MENU_CHECK_CHANNELS => {
+            let app_c = app.clone();
+            thread::spawn(move || {
+                let st = app_c.state::<AppState>();
+                if let Ok(subs) = st.store.load_subscriptions() {
+                    for s in subs.into_iter().filter(|x| x.enabled) {
+                        let _ = check_single_subscription_internal(&app_c, &st, &s.id);
+                    }
+                }
+            });
+        }
+        tray::MENU_FULL_EXIT => {
+            let app_c = app.clone();
+            thread::spawn(move || {
+                perform_clean_shutdown(&app_c, true);
+            });
+        }
+        _ => {}
+    }
+}
+
 pub fn run() {
     let store = match AppStore::open_default() {
         Ok(s) => Arc::new(s),
@@ -2276,27 +3589,155 @@ pub fn run() {
             return;
         }
     };
-    let initial_theme_dark = store
-        .load_settings()
+
+    let cli_args: Vec<String> = std::env::args().skip(1).collect();
+    let start_minimized = cli_args.iter().any(|a| a.eq_ignore_ascii_case("--minimized"));
+
+    // Single-instance check BEFORE WebView2 creation so secondary launches hand off fast & exit 0.
+    let single_guard = match acquire_single_instance(store.data_dir(), &cli_args) {
+        Ok(SingleInstanceOutcome::Primary(guard)) => Some(guard),
+        Ok(SingleInstanceOutcome::SecondaryForwarded) => return,
+        Err(e) => {
+            let _ = store.append_error_log("single_instance", &e.message);
+            None
+        }
+    };
+
+    let initial_settings = store.load_settings().ok();
+    let initial_lang = initial_settings
+        .as_ref()
+        .map(|s| s.language)
+        .unwrap_or(Language::Ar);
+    let initial_theme_dark = initial_settings
+        .as_ref()
         .map(|s| theme::resolve_theme_state(&s.theme_mode).resolved_dark)
         .unwrap_or(true);
+
     let (next_id, restored_tasks) = store.load_queue().unwrap_or((1, Vec::new()));
+    let scheduler = Arc::new(scheduler::ScheduleCoordinator::new());
+    let _ = scheduler.reconcile_on_startup(&store);
+    let discovered_tools = ToolPaths::discover_with_data_dir(store.data_dir());
+
     let state = AppState {
-        store,
-        tools: Arc::new(ToolPaths::discover()),
+        store: Arc::clone(&store),
+        tools: Arc::new(RwLock::new(discovered_tools)),
         queue: Arc::new(Mutex::new(QueueIndex::from_tasks(next_id, restored_tasks))),
         controls: Arc::new(Mutex::new(HashMap::new())),
         reservation_lock: Arc::new(Mutex::new(())),
-        power_executor: Arc::new(SafeHostPowerExecutor),
+        power_executor: Arc::new(HostPowerExecutor),
         probe_controller: Arc::new(probe::ProbeController::new()),
         search_controller: Arc::new(search::SearchController::new()),
+        scheduler: Arc::clone(&scheduler),
+        bridge: Arc::new(Mutex::new(None)),
+        single_instance: Arc::new(Mutex::new(single_guard)),
+        power_broadcast: Arc::new(Mutex::new(None)),
+        in_tray: Arc::new(AtomicBool::new(start_minimized)),
+        full_exit_requested: Arc::new(AtomicBool::new(false)),
+        shutdown_flag: Arc::new(AtomicBool::new(false)),
+        shutdown_started: Arc::new(AtomicBool::new(false)),
+        power_countdown: Arc::new(Mutex::new(None)),
+        power_countdown_seq: Arc::new(AtomicU64::new(0)),
+        pending_handoffs: Arc::new(Mutex::new(Vec::new())),
     };
 
+    let startup_args = cli_args;
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(state)
         .setup(move |app| {
-            apply_main_window_theme(app.handle(), initial_theme_dark);
+            let handle = app.handle().clone();
+            apply_main_window_theme(&handle, initial_theme_dark);
+
+            if start_minimized {
+                if let Some(win) = handle.get_webview_window("main") {
+                    let _ = win.hide();
+                }
+            }
+
+            let _ = tray::setup_system_tray(&handle, initial_lang, handle_tray_menu_action);
+
+            // Parse any protocol/batch CLI args passed on initial launch without blocking window show.
+            if !startup_args.is_empty() {
+                dispatch_inbound_cli_args(&handle, &startup_args, false);
+            }
+
+            // Start Local Authenticated HTTP Bridge, Single-Instance IPC, WM_POWERBROADCAST,
+            // and Automation Loop off the startup path so cold startup stays well below 1000ms.
+            let handle_bg = handle.clone();
+            thread::spawn(move || {
+                let st = handle_bg.state::<AppState>();
+
+                // 1. Start Local HTTP Bridge on 127.0.0.1
+                let bridge_handler = Arc::new(AppBridgeHandler {
+                    app: handle_bg.clone(),
+                });
+                match LocalBridgeServer::start(
+                    st.store.bridge_state_path.clone(),
+                    None,
+                    bridge_handler,
+                ) {
+                    Ok(srv) => {
+                        if let Ok(mut g) = st.bridge.lock() {
+                            *g = Some(srv);
+                        }
+                    }
+                    Err(e) => {
+                        let _ = st.store.append_error_log("bridge", &e.message);
+                    }
+                }
+
+                // 2. Start Single-Instance loopback IPC listener
+                let handle_ipc = handle_bg.clone();
+                if let Ok(guard) = st.single_instance.lock() {
+                    if let Some(ref si) = *guard {
+                        let _ = si.start_ipc_listener(move |fwd_args| {
+                            dispatch_inbound_cli_args(&handle_ipc, &fwd_args, true);
+                        });
+                    }
+                }
+
+                // 3. Start Windows WM_POWERBROADCAST listener
+                let handle_wake = handle_bg.clone();
+                let pb = PowerBroadcastListener::start(move || {
+                    let st_w = handle_wake.state::<AppState>();
+                    st_w.scheduler.notify_wake_signal();
+                    let _ = evaluate_schedules_internal(&handle_wake, &st_w, true);
+                });
+                if let Ok(mut g) = st.power_broadcast.lock() {
+                    *g = Some(pb);
+                }
+
+                // 4. Unified non-blocking background scheduler & channel polling loop.
+                // Delay first tick so cold startup settles cleanly before any background probes.
+                let mut tick_count: u64 = 0;
+                while !st.shutdown_flag.load(Ordering::Acquire) {
+                    for _ in 0..20 {
+                        if st.shutdown_flag.load(Ordering::Acquire) {
+                            return;
+                        }
+                        thread::sleep(Duration::from_millis(100));
+                    }
+                    tick_count = tick_count.saturating_add(1);
+                    let woke = st.scheduler.check_wall_clock_drift();
+                    if tick_count >= 2 || woke {
+                        let _ = evaluate_schedules_internal(&handle_bg, &st, woke);
+                    }
+                    // Channel periodic polling starts only after 15s (tick >= 8) and checks due intervals.
+                    if tick_count >= 8 && tick_count % 15 == 0 {
+                        let due_ids = monitor::due_subscription_ids(
+                            &st.store,
+                            st.scheduler.clock.current_wall_ms(),
+                        );
+                        for sub_id in due_ids {
+                            if st.shutdown_flag.load(Ordering::Acquire) {
+                                return;
+                            }
+                            let _ = check_single_subscription_internal(&handle_bg, &st, &sub_id);
+                        }
+                    }
+                }
+            });
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -2354,19 +3795,110 @@ pub fn run() {
             migrate_from_legacy_byload,
             rollback_legacy_migration,
             has_migration_rollback,
+            // RF05 Commands
+            list_subscriptions,
+            add_subscription,
+            update_subscription,
+            toggle_subscription,
+            remove_subscription,
+            check_subscription_now,
+            check_all_subscriptions_now,
+            list_schedules,
+            add_schedule,
+            update_schedule,
+            toggle_schedule,
+            delete_schedule,
+            list_missed_schedules,
+            resolve_missed_schedules,
+            simulate_wake_event,
+            get_tray_status,
+            hide_to_tray,
+            show_from_tray,
+            full_exit_app,
+            get_bridge_status,
+            get_bridge_token,
+            get_windows_integration_status,
+            set_start_with_windows,
+            register_protocols,
+            unregister_protocols,
+            take_pending_handoffs,
+            get_power_countdown,
+            cancel_power_countdown,
+            execute_power_countdown_now,
+            get_engine_update_state,
+            check_ytdlp_update,
+            apply_ytdlp_update,
         ]);
 
     let app_result = builder.build(tauri::generate_context!());
     match app_result {
         Ok(app) => {
-            app.run(|app_handle, event| {
-                if let RunEvent::ExitRequested { .. } | RunEvent::Exit = event {
+            app.run(|app_handle, event| match event {
+                RunEvent::WindowEvent {
+                    label,
+                    event: WindowEvent::CloseRequested { api, .. },
+                    ..
+                } if label == "main" => {
                     let st = app_handle.state::<AppState>();
-                    st.probe_controller.cancel_active();
-                    st.search_controller.cancel_active();
-                    st.terminate_all_jobs();
-                    let _ = st.persist_queue();
+                    if st.full_exit_requested.load(Ordering::Acquire) {
+                        return;
+                    }
+                    let status = st.build_tray_status(app_handle);
+                    if tray::should_hide_to_tray_on_close(
+                        status.has_active_downloads,
+                        status.has_enabled_subscriptions,
+                        status.has_enabled_schedules,
+                        status.minimize_to_tray,
+                    ) {
+                        api.prevent_close();
+                        if let Some(win) = app_handle.get_webview_window("main") {
+                            let _ = win.hide();
+                        }
+                        st.in_tray.store(true, Ordering::Release);
+                        st.emit_tray_status(app_handle);
+                    } else {
+                        api.prevent_close();
+                        let app_c = app_handle.clone();
+                        thread::spawn(move || {
+                            perform_clean_shutdown(&app_c, false);
+                        });
+                    }
                 }
+                RunEvent::ExitRequested { api, .. } => {
+                    let st = app_handle.state::<AppState>();
+                    if st.in_tray.load(Ordering::Acquire)
+                        && !st.full_exit_requested.load(Ordering::Acquire)
+                    {
+                        api.prevent_exit();
+                    }
+                }
+                RunEvent::Exit => {
+                    let st = app_handle.state::<AppState>();
+                    if !st.shutdown_started.swap(true, Ordering::AcqRel) {
+                        st.shutdown_flag.store(true, Ordering::Release);
+                        st.probe_controller.cancel_active();
+                        st.search_controller.cancel_active();
+                        st.terminate_all_jobs();
+                        let _ = st.persist_queue();
+                        if let Ok(mut br) = st.bridge.lock() {
+                            if let Some(srv) = br.take() {
+                                srv.stop();
+                            }
+                        }
+                        if let Ok(mut pb) = st.power_broadcast.lock() {
+                            if let Some(l) = pb.take() {
+                                l.stop();
+                            }
+                        }
+                        if let Ok(mut si) = st.single_instance.lock() {
+                            if let Some(g) = si.take() {
+                                g.stop();
+                            }
+                        }
+                        tray::destroy_system_tray(app_handle);
+                    }
+                }
+                _ => {}
             });
         }
         Err(e) => {

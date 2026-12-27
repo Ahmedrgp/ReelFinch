@@ -318,6 +318,10 @@ pub struct PersistedSettings {
     pub create_playlist_subfolder: bool,
     #[serde(default = "default_true")]
     pub number_playlist_files: bool,
+    #[serde(default)]
+    pub minimize_to_tray: bool,
+    #[serde(default)]
+    pub start_with_windows: bool,
 }
 
 fn default_sponsorblock_cats() -> Vec<String> {
@@ -361,6 +365,8 @@ pub struct AppSettings {
     pub embed_thumbnail: bool,
     pub create_playlist_subfolder: bool,
     pub number_playlist_files: bool,
+    pub minimize_to_tray: bool,
+    pub start_with_windows: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -398,6 +404,8 @@ pub struct SettingsPatch {
     pub embed_thumbnail: Option<bool>,
     pub create_playlist_subfolder: Option<bool>,
     pub number_playlist_files: Option<bool>,
+    pub minimize_to_tray: Option<bool>,
+    pub start_with_windows: Option<bool>,
 }
 
 fn default_settings_version() -> u32 {
@@ -621,4 +629,167 @@ pub struct DuplicateCheckResult {
 pub struct ThemeState {
     pub system_prefers_dark: bool,
     pub resolved_dark: bool,
+}
+
+// ---------- RF05 Automation, Tray, Bridge, Windows Integration & Engine Updater DTOs ----------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChannelSubscription {
+    pub id: String,
+    pub url: String,
+    pub title: String,
+    pub interval_mins: u32,
+    pub quality: String,
+    pub format: DownloadFormat,
+    pub dest_dir: String,
+    pub enabled: bool,
+    #[serde(default)]
+    pub seen_ids: Vec<String>,
+    #[serde(default)]
+    pub baseline_count: usize,
+    #[serde(default)]
+    pub new_enqueued_total: usize,
+    pub created_at_ms: u64,
+    #[serde(default)]
+    pub last_checked_at_ms: Option<u64>,
+    #[serde(default)]
+    pub next_check_at_ms: Option<u64>,
+    #[serde(default)]
+    pub last_error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChannelCheckResult {
+    pub subscription_id: String,
+    pub checked_entries: usize,
+    pub new_enqueued: usize,
+    pub skipped_existing: usize,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ScheduleRecurrence {
+    #[default]
+    Once,
+    Daily,
+    Weekly,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScheduledDownload {
+    pub id: String,
+    pub url: String,
+    pub title: String,
+    pub run_at_iso: String,
+    pub next_run_at_ms: u64,
+    pub recurrence: ScheduleRecurrence,
+    pub format: DownloadFormat,
+    pub quality: String,
+    pub dest_dir: String,
+    pub enabled: bool,
+    #[serde(default)]
+    pub cancelled: bool,
+    #[serde(default)]
+    pub last_executed_slot: Option<String>,
+    #[serde(default)]
+    pub executed_slots: Vec<String>,
+    #[serde(default)]
+    pub dismissed_slots: Vec<String>,
+    #[serde(default)]
+    pub last_run_at_ms: Option<u64>,
+    #[serde(default)]
+    pub last_run_status: Option<String>,
+    #[serde(default)]
+    pub last_error: Option<String>,
+    pub created_at_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MissedScheduleItem {
+    pub schedule_id: String,
+    pub title: String,
+    pub url: String,
+    pub slot_key: String,
+    pub scheduled_for_ms: u64,
+    pub scheduled_for_iso: String,
+    pub format: DownloadFormat,
+    pub quality: String,
+    pub dest_dir: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LifecycleState {
+    #[serde(default)]
+    pub clean_full_exit_at_ms: Option<u64>,
+    #[serde(default)]
+    pub last_seen_wall_ms: u64,
+    #[serde(default)]
+    pub missed_review: Vec<MissedScheduleItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TrayLifecycleStatus {
+    pub in_tray: bool,
+    pub window_visible: bool,
+    pub has_active_downloads: bool,
+    pub has_enabled_subscriptions: bool,
+    pub has_enabled_schedules: bool,
+    pub minimize_to_tray: bool,
+    pub clean_full_exit_at_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BridgeStatus {
+    pub running: bool,
+    pub host: String,
+    pub port: u16,
+    pub token_preview: String,
+    pub requests_accepted: u64,
+    pub requests_rejected: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WindowsIntegrationStatus {
+    pub start_with_windows: bool,
+    pub startup_registry_present: bool,
+    pub reelfinch_protocol_registered: bool,
+    pub byload_protocol_registered: bool,
+    pub registry_base_override: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InboundHandoffEvent {
+    pub kind: String,
+    pub url: Option<String>,
+    pub mode: Option<String>,
+    pub quality: Option<String>,
+    pub urls: Vec<String>,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PowerCountdownState {
+    pub active: bool,
+    pub action: PostQueueAction,
+    pub seconds_remaining: u32,
+    pub total_seconds: u32,
+    pub summary: QueueSummary,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct EngineUpdateState {
+    pub status: String,
+    pub current_version: Option<String>,
+    pub latest_version: Option<String>,
+    pub active_ytdlp_path: Option<String>,
+    pub bundled_ytdlp_path: Option<String>,
+    pub pending_version: Option<String>,
+    pub pending_staged_path: Option<String>,
+    pub pending_sha256: Option<String>,
+    pub last_checked_at_ms: Option<u64>,
+    pub last_message: Option<String>,
+    pub rolled_back_from: Option<String>,
+    pub download_url: Option<String>,
+    pub checksums_url: Option<String>,
 }

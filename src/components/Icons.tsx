@@ -373,3 +373,60 @@ export function IconSliders({ size = 15, ...props }: IconProps) {
     </svg>
   );
 }
+
+export function IconAutomation({ size = 18, ...props }: IconProps) {
+  return (
+    <svg {...baseProps(size, props)}>
+      <circle cx="12" cy="12" r="2.2" />
+      <path d="M16.2 7.8a6 6 0 0 1 0 8.4" />
+      <path d="M7.8 16.2a6 6 0 0 1 0-8.4" />
+      <path d="M19 5a10 10 0 0 1 0 14" />
+      <path d="M5 19a10 10 0 0 1 0-14" />
+    </svg>
+  );
+}
+
+export function IconCalendar({ size = 16, ...props }: IconProps) {
+  return (
+    <svg {...baseProps(size, props)}>
+      <rect x="3.5" y="5" width="17" height="15.5" rx="2" />
+      <path d="M8 3v4M16 3v4M3.5 10h17" />
+    </svg>
+  );
+}
+
+export function IconPower({ size = 16, ...props }: IconProps) {
+  return (
+    <svg {...baseProps(size, props)}>
+      <path d="M12 3.5v7.5" />
+      <path d="M7.2 6.8a7 7 0 1 0 9.6 0" />
+    </svg>
+  );
+}
+
+export function IconPlug({ size = 16, ...props }: IconProps) {
+  return (
+    <svg {...baseProps(size, props)}>
+      <path d="M9 3.5v4.5M15 3.5v4.5" />
+      <path d="M7 8h10v3.5a5 5 0 0 1-10 0V8Z" />
+      <path d="M12 16.5v4" />
+    </svg>
+  );
+}
+
+export function IconCopy({ size = 15, ...props }: IconProps) {
+  return (
+    <svg {...baseProps(size, props)}>
+      <rect x="8.5" y="8.5" width="11" height="11" rx="2" />
+      <path d="M5.5 15.5h-1a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+    </svg>
+  );
+}
+
+export function IconEdit({ size = 15, ...props }: IconProps) {
+  return (
+    <svg {...baseProps(size, props)}>
+      <path d="M15.5 4.5 19.5 8.5 9 19H5v-4L15.5 4.5Z" />
+    </svg>
+  );
+}

@@ -82,6 +82,7 @@ pub fn sanitize_sensitive_text(input: &str) -> String {
     out = redact_dpapi_blobs(&out);
 
     for marker in [
+        "X-REELFINCH-Token:",
         "X-BYLOAD-Token:",
         "X-YTDN-Token:",
         "Authorization:",

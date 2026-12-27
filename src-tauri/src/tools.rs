@@ -12,6 +12,7 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub struct ToolPaths {
     pub tools_dir: Option<PathBuf>,
     pub yt_dlp: Option<PathBuf>,
+    pub bundled_yt_dlp: Option<PathBuf>,
     pub ffmpeg: Option<PathBuf>,
     pub ffprobe: Option<PathBuf>,
     pub quickjs: Option<PathBuf>,
@@ -19,6 +20,14 @@ pub struct ToolPaths {
 
 impl ToolPaths {
     pub fn discover() -> Self {
+        Self::discover_inner(None)
+    }
+
+    pub fn discover_with_data_dir(data_dir: &Path) -> Self {
+        Self::discover_inner(Some(data_dir))
+    }
+
+    fn discover_inner(data_dir: Option<&Path>) -> Self {
         let mut search_dirs: Vec<PathBuf> = Vec::new();
         if let Ok(env_dir) = std::env::var("REELFINCH_TOOLS_DIR") {
             let trimmed = env_dir.trim();
@@ -41,7 +50,14 @@ impl ToolPaths {
             search_dirs.push(PathBuf::from(local).join("ReelFinch").join("tools"));
         }
 
-        let yt_dlp = find_in_dirs(&search_dirs, "yt-dlp.exe");
+        let bundled_yt_dlp = find_in_dirs(&search_dirs, "yt-dlp.exe");
+        let mut yt_dlp = bundled_yt_dlp.clone();
+        if let Some(dd) = data_dir {
+            let active_updated = dd.join("engine").join("active").join("yt-dlp.exe");
+            if active_updated.is_file() {
+                yt_dlp = Some(active_updated);
+            }
+        }
         let ffmpeg = find_in_dirs(&search_dirs, "ffmpeg.exe");
         let ffprobe = find_in_dirs(&search_dirs, "ffprobe.exe");
         let quickjs = find_in_dirs(&search_dirs, "qjs.exe");
@@ -49,11 +65,13 @@ impl ToolPaths {
         let tools_dir = ffmpeg
             .as_ref()
             .and_then(|p| p.parent().map(Path::to_path_buf))
+            .or_else(|| bundled_yt_dlp.as_ref().and_then(|p| p.parent().map(Path::to_path_buf)))
             .or_else(|| yt_dlp.as_ref().and_then(|p| p.parent().map(Path::to_path_buf)));
 
         Self {
             tools_dir,
             yt_dlp,
+            bundled_yt_dlp,
             ffmpeg,
             ffprobe,
             quickjs,

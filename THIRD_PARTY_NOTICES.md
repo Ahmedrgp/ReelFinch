@@ -1,10 +1,10 @@
 # Third-Party Notices
 
-This file documents the third-party components actually fetched or referenced by ReelFinch across all rounds through RF04.
+This file documents the third-party components actually fetched or referenced by ReelFinch across all rounds through RF05.
 
 ## Application Framework and UI Libraries
 
-- **Tauri 2** (`tauri`, `tauri-build`, `tauri-plugin-updater`, `@tauri-apps/api`, `@tauri-apps/cli`) - Apache-2.0 OR MIT. Copyright The Tauri Programme within The Commons Conservancy.
+- **Tauri 2** (`tauri` with `tray-icon` feature, `tauri-build`, `tauri-plugin-updater`, `@tauri-apps/api`, `@tauri-apps/cli`) - Apache-2.0 OR MIT. Copyright The Tauri Programme within The Commons Conservancy.
 - **React / React DOM** (`react`, `react-dom`) - MIT. Copyright Meta Platforms, Inc. and affiliates.
 - **Vite** (`vite`, `@vitejs/plugin-react`) - MIT.
 - **TypeScript** (`typescript`) - Apache-2.0.

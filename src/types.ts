@@ -168,6 +168,8 @@ export interface AppSettings {
   embed_thumbnail: boolean;
   create_playlist_subfolder: boolean;
   number_playlist_files: boolean;
+  minimize_to_tray: boolean;
+  start_with_windows: boolean;
 }
 
 export interface ThemeState {
@@ -351,4 +353,127 @@ export interface MigrationRollbackResult {
 export interface AppErrorPayload {
   code: string;
   message: string;
+}
+
+// ---------- RF05 Automation, Tray, Bridge, Windows Integration & Engine Updater Types ----------
+
+export interface ChannelSubscription {
+  id: string;
+  url: string;
+  title: string;
+  interval_mins: number;
+  quality: string;
+  format: DownloadFormat;
+  dest_dir: string;
+  enabled: boolean;
+  seen_ids: string[];
+  baseline_count: number;
+  new_enqueued_total: number;
+  created_at_ms: number;
+  last_checked_at_ms: number | null;
+  next_check_at_ms: number | null;
+  last_error: string | null;
+}
+
+export interface ChannelCheckResult {
+  subscription_id: string;
+  checked_entries: number;
+  new_enqueued: number;
+  skipped_existing: number;
+  error: string | null;
+}
+
+export type ScheduleRecurrence = "once" | "daily" | "weekly";
+
+export interface ScheduledDownload {
+  id: string;
+  url: string;
+  title: string;
+  run_at_iso: string;
+  next_run_at_ms: number;
+  recurrence: ScheduleRecurrence;
+  format: DownloadFormat;
+  quality: string;
+  dest_dir: string;
+  enabled: boolean;
+  cancelled: boolean;
+  last_executed_slot: string | null;
+  executed_slots: string[];
+  dismissed_slots: string[];
+  last_run_at_ms: number | null;
+  last_run_status: string | null;
+  last_error: string | null;
+  created_at_ms: number;
+}
+
+export interface MissedScheduleItem {
+  schedule_id: string;
+  title: string;
+  url: string;
+  slot_key: string;
+  scheduled_for_ms: number;
+  scheduled_for_iso: string;
+  format: DownloadFormat;
+  quality: string;
+  dest_dir: string;
+}
+
+export interface TrayLifecycleStatus {
+  in_tray: boolean;
+  window_visible: boolean;
+  has_active_downloads: boolean;
+  has_enabled_subscriptions: boolean;
+  has_enabled_schedules: boolean;
+  minimize_to_tray: boolean;
+  clean_full_exit_at_ms: number | null;
+}
+
+export interface BridgeStatus {
+  running: boolean;
+  host: string;
+  port: number;
+  token_preview: string;
+  requests_accepted: number;
+  requests_rejected: number;
+}
+
+export interface WindowsIntegrationStatus {
+  start_with_windows: boolean;
+  startup_registry_present: boolean;
+  reelfinch_protocol_registered: boolean;
+  byload_protocol_registered: boolean;
+  registry_base_override: boolean;
+}
+
+export interface InboundHandoffEvent {
+  kind: "url" | "batch_file";
+  url: string | null;
+  mode: string | null;
+  quality: string | null;
+  urls: string[];
+  source: string;
+}
+
+export interface PowerCountdownState {
+  active: boolean;
+  action: PostQueueAction;
+  seconds_remaining: number;
+  total_seconds: number;
+  summary: QueueSummary;
+}
+
+export interface EngineUpdateState {
+  status: string;
+  current_version: string | null;
+  latest_version: string | null;
+  active_ytdlp_path: string | null;
+  bundled_ytdlp_path: string | null;
+  pending_version: string | null;
+  pending_staged_path: string | null;
+  pending_sha256: string | null;
+  last_checked_at_ms: number | null;
+  last_message: string | null;
+  rolled_back_from: string | null;
+  download_url: string | null;
+  checksums_url: string | null;
 }
