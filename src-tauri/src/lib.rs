@@ -2,10 +2,12 @@ pub mod backup;
 pub mod dpapi;
 pub mod error;
 pub mod job;
+pub mod media_ops;
 pub mod migration;
 pub mod models;
 pub mod probe;
 pub mod queue;
+pub mod search;
 pub mod store;
 pub mod theme;
 pub mod tools;
@@ -15,11 +17,11 @@ pub mod ytdlp;
 
 use crate::error::AppError;
 use crate::models::{
-    AppSettings, ArchiveInfo, BackupExportResult, BackupImportResult, ConflictPolicy,
-    ConflictPrompt, DownloadFormat, EngineStatus, HistoryEntry, Language, LegacyDetection,
-    LegacyMigrationPreview, LegacyMigrationResult, LibraryItem, MediaPreview,
-    MigrationRollbackResult, NotificationBanner, QueueSnapshot, SettingsPatch, TaskRecord,
-    TaskStatus, ThemeState,
+    AppSettings, ArchiveInfo, BackupExportResult, BackupImportResult, ChapterInfo, ConflictPolicy,
+    ConflictPrompt, DownloadFormat, DownloadOptions, DuplicateCheckResult, EngineStatus,
+    HistoryEntry, Language, LegacyDetection, LegacyMigrationPreview, LegacyMigrationResult,
+    LibraryItem, MediaPreview, MigrationRollbackResult, NotificationBanner, PlaylistInfo,
+    QueueSnapshot, SearchResponse, SettingsPatch, SubsMode, TaskRecord, TaskStatus, ThemeState,
 };
 use crate::queue::{
     allocate_worker_rate_limit_bps, evaluate_power_action, PowerActionExecutor, QueueIndex,
@@ -28,9 +30,9 @@ use crate::queue::{
 use crate::store::{now_ms, AppStore};
 use crate::tools::ToolPaths;
 use crate::verify::{
-    attempt_stage_dir, check_disk_space_and_fat32, cleanup_stage_dir, commit_staged_file,
-    ensure_path_inside_dir, resolve_conflict_plan, validate_dest_dir, validate_media_url,
-    verify_staged_media, ConflictPlan,
+    attempt_stage_dir, check_disk_space_and_fat32, cleanup_stage_dir, commit_srt_sidecars,
+    commit_staged_file, ensure_path_inside_dir, resolve_conflict_plan, validate_dest_dir,
+    validate_media_url, verify_expected_section_duration, verify_staged_media, ConflictPlan,
 };
 use crate::ytdlp::{
     build_ytdlp_args, run_ytdlp_attempt, StructuredSignal, TaskControl, YtdlpRunOptions,
@@ -53,6 +55,7 @@ pub struct AppState {
     pub reservation_lock: Arc<Mutex<()>>,
     pub power_executor: Arc<dyn PowerActionExecutor>,
     pub probe_controller: Arc<probe::ProbeController>,
+    pub search_controller: Arc<search::SearchController>,
 }
 
 impl AppState {
@@ -321,6 +324,7 @@ impl SchedulerCtx {
                 proxy_url: proxy_plain.as_deref(),
                 socket_timeout: settings.socket_timeout,
                 retries: settings.retries_count,
+                download_options: &task.options,
             };
             let args = build_ytdlp_args(&run_opts);
 
@@ -436,8 +440,22 @@ impl SchedulerCtx {
                 }
             };
 
+            // Verify trimmed / chapter section duration and A/V sync when a range was requested.
+            if let (Some(s_t), Some(e_t)) =
+                (task.options.trim_start_secs, task.options.trim_end_secs)
+            {
+                let expected = e_t - s_t;
+                if let Err(sec_err) =
+                    verify_expected_section_duration(&verified.probe_details, expected)
+                {
+                    let _ = cleanup_stage_dir(&dest_path, &task.attempt_id);
+                    self.mark_error(task_id, &sec_err.message);
+                    return Err(());
+                }
+            }
+
             // Resolve conflict and atomically move into clean final filename under reservation_lock.
-            let final_path = {
+            let (final_path, sidecar_paths) = {
                 let _res_guard = match self.reservation_lock.lock() {
                     Ok(g) => g,
                     Err(_) => {
@@ -459,6 +477,11 @@ impl SchedulerCtx {
                 };
                 match plan {
                     ConflictPlan::MoveTo { target, overwrite } => {
+                        let committed_sidecars = if task.options.subs_mode == SubsMode::Srt {
+                            commit_srt_sidecars(&stage_dir, &dest_path, &target)
+                        } else {
+                            Vec::new()
+                        };
                         match commit_staged_file(
                             &verified.staged_path,
                             &dest_path,
@@ -466,7 +489,7 @@ impl SchedulerCtx {
                             overwrite,
                             &stage_dir,
                         ) {
-                            Ok(fp) => fp,
+                            Ok(fp) => (fp, committed_sidecars),
                             Err(e) => {
                                 let _ = cleanup_stage_dir(&dest_path, &task.attempt_id);
                                 self.mark_error(task_id, &e.message);
@@ -544,6 +567,7 @@ impl SchedulerCtx {
                 display_title,
                 final_str,
                 verified.size_bytes,
+                sidecar_paths,
             );
             Ok(())
         })();
@@ -561,6 +585,7 @@ impl SchedulerCtx {
         display_title: String,
         final_path_str: String,
         size_bytes: u64,
+        sidecar_paths: Vec<String>,
     ) {
         let entry = HistoryEntry {
             entry_id: format!("{}_{}", now_ms(), task.task_id),
@@ -573,6 +598,7 @@ impl SchedulerCtx {
             filepath: final_path_str.clone(),
             file_size_bytes: size_bytes,
             completed_at: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+            sidecar_paths,
         };
         match self.store.add_history_entry(entry) {
             Ok(updated_hist) => {
@@ -746,20 +772,25 @@ fn apply_main_window_theme(_app: &AppHandle, _dark: bool) -> bool {
 async fn probe_media_url(
     url: String,
     preferred_quality: Option<String>,
+    preferred_audio_lang: Option<String>,
+    preferred_sub_langs: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<MediaPreview, AppError> {
     let tools = Arc::clone(&state.tools);
     let controller = Arc::clone(&state.probe_controller);
-    let pref = match preferred_quality {
-        Some(q) if !q.trim().is_empty() => q,
-        _ => state
-            .store
-            .load_settings()
-            .map(|s| s.default_quality)
-            .unwrap_or_else(|_| "1080".to_string()),
-    };
+    let settings = state.store.load_settings().ok();
+    let pref_q = preferred_quality
+        .filter(|q| !q.trim().is_empty())
+        .or_else(|| settings.as_ref().map(|s| s.default_quality.clone()))
+        .unwrap_or_else(|| "1080".to_string());
+    let pref_a = preferred_audio_lang
+        .or_else(|| settings.as_ref().map(|s| s.preferred_audio_lang.clone()))
+        .unwrap_or_default();
+    let pref_s = preferred_sub_langs
+        .or_else(|| settings.as_ref().map(|s| s.preferred_sub_langs.clone()))
+        .unwrap_or_default();
     tauri::async_runtime::spawn_blocking(move || {
-        probe::probe_media_url(&url, &pref, &tools, &controller)
+        probe::probe_media_url(&url, &pref_q, &pref_a, &pref_s, &tools, &controller)
     })
     .await
     .map_err(|e| AppError::internal(format!("probe task failed: {e}")))?
@@ -771,6 +802,40 @@ fn cancel_media_probe(state: State<'_, AppState>) {
 }
 
 #[tauri::command]
+async fn search_youtube(
+    query: String,
+    scope: Option<String>,
+    limit: Option<usize>,
+    state: State<'_, AppState>,
+) -> Result<SearchResponse, AppError> {
+    let tools = Arc::clone(&state.tools);
+    let controller = Arc::clone(&state.search_controller);
+    let sc = scope.unwrap_or_else(|| "videos".to_string());
+    let lim = limit.unwrap_or(10);
+    tauri::async_runtime::spawn_blocking(move || {
+        search::search_youtube(&query, &sc, lim, &tools, &controller)
+    })
+    .await
+    .map_err(|e| AppError::internal(format!("search task failed: {e}")))?
+}
+
+#[tauri::command]
+fn cancel_youtube_search(state: State<'_, AppState>) {
+    state.search_controller.cancel_active();
+}
+
+#[tauri::command]
+async fn expand_playlist_entries(
+    url: String,
+    state: State<'_, AppState>,
+) -> Result<PlaylistInfo, AppError> {
+    let tools = Arc::clone(&state.tools);
+    tauri::async_runtime::spawn_blocking(move || probe::expand_playlist_entries(&url, &tools))
+        .await
+        .map_err(|e| AppError::internal(format!("playlist expand failed: {e}")))?
+}
+
+#[tauri::command]
 async fn expand_playlist_urls(
     url: String,
     state: State<'_, AppState>,
@@ -779,6 +844,60 @@ async fn expand_playlist_urls(
     tauri::async_runtime::spawn_blocking(move || probe::expand_playlist_urls(&url, &tools))
         .await
         .map_err(|e| AppError::internal(format!("playlist expand failed: {e}")))?
+}
+
+#[tauri::command]
+async fn pick_batch_file() -> Result<Option<String>, AppError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let picked = rfd::FileDialog::new()
+            .add_filter("Batch Links", &["byload", "ytdn", "txt"])
+            .pick_file();
+        Ok(picked.map(|p| p.to_string_lossy().to_string()))
+    })
+    .await
+    .map_err(|e| AppError::internal(format!("batch file dialog failed: {e}")))?
+}
+
+#[tauri::command]
+fn import_batch_file(file_path: String) -> Result<Vec<String>, AppError> {
+    media_ops::parse_batch_links_file(Path::new(file_path.trim()))
+}
+
+#[tauri::command]
+fn check_duplicate_task(
+    url: String,
+    format: String,
+    options: Option<DownloadOptions>,
+    state: State<'_, AppState>,
+) -> Result<DuplicateCheckResult, AppError> {
+    let valid_url = validate_media_url(&url)?;
+    let dl_format = parse_format(&format)?;
+    let opts = options.unwrap_or_default();
+    let key = media_ops::build_canonical_duplicate_key(&valid_url, dl_format, &opts);
+    Ok(find_duplicate_match(&state, &key))
+}
+
+fn find_duplicate_match(state: &AppState, dup_key: &str) -> DuplicateCheckResult {
+    if let Ok(q) = state.queue.lock() {
+        if let Some(t) = q.tasks().iter().find(|t| {
+            !t.is_parent
+                && (t.status.is_queued_or_active() || t.status == TaskStatus::Paused)
+                && t.duplicate_key.as_deref() == Some(dup_key)
+        }) {
+            return DuplicateCheckResult {
+                duplicate_key: dup_key.to_string(),
+                is_duplicate: true,
+                match_source: Some("queue".to_string()),
+                existing_title: Some(t.title.clone()),
+            };
+        }
+    }
+    DuplicateCheckResult {
+        duplicate_key: dup_key.to_string(),
+        is_duplicate: false,
+        match_source: None,
+        existing_title: None,
+    }
 }
 
 #[tauri::command]
@@ -901,6 +1020,8 @@ fn enqueue_download(
     conflict_policy: Option<ConflictPolicy>,
     use_archive: Option<bool>,
     quality_override: Option<String>,
+    options: Option<DownloadOptions>,
+    allow_duplicate: Option<bool>,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<TaskRecord, AppError> {
@@ -913,6 +1034,23 @@ fn enqueue_download(
     let qual_opt = quality_override
         .map(|q| q.trim().to_string())
         .filter(|q| !q.is_empty() && q != "mp3" && q != "best");
+    let dl_opts = options.unwrap_or_default();
+    if let (Some(st), Some(et)) = (dl_opts.trim_start_secs, dl_opts.trim_end_secs) {
+        media_ops::validate_trim_range(st, et, None, false)?;
+    }
+    let dup_key = media_ops::build_canonical_duplicate_key(&valid_url, dl_format, &dl_opts);
+    if !allow_duplicate.unwrap_or(false) {
+        let dup = find_duplicate_match(&state, &dup_key);
+        if dup.is_duplicate {
+            return Err(AppError::new(
+                "duplicate_task",
+                format!(
+                    "An identical task is already in the queue ({}).",
+                    dup.existing_title.unwrap_or_default()
+                ),
+            ));
+        }
+    }
     let attempt_id = uuid::Uuid::new_v4().simple().to_string()[..12].to_string();
 
     let rec = {
@@ -921,10 +1059,15 @@ fn enqueue_download(
             .lock()
             .map_err(|_| AppError::internal("queue lock poisoned"))?;
         let task_id = q.allocate_task_id();
+        let display_title = dl_opts
+            .output_prefix
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| derive_display_title(&valid_url));
         let task = TaskRecord {
             task_id,
             attempt_id,
-            title: derive_display_title(&valid_url),
+            title: display_title,
             url: valid_url,
             format: dl_format,
             dest_dir: valid_dest.to_string_lossy().to_string(),
@@ -943,6 +1086,8 @@ fn enqueue_download(
             use_archive: arc_flag,
             conflict_policy: cp,
             quality_override: qual_opt,
+            options: dl_opts,
+            duplicate_key: Some(dup_key),
             updated_at_ms: now_ms(),
         };
         q.insert_existing(task.clone());
@@ -958,6 +1103,7 @@ fn enqueue_download(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 fn enqueue_batch_group(
     title: String,
     urls: Vec<String>,
@@ -966,6 +1112,10 @@ fn enqueue_batch_group(
     conflict_policy: Option<ConflictPolicy>,
     use_archive: Option<bool>,
     quality_override: Option<String>,
+    options: Option<DownloadOptions>,
+    subfolder: Option<String>,
+    number_files: Option<bool>,
+    item_titles: Option<Vec<String>>,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<TaskRecord, AppError> {
@@ -973,7 +1123,11 @@ fn enqueue_batch_group(
         return Err(AppError::invalid_input("Provide at least one URL."));
     }
     let dl_format = parse_format(&format)?;
-    let valid_dest = validate_dest_dir(&dest_dir)?;
+    let base_dest = validate_dest_dir(&dest_dir)?;
+    let valid_dest = match subfolder.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(sub) => media_ops::safe_playlist_subfolder(&base_dest, sub)?,
+        None => base_dest,
+    };
     let valid_urls: Result<Vec<String>, AppError> = urls.iter().map(|u| validate_media_url(u)).collect();
     let valid_urls = valid_urls?;
     let settings = state.store.load_settings()?;
@@ -983,6 +1137,9 @@ fn enqueue_batch_group(
         .map(|q| q.trim().to_string())
         .filter(|q| !q.is_empty() && q != "mp3" && q != "best");
     let dest_str = valid_dest.to_string_lossy().to_string();
+    let base_opts = options.unwrap_or_default();
+    let do_number = number_files.unwrap_or(false);
+    let total_items = valid_urls.len();
 
     let parent = {
         let mut q = state
@@ -991,7 +1148,7 @@ fn enqueue_batch_group(
             .map_err(|_| AppError::internal("queue lock poisoned"))?;
         let pid = q.allocate_task_id();
         let group_title = if title.trim().is_empty() {
-            format!("Batch ({})", valid_urls.len())
+            format!("Batch ({total_items})")
         } else {
             title.trim().to_string()
         };
@@ -1017,16 +1174,33 @@ fn enqueue_batch_group(
             use_archive: arc_flag,
             conflict_policy: cp,
             quality_override: qual_opt.clone(),
+            options: base_opts.clone(),
+            duplicate_key: None,
             updated_at_ms: now_ms(),
         };
         q.insert_existing(parent_rec);
-        for url in valid_urls {
+        for (idx, url) in valid_urls.into_iter().enumerate() {
             let cid = q.allocate_task_id();
             let attempt_id = uuid::Uuid::new_v4().simple().to_string()[..12].to_string();
+            let raw_title = item_titles
+                .as_ref()
+                .and_then(|v| v.get(idx))
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| derive_display_title(&url));
+            let mut child_opts = base_opts.clone();
+            let display_title = if do_number {
+                let stem = media_ops::format_numbered_stem(idx + 1, total_items, &raw_title);
+                child_opts.output_prefix = Some(stem.clone());
+                stem
+            } else {
+                raw_title
+            };
+            let dup_key = media_ops::build_canonical_duplicate_key(&url, dl_format, &child_opts);
             q.insert_existing(TaskRecord {
                 task_id: cid,
                 attempt_id,
-                title: derive_display_title(&url),
+                title: display_title,
                 url,
                 format: dl_format,
                 dest_dir: dest_str.clone(),
@@ -1045,6 +1219,8 @@ fn enqueue_batch_group(
                 use_archive: arc_flag,
                 conflict_policy: cp,
                 quality_override: qual_opt.clone(),
+                options: child_opts,
+                duplicate_key: Some(dup_key),
                 updated_at_ms: now_ms(),
             });
         }
@@ -1053,6 +1229,128 @@ fn enqueue_batch_group(
         q.get(pid).cloned()
     }
     .ok_or_else(|| AppError::internal("failed creating batch group"))?;
+
+    state.persist_queue()?;
+    state.emit_queue(&app);
+    SchedulerCtx::from_state(&app, &state).pump();
+    Ok(parent)
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn enqueue_chapters(
+    url: String,
+    title: String,
+    format: String,
+    dest_dir: String,
+    chapters: Vec<ChapterInfo>,
+    total_chapters: usize,
+    conflict_policy: Option<ConflictPolicy>,
+    quality_override: Option<String>,
+    options: Option<DownloadOptions>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<TaskRecord, AppError> {
+    if chapters.is_empty() {
+        return Err(AppError::invalid_input("Select at least one chapter."));
+    }
+    let valid_url = validate_media_url(&url)?;
+    let dl_format = parse_format(&format)?;
+    let valid_dest = validate_dest_dir(&dest_dir)?;
+    let settings = state.store.load_settings()?;
+    let cp = conflict_policy.unwrap_or(settings.conflict_policy);
+    let qual_opt = quality_override
+        .map(|q| q.trim().to_string())
+        .filter(|q| !q.is_empty() && q != "mp3" && q != "best");
+    let base_opts = options.unwrap_or_default();
+    let dest_str = valid_dest.to_string_lossy().to_string();
+    let pad_base = total_chapters.max(chapters.iter().map(|c| c.index as usize).max().unwrap_or(1));
+
+    for ch in &chapters {
+        media_ops::validate_trim_range(ch.start_time, ch.end_time, None, false)?;
+    }
+
+    let parent = {
+        let mut q = state
+            .queue
+            .lock()
+            .map_err(|_| AppError::internal("queue lock poisoned"))?;
+        let pid = q.allocate_task_id();
+        let grp_title = if title.trim().is_empty() {
+            format!("Chapters ({})", chapters.len())
+        } else {
+            format!("{} ({})", title.trim(), chapters.len())
+        };
+        q.insert_existing(TaskRecord {
+            task_id: pid,
+            attempt_id: format!("chgrp_{pid}"),
+            title: grp_title,
+            url: valid_url.clone(),
+            format: dl_format,
+            dest_dir: dest_str.clone(),
+            status: TaskStatus::Queued,
+            percent: 0.0,
+            downloaded_bytes: 0,
+            total_bytes: None,
+            speed_bps: None,
+            eta_secs: None,
+            filepath: None,
+            file_size_bytes: None,
+            error_detail: None,
+            parent_task_id: None,
+            is_parent: true,
+            child_summary: None,
+            use_archive: false,
+            conflict_policy: cp,
+            quality_override: qual_opt.clone(),
+            options: base_opts.clone(),
+            duplicate_key: None,
+            updated_at_ms: now_ms(),
+        });
+
+        for ch in chapters {
+            let cid = q.allocate_task_id();
+            let attempt_id = uuid::Uuid::new_v4().simple().to_string()[..12].to_string();
+            let stem = media_ops::format_numbered_stem(ch.index as usize, pad_base, &ch.title);
+            let mut ch_opts = base_opts.clone();
+            ch_opts.trim_start_secs = Some(ch.start_time);
+            ch_opts.trim_end_secs = Some(ch.end_time);
+            ch_opts.chapter_index = Some(ch.index);
+            ch_opts.chapter_title = Some(ch.title.clone());
+            ch_opts.output_prefix = Some(stem.clone());
+            let dup_key = media_ops::build_canonical_duplicate_key(&valid_url, dl_format, &ch_opts);
+            q.insert_existing(TaskRecord {
+                task_id: cid,
+                attempt_id,
+                title: stem,
+                url: valid_url.clone(),
+                format: dl_format,
+                dest_dir: dest_str.clone(),
+                status: TaskStatus::Queued,
+                percent: 0.0,
+                downloaded_bytes: 0,
+                total_bytes: None,
+                speed_bps: None,
+                eta_secs: None,
+                filepath: None,
+                file_size_bytes: None,
+                error_detail: None,
+                parent_task_id: Some(pid),
+                is_parent: false,
+                child_summary: None,
+                use_archive: false,
+                conflict_policy: cp,
+                quality_override: qual_opt.clone(),
+                options: ch_opts,
+                duplicate_key: Some(dup_key),
+                updated_at_ms: now_ms(),
+            });
+        }
+        q.set_banner(None);
+        q.set_power_status(None);
+        q.get(pid).cloned()
+    }
+    .ok_or_else(|| AppError::internal("failed creating chapter group"))?;
 
     state.persist_queue()?;
     state.emit_queue(&app);
@@ -1599,6 +1897,11 @@ fn resolve_conflict(
                 } else {
                     crate::verify::next_renamed_path(&dest_dir, &prompt.title)
                 };
+                let committed_sidecars = if task.options.subs_mode == SubsMode::Srt {
+                    commit_srt_sidecars(&stage_dir, &dest_dir, &target)
+                } else {
+                    Vec::new()
+                };
                 let committed =
                     commit_staged_file(&staged_path, &dest_dir, &target, overwrite, &stage_dir)?;
                 let display_title = committed
@@ -1611,6 +1914,7 @@ fn resolve_conflict(
                     display_title,
                     committed.to_string_lossy().to_string(),
                     size_bytes,
+                    committed_sidecars,
                 );
                 last_record = state
                     .queue
@@ -1735,6 +2039,8 @@ fn redownload_history_entry(
         None,
         Some(false),
         None,
+        None,
+        Some(true),
         app,
         state,
     )
@@ -1775,6 +2081,14 @@ fn delete_history_file_from_disk(
     let canonical = ensure_path_inside_dir(&dest, &target)?;
     fs::remove_file(&canonical)
         .map_err(|e| AppError::io(format!("Failed deleting file from disk (may be in use): {e}")))?;
+    for sc in &entry.sidecar_paths {
+        let sp = PathBuf::from(sc);
+        if sp.is_file() {
+            if let Ok(sc_canon) = ensure_path_inside_dir(&dest, &sp) {
+                let _ = fs::remove_file(sc_canon);
+            }
+        }
+    }
     if remove_record {
         let _ = state.store.remove_history_entry(&entry_id)?;
     }
@@ -1975,6 +2289,7 @@ pub fn run() {
         reservation_lock: Arc::new(Mutex::new(())),
         power_executor: Arc::new(SafeHostPowerExecutor),
         probe_controller: Arc::new(probe::ProbeController::new()),
+        search_controller: Arc::new(search::SearchController::new()),
     };
 
     let builder = tauri::Builder::default()
@@ -1991,7 +2306,14 @@ pub fn run() {
             sync_window_theme,
             probe_media_url,
             cancel_media_probe,
+            search_youtube,
+            cancel_youtube_search,
+            expand_playlist_entries,
             expand_playlist_urls,
+            pick_batch_file,
+            import_batch_file,
+            check_duplicate_task,
+            enqueue_chapters,
             toggle_pin_folder,
             record_recent_folder,
             set_language,
@@ -2041,6 +2363,7 @@ pub fn run() {
                 if let RunEvent::ExitRequested { .. } | RunEvent::Exit = event {
                     let st = app_handle.state::<AppState>();
                     st.probe_controller.cancel_active();
+                    st.search_controller.cancel_active();
                     st.terminate_all_jobs();
                     let _ = st.persist_queue();
                 }

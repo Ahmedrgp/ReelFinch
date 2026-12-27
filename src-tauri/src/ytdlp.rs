@@ -1,6 +1,6 @@
 use crate::error::{sanitize_sensitive_text, AppError};
 use crate::job::{spawn_in_job, JobHandle};
-use crate::models::DownloadFormat;
+use crate::models::{DownloadFormat, DownloadOptions, SponsorBlockMode, SubsMode};
 use crate::tools::ToolPaths;
 use serde_json::Value;
 use std::collections::VecDeque;
@@ -104,15 +104,31 @@ pub struct YtdlpRunOptions<'a> {
     pub proxy_url: Option<&'a str>,
     pub socket_timeout: u32,
     pub retries: u32,
+    pub download_options: &'a DownloadOptions,
 }
 
 /// Build yt-dlp CLI arguments outputting clean filenames into an isolated per-attempt staging directory.
 pub fn build_ytdlp_args(opts: &YtdlpRunOptions<'_>) -> Vec<String> {
-    let output_template = opts
-        .stage_dir
-        .join("%(title).120B.%(ext)s")
-        .to_string_lossy()
-        .to_string();
+    let dl_opts = opts.download_options;
+    let output_template = match dl_opts
+        .output_prefix
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(prefix) => {
+            let safe = crate::verify::sanitize_filename_segment(prefix, "item", 120);
+            opts.stage_dir
+                .join(format!("{safe}.%(ext)s"))
+                .to_string_lossy()
+                .to_string()
+        }
+        None => opts
+            .stage_dir
+            .join("%(title).120B.%(ext)s")
+            .to_string_lossy()
+            .to_string(),
+    };
 
     let mut args = vec![
         "--ignore-config".to_string(),
@@ -162,26 +178,126 @@ pub fn build_ytdlp_args(opts: &YtdlpRunOptions<'_>) -> Vec<String> {
         args.push(format!("quickjs:{}", qjs.to_string_lossy()));
     }
 
+    // Visual trim / non-contiguous chapter section
+    if let (Some(start), Some(end)) = (dl_opts.trim_start_secs, dl_opts.trim_end_secs) {
+        if start.is_finite() && end.is_finite() && end > start && start >= 0.0 {
+            args.push("--download-sections".to_string());
+            args.push(format!("*{start:.3}-{end:.3}"));
+            args.push("--force-keyframes-at-cuts".to_string());
+        }
+    }
+
     match opts.format {
         DownloadFormat::Mp4 => {
             args.push("-f".to_string());
-            let fmt_expr = opts
+            let h_opt = opts
                 .quality_override
                 .map(str::trim)
-                .filter(|q| !q.is_empty() && q.chars().all(|c| c.is_ascii_digit()))
-                .map(|h| format!("bv*[height<={h}]+ba/b[height<={h}]/b"))
-                .unwrap_or_else(|| "bv*+ba/b".to_string());
+                .filter(|q| !q.is_empty() && q.chars().all(|c| c.is_ascii_digit()));
+            let aud_fid = dl_opts
+                .audio_format_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let aud_lang = dl_opts
+                .audio_lang
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+
+            let fmt_expr = match (h_opt, aud_fid, aud_lang) {
+                (Some(h), Some(fid), _) => {
+                    format!("bv*[height<={h}]+{fid}/bv*+{fid}/{fid}/bv*[height<={h}]+ba/b[height<={h}]/b")
+                }
+                (None, Some(fid), _) => format!("bv*+{fid}/{fid}/bv*+ba/b"),
+                (Some(h), None, Some(lang)) => {
+                    format!("bv*[height<={h}]+ba[language={lang}]/bv*[height<={h}]+ba/b[height<={h}]/b")
+                }
+                (None, None, Some(lang)) => format!("bv*+ba[language={lang}]/bv*+ba/b"),
+                (Some(h), None, None) => format!("bv*[height<={h}]+ba/b[height<={h}]/b"),
+                (None, None, None) => "bv*+ba/b".to_string(),
+            };
             args.push(fmt_expr);
             args.push("--merge-output-format".to_string());
             args.push("mp4".to_string());
+
+            // Subtitles (embed or SRT sidecar)
+            if dl_opts.subs_mode != SubsMode::Off && !dl_opts.subs_langs.is_empty() {
+                let langs = dl_opts
+                    .subs_langs
+                    .iter()
+                    .map(|l| l.trim().to_ascii_lowercase())
+                    .filter(|l| !l.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(",");
+                if !langs.is_empty() {
+                    args.push("--write-subs".to_string());
+                    if dl_opts.subs_auto {
+                        args.push("--write-auto-subs".to_string());
+                    }
+                    args.push("--sub-langs".to_string());
+                    args.push(langs);
+                    args.push("--sub-format".to_string());
+                    args.push("srt/best".to_string());
+                    args.push("--convert-subs".to_string());
+                    args.push("srt".to_string());
+                    if dl_opts.subs_mode == SubsMode::Embed {
+                        args.push("--embed-subs".to_string());
+                    }
+                }
+            }
         }
         DownloadFormat::Mp3 => {
             args.push("-x".to_string());
+            if let Some(fid) = dl_opts
+                .audio_format_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                args.push("-f".to_string());
+                args.push(format!("{fid}/ba/b"));
+            } else if let Some(lang) = dl_opts
+                .audio_lang
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                args.push("-f".to_string());
+                args.push(format!("ba[language={lang}]/ba/b"));
+            }
             args.push("--audio-format".to_string());
             args.push("mp3".to_string());
             args.push("--audio-quality".to_string());
             args.push("0".to_string());
         }
+    }
+
+    // SponsorBlock mark/remove
+    let sb_cats = crate::media_ops::filter_sponsorblock_categories(&dl_opts.sponsorblock_categories);
+    if !sb_cats.is_empty() {
+        let joined = sb_cats.join(",");
+        match dl_opts.sponsorblock_mode {
+            SponsorBlockMode::Mark => {
+                args.push("--sponsorblock-mark".to_string());
+                args.push(joined);
+            }
+            SponsorBlockMode::Remove => {
+                args.push("--sponsorblock-remove".to_string());
+                args.push(joined);
+            }
+            SponsorBlockMode::Off => {}
+        }
+    }
+
+    if dl_opts.embed_metadata {
+        args.push("--embed-metadata".to_string());
+    }
+    if dl_opts.embed_chapters {
+        args.push("--embed-chapters".to_string());
+    }
+    if dl_opts.embed_thumbnail {
+        args.push("--embed-thumbnail".to_string());
     }
 
     args.push("-o".to_string());
@@ -399,5 +515,58 @@ mod tests {
                 r"D:\media\تجربة.mp4".to_string()
             ))
         );
+    }
+
+    #[test]
+    fn builds_rf04_args_for_trim_audio_subs_sponsorblock_and_prefix() {
+        let tools = ToolPaths {
+            tools_dir: None,
+            yt_dlp: None,
+            ffmpeg: None,
+            ffprobe: None,
+            quickjs: None,
+        };
+        let dl_opts = DownloadOptions {
+            audio_format_id: Some("aud-Arabic".to_string()),
+            audio_lang: Some("ar".to_string()),
+            subs_mode: SubsMode::Embed,
+            subs_langs: vec!["ar".to_string(), "en".to_string()],
+            subs_auto: true,
+            trim_start_secs: Some(4.0),
+            trim_end_secs: Some(9.0),
+            chapter_index: Some(2),
+            chapter_title: Some("Highlight".to_string()),
+            output_prefix: Some("02 - Highlight".to_string()),
+            sponsorblock_mode: SponsorBlockMode::Remove,
+            sponsorblock_categories: vec!["sponsor".to_string(), "intro".to_string(), "invalid".to_string()],
+            embed_metadata: true,
+            embed_chapters: true,
+            embed_thumbnail: true,
+        };
+        let args = build_ytdlp_args(&YtdlpRunOptions {
+            url: "http://127.0.0.1/v.mp4",
+            format: DownloadFormat::Mp4,
+            quality_override: Some("720"),
+            stage_dir: Path::new(r"D:\stage"),
+            tools: &tools,
+            rate_limit_bps: None,
+            archive_path: None,
+            proxy_url: None,
+            socket_timeout: 30,
+            retries: 3,
+            download_options: &dl_opts,
+        });
+        assert!(args.contains(&"--download-sections".to_string()));
+        assert!(args.contains(&"*4.000-9.000".to_string()));
+        assert!(args.contains(&"--force-keyframes-at-cuts".to_string()));
+        assert!(args.contains(&"--embed-subs".to_string()));
+        assert!(args.contains(&"--write-auto-subs".to_string()));
+        assert!(args.contains(&"--sponsorblock-remove".to_string()));
+        assert!(args.contains(&"sponsor,intro".to_string()));
+        assert!(args.contains(&"--embed-metadata".to_string()));
+        assert!(args.contains(&"--embed-chapters".to_string()));
+        assert!(args.contains(&"--embed-thumbnail".to_string()));
+        assert!(args.iter().any(|a| a.contains("aud-Arabic")));
+        assert!(args.iter().any(|a| a.contains("02 - Highlight.%(ext)s")));
     }
 }

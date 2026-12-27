@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-This file documents the third-party components actually fetched or referenced during ReelFinch Round RF01.
+This file documents the third-party components actually fetched or referenced by ReelFinch across all rounds through RF04.
 
 ## Application Framework and UI Libraries
 
@@ -19,6 +19,9 @@ This file documents the third-party components actually fetched or referenced du
 - **rfd** - MIT.
 - **minisign-verify** - ISC / MIT.
 - **base64** - Apache-2.0 OR MIT.
+- **zip** (`9.10.1`, deflate only) - MIT.
+- **sha2** (`0.11`) - Apache-2.0 OR MIT.
+- **subtle** (`2.6`) - BSD-3-Clause.
 - **windows-sys** - Apache-2.0 OR MIT.
 
 ## External Media and JavaScript Runtime Binaries (Not Committed to Git)

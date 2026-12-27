@@ -601,6 +601,8 @@ pub fn convert_legacy_queue_value(v: &Value) -> (u64, Vec<TaskRecord>, usize, us
             use_archive: raw.get("use_archive").and_then(Value::as_bool).unwrap_or(false),
             conflict_policy: ConflictPolicy::Rename,
             quality_override: None,
+            options: crate::models::DownloadOptions::default(),
+            duplicate_key: None,
             updated_at_ms: now_ms(),
         });
     }
@@ -696,6 +698,7 @@ pub fn convert_history_values(arr: &[Value]) -> Vec<HistoryEntry> {
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_string(),
+            sidecar_paths: Vec::new(),
         });
     }
     out

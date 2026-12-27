@@ -194,7 +194,8 @@ html[lang="en"] body {
 .shell {
   display: grid;
   grid-template-columns: 236px minmax(0, 1fr);
-  min-height: 100vh;
+  height: 100vh;
+  overflow: hidden;
 }
 
 .sidebar {
@@ -205,9 +206,8 @@ html[lang="en"] body {
   flex-direction: column;
   justify-content: space-between;
   gap: var(--sp-4);
-  position: sticky;
-  top: 0;
   height: 100vh;
+  overflow-y: auto;
 }
 
 .brand {
@@ -411,13 +411,19 @@ html[lang="en"] body {
   transform: scale(0.97);
 }
 
-/* Main Content */
+/* Compact Download card & Preview Card so primary tangerine CTA fits above fold at 125% DPI */
 .main-area {
   min-width: 0;
-  padding: var(--sp-6) var(--sp-8);
+  height: 100vh;
+  overflow-y: auto;
+  padding: var(--sp-5) var(--sp-6);
   display: flex;
   flex-direction: column;
-  gap: var(--sp-5);
+  gap: var(--sp-4);
+  width: 100%;
+}
+
+.main-area > * {
   max-width: 980px;
   width: 100%;
   margin-inline: auto;
@@ -616,7 +622,7 @@ select {
 }
 
 textarea {
-  min-height: 68px;
+  min-height: 56px;
   resize: vertical;
 }
 
@@ -671,6 +677,12 @@ select:hover {
   padding-inline-start: 40px;
 }
 
+.search-wrap .search-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .checkbox-hit {
   min-height: 44px;
   display: inline-flex;
@@ -698,13 +710,13 @@ select:hover {
 /* Preview Card & Skeleton Shimmer (Micro-Interaction #4) */
 .preview-card {
   display: grid;
-  grid-template-columns: 196px minmax(0, 1fr);
-  gap: var(--sp-4);
+  grid-template-columns: 168px minmax(0, 1fr);
+  gap: var(--sp-3);
   align-items: center;
   background: var(--surface-subtle);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  padding: var(--sp-4);
+  padding: var(--sp-3);
 }
 
 .preview-thumb {
@@ -997,6 +1009,12 @@ select:hover {
   border-color: var(--accent);
   background: var(--accent-soft);
   color: var(--text-primary);
+}
+
+.notice-compact {
+  padding: var(--sp-1) var(--sp-3);
+  font-size: 12px;
+  gap: var(--sp-2);
 }
 
 /* Progress Bar (Micro-Interaction #5) */
@@ -1400,6 +1418,198 @@ select:hover {
   display: flex;
   align-items: center;
   justify-content: flex-end;
+  gap: var(--sp-2);
+}
+
+/* RF04 Contextual Media Tools, Visual Timeline Trim, Chapters, Tracks, Search & Playlist Modal */
+.tool-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  padding-block-start: var(--sp-2);
+  border-block-start: 1px solid var(--border);
+}
+
+.tool-panel {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--sp-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  animation: rf-empty-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.timeline-wrap {
+  position: relative;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  padding-inline: var(--sp-1);
+}
+
+.timeline-track {
+  position: relative;
+  width: 100%;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--frame-mid);
+  border: 1px solid var(--border);
+}
+
+.timeline-range {
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  background: var(--accent);
+  border-radius: var(--radius-pill);
+  pointer-events: none;
+}
+
+.timeline-ticks {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  padding-inline: var(--sp-1);
+}
+
+.timeline-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 44px;
+  margin: 0;
+  background: transparent;
+  pointer-events: none;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.timeline-input::-webkit-slider-thumb {
+  pointer-events: auto;
+  -webkit-appearance: none;
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid var(--canvas);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+  cursor: ew-resize;
+}
+
+.timeline-input:focus-visible {
+  outline: none;
+}
+
+.timeline-input:focus-visible::-webkit-slider-thumb {
+  outline: 2px solid var(--accent-bright);
+  outline-offset: 2px;
+}
+
+.chapter-list,
+.playlist-list {
+  max-height: 290px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.chapter-row {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--canvas);
+  cursor: pointer;
+}
+
+.chapter-row:hover {
+  border-color: var(--accent);
+}
+
+.chapter-row input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  min-height: 18px;
+  accent-color: var(--accent);
+  flex-shrink: 0;
+}
+
+.chapter-idx {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent-text);
+  min-width: 28px;
+}
+
+.chapter-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  word-break: break-word;
+}
+
+.chapter-time {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.search-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: var(--sp-3);
+}
+
+.search-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--sp-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.search-thumb {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--frame-mid);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.search-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.modal-wide {
+  max-width: 680px;
+}
+
+.cta-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
   gap: var(--sp-2);
 }
 

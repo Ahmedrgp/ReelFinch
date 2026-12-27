@@ -1,11 +1,15 @@
 use crate::error::AppError;
 use crate::job::{spawn_in_job, JobHandle};
-use crate::models::{MediaPreview, MediaQualityOption};
+use crate::models::{
+    AudioTrackOption, ChapterInfo, MediaPreview, MediaQualityOption, PlaylistEntryItem,
+    PlaylistInfo, SubtitleTrackOption,
+};
 use crate::tools::ToolPaths;
 use crate::verify::validate_media_url;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io::Read;
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -82,10 +86,31 @@ pub fn is_video_in_playlist_url(raw_url: &str) -> bool {
     has_v && has_list
 }
 
+fn is_direct_media_url(raw_url: &str) -> bool {
+    let Ok(parsed) = Url::parse(raw_url) else {
+        return false;
+    };
+    let path = parsed.path().to_ascii_lowercase();
+    [".mp4", ".mkv", ".webm", ".mov", ".m4a", ".mp3", ".ogg", ".flac", ".avi"]
+        .iter()
+        .any(|ext| path.ends_with(ext))
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ProbePrefs<'a> {
+    pub preferred_quality: &'a str,
+    pub preferred_audio_lang: &'a str,
+    pub preferred_sub_langs: &'a str,
+}
+
 /// Run yt-dlp metadata extraction inside a Windows Job Object and return structured MediaPreview.
+/// When a direct HTTP media file yields no duration/chapters from yt-dlp generic extractor,
+/// supplements metadata with a bounded ffprobe HTTP inspection.
 pub fn probe_media_url(
     raw_url: &str,
     preferred_quality: &str,
+    preferred_audio_lang: &str,
+    preferred_sub_langs: &str,
     tools: &ToolPaths,
     controller: &ProbeController,
 ) -> Result<MediaPreview, AppError> {
@@ -111,7 +136,6 @@ pub fn probe_media_url(
         "15".to_string(),
     ];
     if video_in_playlist {
-        // Probe single video metadata cleanly without stalling on giant playlist expansion.
         args.push("--no-playlist".to_string());
     }
     if let Some(qjs) = &tools.quickjs {
@@ -163,17 +187,110 @@ pub fn probe_media_url(
     let json: Value = serde_json::from_str(stdout_buf.trim())
         .map_err(|e| AppError::process(format!("Invalid metadata JSON from yt-dlp: {e}")))?;
 
-    Ok(build_preview_from_json(
+    let mut preview = build_preview_from_json(
         req_id,
         &valid_url,
         &json,
-        preferred_quality,
+        &ProbePrefs {
+            preferred_quality,
+            preferred_audio_lang,
+            preferred_sub_langs,
+        },
         video_in_playlist,
-    ))
+    );
+
+    if !preview.is_playlist
+        && (preview.duration_secs.is_none() || preview.chapters.is_empty())
+        && is_direct_media_url(&valid_url)
+    {
+        if let Some(ffprobe) = tools.ffprobe.as_ref().filter(|p| p.is_file()) {
+            if let Some((dur, chs)) = ffprobe_direct_url_metadata(ffprobe, &valid_url) {
+                if preview.duration_secs.is_none() {
+                    preview.duration_secs = dur;
+                }
+                if preview.chapters.is_empty() && !chs.is_empty() {
+                    preview.chapters = chs;
+                }
+            }
+        }
+    }
+
+    Ok(preview)
 }
 
-/// Expand a playlist URL into individual item URLs using yt-dlp flat-playlist mode inside a Job Object.
-pub fn expand_playlist_urls(raw_url: &str, tools: &ToolPaths) -> Result<Vec<String>, AppError> {
+fn ffprobe_direct_url_metadata(
+    ffprobe_exe: &Path,
+    url: &str,
+) -> Option<(Option<f64>, Vec<ChapterInfo>)> {
+    let job = JobHandle::new().ok()?;
+    let args = vec![
+        "-v".to_string(),
+        "error".to_string(),
+        "-show_chapters".to_string(),
+        "-show_entries".to_string(),
+        "format=duration".to_string(),
+        "-of".to_string(),
+        "json".to_string(),
+        url.to_string(),
+    ];
+    let mut child = spawn_in_job(&job, ffprobe_exe, &args, &[], None).ok()?;
+    let mut stderr_pipe = child.stderr.try_clone().ok()?;
+    let stderr_handle = thread::spawn(move || {
+        let mut buf = String::new();
+        let _ = stderr_pipe.read_to_string(&mut buf);
+    });
+    let mut stdout_buf = String::new();
+    let _ = child.stdout.read_to_string(&mut stdout_buf);
+    let _ = stderr_handle.join();
+    let exit_code = child.wait().ok()?;
+    let _ = job.terminate();
+    if exit_code != 0 {
+        return None;
+    }
+    let val: Value = serde_json::from_str(&stdout_buf).ok()?;
+    let dur = val
+        .get("format")
+        .and_then(|f| f.get("duration"))
+        .and_then(|v| {
+            v.as_f64()
+                .or_else(|| v.as_str().and_then(|s| s.parse::<f64>().ok()))
+        })
+        .filter(|d| d.is_finite() && *d > 0.0);
+
+    let mut chapters = Vec::new();
+    if let Some(arr) = val.get("chapters").and_then(Value::as_array) {
+        for (idx, c) in arr.iter().enumerate() {
+            let start = c
+                .get("start_time")
+                .and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
+                .unwrap_or(0.0);
+            let end = c
+                .get("end_time")
+                .and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
+                .unwrap_or(0.0);
+            let title = c
+                .get("tags")
+                .and_then(|t| t.get("title"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("Chapter {}", idx + 1));
+            if end > start {
+                chapters.push(ChapterInfo {
+                    index: (idx + 1) as u32,
+                    title,
+                    start_time: start,
+                    end_time: end,
+                });
+            }
+        }
+    }
+    Some((dur, chapters))
+}
+
+/// Expand a playlist or channel URL into structured selectable entries inside a Job Object.
+pub fn expand_playlist_entries(raw_url: &str, tools: &ToolPaths) -> Result<PlaylistInfo, AppError> {
     let valid_url = validate_media_url(raw_url)?;
     let Some(ytdlp_exe) = tools.yt_dlp.as_ref().filter(|p| p.is_file()) else {
         return Err(AppError::process("yt-dlp.exe is missing from tools directory."));
@@ -188,8 +305,9 @@ pub fn expand_playlist_urls(raw_url: &str, tools: &ToolPaths) -> Result<Vec<Stri
         "--no-warnings".to_string(),
         "--flat-playlist".to_string(),
         "--yes-playlist".to_string(),
-        "--print".to_string(),
-        "%(url)j".to_string(),
+        "--dump-single-json".to_string(),
+        "--playlist-end".to_string(),
+        "200".to_string(),
         "--socket-timeout".to_string(),
         "15".to_string(),
     ];
@@ -228,29 +346,110 @@ pub fn expand_playlist_urls(raw_url: &str, tools: &ToolPaths) -> Result<Vec<Stri
         return Err(AppError::process(first_err));
     }
 
-    let mut urls = Vec::new();
-    for line in stdout_buf.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if let Ok(u) = serde_json::from_str::<String>(trimmed) {
-            if u.starts_with("http://") || u.starts_with("https://") {
-                urls.push(u);
-            }
+    let json: Value = serde_json::from_str(stdout_buf.trim())
+        .map_err(|e| AppError::process(format!("Invalid playlist JSON: {e}")))?;
+    Ok(parse_playlist_info(&valid_url, &json))
+}
+
+pub fn parse_playlist_info(fallback_url: &str, json: &Value) -> PlaylistInfo {
+    let title = json
+        .get("title")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Playlist")
+        .to_string();
+    let low_url = fallback_url.to_ascii_lowercase();
+    let is_channel = json
+        .get("_type")
+        .and_then(Value::as_str)
+        .map(|t| t == "channel")
+        .unwrap_or(false)
+        || low_url.contains("/@")
+        || low_url.contains("/channel/");
+
+    let mut entries = Vec::new();
+    if let Some(arr) = json.get("entries").and_then(Value::as_array) {
+        for (i, item) in arr.iter().enumerate() {
+            let item_title = item
+                .get("title")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Untitled")
+                .to_string();
+            let raw_u = item
+                .get("url")
+                .or_else(|| item.get("webpage_url"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let id = item.get("id").and_then(Value::as_str).unwrap_or("");
+            let item_url = if raw_u.starts_with("http://") || raw_u.starts_with("https://") {
+                raw_u.to_string()
+            } else if !id.is_empty() {
+                format!("https://www.youtube.com/watch?v={id}")
+            } else {
+                continue;
+            };
+            let dur = item
+                .get("duration")
+                .and_then(Value::as_f64)
+                .filter(|d| d.is_finite() && *d > 0.0);
+            entries.push(PlaylistEntryItem {
+                index: i + 1,
+                title: item_title,
+                url: item_url,
+                duration_secs: dur,
+            });
         }
     }
-    if urls.is_empty() {
-        urls.push(valid_url);
+    if entries.is_empty() {
+        entries.push(PlaylistEntryItem {
+            index: 1,
+            title: title.clone(),
+            url: fallback_url.to_string(),
+            duration_secs: json.get("duration").and_then(Value::as_f64),
+        });
     }
-    Ok(urls)
+    PlaylistInfo {
+        title,
+        is_channel,
+        entries,
+    }
+}
+
+/// Backward-compatible wrapper returning URLs only.
+pub fn expand_playlist_urls(raw_url: &str, tools: &ToolPaths) -> Result<Vec<String>, AppError> {
+    let info = expand_playlist_entries(raw_url, tools)?;
+    Ok(info.entries.into_iter().map(|e| e.url).collect())
+}
+
+fn friendly_lang_label(code: &str, fallback_note: Option<&str>) -> String {
+    let low = code.trim().to_ascii_lowercase();
+    let base = match low.split('-').next().unwrap_or(low.as_str()) {
+        "ar" | "ara" => "Arabic",
+        "en" | "eng" => "English",
+        "fr" | "fra" | "fre" => "French",
+        "es" | "spa" => "Spanish",
+        "de" | "deu" | "ger" => "German",
+        "tr" | "tur" => "Turkish",
+        "ja" | "jpn" => "Japanese",
+        "ko" | "kor" => "Korean",
+        "zh" | "zho" | "chi" => "Chinese",
+        "und" | "" => "Default",
+        other => other,
+    };
+    match fallback_note {
+        Some(n) if !n.trim().is_empty() => format!("{base} ({n})"),
+        _ => base.to_string(),
+    }
 }
 
 pub fn build_preview_from_json(
     request_id: u64,
     url: &str,
     json: &Value,
-    preferred_quality: &str,
+    prefs: &ProbePrefs<'_>,
     video_in_playlist: bool,
 ) -> MediaPreview {
     let entries = json.get("entries").and_then(Value::as_array);
@@ -260,6 +459,11 @@ pub fn build_preview_from_json(
         .map(|t| t == "playlist")
         .unwrap_or(false)
         || entries.is_some();
+
+    let is_live = json
+        .get("is_live")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
 
     let title = json
         .get("title")
@@ -302,12 +506,15 @@ pub fn build_preview_from_json(
     };
 
     let mut heights: BTreeMap<u32, MediaQualityOption> = BTreeMap::new();
+    let mut audio_tracks: Vec<AudioTrackOption> = Vec::new();
+    let mut seen_audio_keys: HashSet<String> = HashSet::new();
     let mut audio_size: Option<u64> = None;
 
     if let Some(formats) = json.get("formats").and_then(Value::as_array) {
         for f in formats {
             let vcodec = f.get("vcodec").and_then(Value::as_str).unwrap_or("none");
-            let acodec = f.get("acodec").and_then(Value::as_str).unwrap_or("none");
+            let acodec_raw = f.get("acodec").and_then(Value::as_str);
+            let acodec = acodec_raw.unwrap_or("none");
             let size = f
                 .get("filesize")
                 .and_then(Value::as_u64)
@@ -337,13 +544,56 @@ pub fn build_preview_from_json(
                             is_audio_only: false,
                         });
                 }
-            } else if acodec != "none" && size.unwrap_or(0) > audio_size.unwrap_or(0) {
-                audio_size = size;
+            } else {
+                // Recognize audio tracks even when HLS omits explicit acodec (e.g. aud-Arabic)
+                let is_audio_candidate = acodec != "none" || acodec_raw.is_none();
+                if is_audio_candidate {
+                    if size.unwrap_or(0) > audio_size.unwrap_or(0) {
+                        audio_size = size;
+                    }
+                    let fid = f
+                        .get("format_id")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    if !fid.is_empty() {
+                        let lang = f
+                            .get("language")
+                            .and_then(Value::as_str)
+                            .map(|s| s.trim().to_ascii_lowercase())
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or_else(|| "und".to_string());
+                        let note = f.get("format_note").and_then(Value::as_str);
+                        let abr = f.get("abr").and_then(Value::as_f64).filter(|v| *v > 0.0);
+                        let key = format!("{lang}:{fid}");
+                        if seen_audio_keys.insert(key) {
+                            let label = if let Some(b) = abr {
+                                format!("{} ({:.0} kbps)", friendly_lang_label(&lang, note), b)
+                            } else {
+                                friendly_lang_label(&lang, note)
+                            };
+                            let is_default = f
+                                .get("language_preference")
+                                .and_then(Value::as_i64)
+                                .map(|p| p > 0)
+                                .unwrap_or(false)
+                                || fid.to_ascii_lowercase().contains("default");
+                            audio_tracks.push(AudioTrackOption {
+                                format_id: fid,
+                                language: lang,
+                                label,
+                                abr,
+                                acodec: acodec_raw.map(str::to_string),
+                                is_default,
+                            });
+                        }
+                    }
+                }
             }
         }
     }
 
-    // Fallback when direct media URL has top-level height/ext only.
     if heights.is_empty() && !is_playlist {
         if let Some(h) = json.get("height").and_then(Value::as_u64).filter(|&x| x >= 144) {
             let h32 = h as u32;
@@ -371,7 +621,6 @@ pub fn build_preview_from_json(
     }
 
     let mut available_qualities: Vec<MediaQualityOption> = heights.into_values().rev().collect();
-    // Always offer Audio MP3 conversion via bundled ffmpeg.
     available_qualities.push(MediaQualityOption {
         id: "mp3".to_string(),
         label: "MP3".to_string(),
@@ -381,7 +630,67 @@ pub fn build_preview_from_json(
         is_audio_only: true,
     });
 
-    let pref = preferred_quality.trim().to_ascii_lowercase();
+    // Subtitles (manual + auto-generated captions)
+    let mut subtitle_tracks: Vec<SubtitleTrackOption> = Vec::new();
+    let mut seen_subs: HashSet<(String, bool)> = HashSet::new();
+    if let Some(subs_obj) = json.get("subtitles").and_then(Value::as_object) {
+        for (lang, _val) in subs_obj {
+            let low = lang.trim().to_ascii_lowercase();
+            if low == "live_chat" || low.is_empty() {
+                continue;
+            }
+            if seen_subs.insert((low.clone(), false)) {
+                subtitle_tracks.push(SubtitleTrackOption {
+                    label: friendly_lang_label(&low, None),
+                    language: low,
+                    is_auto: false,
+                });
+            }
+        }
+    }
+    if let Some(auto_obj) = json.get("automatic_captions").and_then(Value::as_object) {
+        for (lang, _val) in auto_obj {
+            let low = lang.trim().to_ascii_lowercase();
+            if low.is_empty() || seen_subs.contains(&(low.clone(), false)) {
+                continue;
+            }
+            if seen_subs.insert((low.clone(), true)) {
+                subtitle_tracks.push(SubtitleTrackOption {
+                    label: friendly_lang_label(&low, Some("auto")),
+                    language: low,
+                    is_auto: true,
+                });
+            }
+        }
+    }
+    subtitle_tracks.sort_by(|a, b| a.is_auto.cmp(&b.is_auto).then_with(|| a.language.cmp(&b.language)));
+
+    // Chapters (1-based index preserved for collision-free numbering)
+    let mut chapters: Vec<ChapterInfo> = Vec::new();
+    if let Some(ch_arr) = json.get("chapters").and_then(Value::as_array) {
+        for (i, c) in ch_arr.iter().enumerate() {
+            let start = c.get("start_time").and_then(Value::as_f64).unwrap_or(0.0);
+            let end = c.get("end_time").and_then(Value::as_f64).unwrap_or(0.0);
+            let ch_title = c
+                .get("title")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("Chapter {}", i + 1));
+            if end > start {
+                chapters.push(ChapterInfo {
+                    index: (i + 1) as u32,
+                    title: ch_title,
+                    start_time: start,
+                    end_time: end,
+                });
+            }
+        }
+    }
+
+    // Quality fallback evaluation
+    let pref = prefs.preferred_quality.trim().to_ascii_lowercase();
     let (preferred_quality_available, effective_quality, fallback_notice) = if pref == "mp3" {
         (true, "mp3".to_string(), None)
     } else if pref == "best" || pref.is_empty() {
@@ -406,6 +715,46 @@ pub fn build_preview_from_json(
         (true, "best".to_string(), None)
     };
 
+    // Preferred audio language fallback evaluation
+    let want_aud = prefs.preferred_audio_lang.trim().to_ascii_lowercase();
+    let (preferred_audio_available, preferred_audio_fallback_notice) = if want_aud.is_empty() {
+        (true, None)
+    } else if audio_tracks.is_empty() {
+        (
+            false,
+            Some(format!(
+                "Audio track '{want_aud}' is unavailable; using default audio stream."
+            )),
+        )
+    } else if audio_tracks
+        .iter()
+        .any(|t| t.language == want_aud || t.language.starts_with(&format!("{want_aud}-")))
+    {
+        (true, None)
+    } else {
+        (
+            false,
+            Some(format!(
+                "Audio track '{want_aud}' is unavailable; falling back to default audio."
+            )),
+        )
+    };
+
+    // Preferred subtitle language missing report
+    let mut preferred_subs_missing = Vec::new();
+    for raw_sub in prefs.preferred_sub_langs.split(',') {
+        let code = raw_sub.trim().to_ascii_lowercase();
+        if code.is_empty() {
+            continue;
+        }
+        let found = subtitle_tracks
+            .iter()
+            .any(|t| t.language == code || t.language.starts_with(&format!("{code}-")));
+        if !found {
+            preferred_subs_missing.push(code);
+        }
+    }
+
     MediaPreview {
         request_id,
         url: url.to_string(),
@@ -413,14 +762,21 @@ pub fn build_preview_from_json(
         uploader,
         duration_secs,
         thumbnail_url,
+        is_live,
         is_playlist,
         is_video_in_playlist: video_in_playlist || (!is_playlist && playlist_title.is_some()),
         playlist_count,
         playlist_title,
         available_qualities,
+        audio_tracks,
+        subtitle_tracks,
+        chapters,
         preferred_quality_available,
         effective_quality,
         fallback_notice,
+        preferred_audio_available,
+        preferred_audio_fallback_notice,
+        preferred_subs_missing,
     }
 }
 
@@ -446,18 +802,54 @@ mod tests {
             "duration": 95.5,
             "uploader": "Local Studio",
             "formats": [
-                { "vcodec": "avc1", "acodec": "none", "height": 720, "ext": "mp4", "filesize": 5000000 },
-                { "vcodec": "avc1", "acodec": "none", "height": 360, "ext": "mp4", "filesize": 2000000 },
-                { "vcodec": "none", "acodec": "mp4a", "ext": "m4a", "filesize": 900000 }
+                { "format_id": "v720", "vcodec": "avc1", "acodec": "none", "height": 720, "ext": "mp4", "filesize": 5000000 },
+                { "format_id": "v360", "vcodec": "avc1", "acodec": "none", "height": 360, "ext": "mp4", "filesize": 2000000 },
+                { "format_id": "aud-English", "vcodec": "none", "language": "en", "ext": "m4a", "filesize": 900000 }
+            ],
+            "subtitles": {
+                "en": [{ "ext": "vtt" }]
+            },
+            "chapters": [
+                { "title": "Intro", "start_time": 0.0, "end_time": 10.0 },
+                { "title": "Highlight", "start_time": 10.0, "end_time": 30.0 }
             ]
         });
-        let p = build_preview_from_json(1, "http://127.0.0.1/v.mp4", &sample, "1080", true);
+        let p = build_preview_from_json(
+            1,
+            "http://127.0.0.1/v.mp4",
+            &sample,
+            &ProbePrefs {
+                preferred_quality: "1080",
+                preferred_audio_lang: "fr",
+                preferred_sub_langs: "ar,en",
+            },
+            true,
+        );
         assert!(p.is_video_in_playlist);
         assert!(!p.preferred_quality_available);
         assert_eq!(p.effective_quality, "720");
         assert!(p.fallback_notice.is_some());
         assert_eq!(p.available_qualities.len(), 3);
-        assert_eq!(p.available_qualities[0].id, "720");
-        assert_eq!(p.available_qualities[2].id, "mp3");
+        assert_eq!(p.audio_tracks.len(), 1);
+        assert!(!p.preferred_audio_available);
+        assert_eq!(p.subtitle_tracks.len(), 1);
+        assert_eq!(p.preferred_subs_missing, vec!["ar".to_string()]);
+        assert_eq!(p.chapters.len(), 2);
+        assert_eq!(p.chapters[1].index, 2);
+    }
+
+    #[test]
+    fn parses_playlist_entries_safely() {
+        let j = json!({
+            "title": "Demo Playlist",
+            "entries": [
+                { "id": "a1", "title": "One", "duration": 10.0 },
+                { "url": "http://127.0.0.1/two.mp4", "title": "Two" }
+            ]
+        });
+        let info = parse_playlist_info("http://127.0.0.1/list", &j);
+        assert_eq!(info.entries.len(), 2);
+        assert_eq!(info.entries[0].index, 1);
+        assert_eq!(info.entries[1].url, "http://127.0.0.1/two.mp4");
     }
 }

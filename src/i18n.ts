@@ -5,6 +5,7 @@ export interface LocaleStrings {
   tagline: string;
   navLabel: string;
   navDownload: string;
+  navSearch: string;
   navQueue: string;
   navLibrary: string;
   navSettings: string;
@@ -20,6 +21,8 @@ export interface LocaleStrings {
   urlLabel: string;
   urlPlaceholder: string;
   btnInspect: string;
+  btnImportBatch: string;
+  btnOpenPlaylistPicker: string;
   batchDetectedLabel: string;
   previewLoading: string;
   previewPlaceholderTitle: string;
@@ -27,10 +30,83 @@ export interface LocaleStrings {
   previewSingleVideo: string;
   previewFullPlaylist: string;
   previewFallbackPrefix: string;
+  previewAudioFallbackPrefix: string;
+  previewSubsMissingPrefix: string;
+  previewLiveBadge: string;
   previewQualitiesLabel: string;
   previewUnknownDuration: string;
   previewItemsLabel: string;
   qualityBestLabel: string;
+  smartPresetActiveLabel: string;
+  duplicateWarningTitle: string;
+  duplicateAddAnyway: string;
+  duplicateCancel: string;
+  toolTabNone: string;
+  toolTabTrim: string;
+  toolTabChapters: string;
+  toolTabTracks: string;
+  toolTabOptions: string;
+  trimTitle: string;
+  trimStartLabel: string;
+  trimEndLabel: string;
+  trimDurationLabel: string;
+  trimLiveDisabled: string;
+  trimInvalidRange: string;
+  trimClear: string;
+  chaptersTitle: string;
+  chaptersSelectAll: string;
+  chaptersClearAll: string;
+  chaptersSelectedCount: string;
+  chaptersNoneTitle: string;
+  chaptersOpenTrimFallback: string;
+  chaptersEnqueueBtn: string;
+  tracksAudioLabel: string;
+  tracksAudioDefault: string;
+  tracksSubsModeLabel: string;
+  tracksSubsOff: string;
+  tracksSubsEmbed: string;
+  tracksSubsSrt: string;
+  tracksSubsLangsLabel: string;
+  tracksSubsAutoLabel: string;
+  sponsorBlockLabel: string;
+  sponsorOff: string;
+  sponsorMark: string;
+  sponsorRemove: string;
+  sponsorCategoriesLabel: string;
+  embedMetadataLabel: string;
+  embedChaptersLabel: string;
+  embedThumbnailLabel: string;
+  searchTitle: string;
+  searchLead: string;
+  searchPlaceholder: string;
+  searchScopeVideos: string;
+  searchScopeChannels: string;
+  searchSubmitBtn: string;
+  searchEmptyTitle: string;
+  searchEmptyBody: string;
+  searchErrorTitle: string;
+  searchRateLimitedTitle: string;
+  searchOutageNote: string;
+  searchRetryBtn: string;
+  searchPreviewBtn: string;
+  searchQuickAddBtn: string;
+  searchVideosCount: string;
+  playlistModalTitle: string;
+  playlistSearchPlaceholder: string;
+  playlistRangeLabel: string;
+  playlistRangePlaceholder: string;
+  playlistApplyRange: string;
+  playlistLatestNLabel: string;
+  playlistApplyLatest: string;
+  playlistSubfolderLabel: string;
+  playlistNumberFilesLabel: string;
+  playlistEnqueueSelected: string;
+  playlistLoading: string;
+  smartDownloadLabel: string;
+  prefAudioLangLabel: string;
+  prefSubLangsLabel: string;
+  batchImportedToast: string;
+  sidecarsLabel: string;
   summaryBarTitle: string;
   summaryEffectiveFormat: string;
   summaryAudioSubs: string;
@@ -223,6 +299,7 @@ const AR: LocaleStrings = {
   tagline: "أداة تنزيل وسائط هادئة",
   navLabel: "التنقل الرئيسي",
   navDownload: "تنزيل",
+  navSearch: "بحث",
   navQueue: "الطابور",
   navLibrary: "المكتبة",
   navSettings: "الإعدادات",
@@ -238,6 +315,8 @@ const AR: LocaleStrings = {
   urlLabel: "رابط الوسائط",
   urlPlaceholder: "https://example.com/watch?v=... أو رابط مباشر",
   btnInspect: "معاينة",
+  btnImportBatch: "استيراد ملف روابط",
+  btnOpenPlaylistPicker: "اختيار عناصر القائمة",
   batchDetectedLabel: "تم اكتشاف دفعة من الروابط",
   previewLoading: "جاري قراءة تفاصيل الرابط",
   previewPlaceholderTitle: "معاينة جاهزة قبل البدء",
@@ -245,10 +324,83 @@ const AR: LocaleStrings = {
   previewSingleVideo: "هذا الفيديو فقط",
   previewFullPlaylist: "القائمة كاملة",
   previewFallbackPrefix: "الجودة المطلوبة غير متاحة، تم اختيار",
+  previewAudioFallbackPrefix: "لغة الصوت المفضلة غير متاحة؛ تم اختيار المسار الافتراضي.",
+  previewSubsMissingPrefix: "الترجمة المطلوبة غير متاحة لهذا الفيديو:",
+  previewLiveBadge: "بث مباشر",
   previewQualitiesLabel: "الجودات المتاحة",
   previewUnknownDuration: "مدة غير محددة",
   previewItemsLabel: "عناصر",
   qualityBestLabel: "الأفضل",
+  smartPresetActiveLabel: "التنزيل الذكي مفعل",
+  duplicateWarningTitle: "توجد مهمة مطابقة بالفعل في الطابور",
+  duplicateAddAnyway: "إضافة على أي حال",
+  duplicateCancel: "إلغاء",
+  toolTabNone: "مخفي",
+  toolTabTrim: "قص مرئي",
+  toolTabChapters: "الفصول",
+  toolTabTracks: "الصوت والترجمة",
+  toolTabOptions: "خيارات متقدمة",
+  trimTitle: "قص زمني مرئي",
+  trimStartLabel: "البداية",
+  trimEndLabel: "النهاية",
+  trimDurationLabel: "المدة المحددة",
+  trimLiveDisabled: "القص الزمني غير متاح للبث المباشر.",
+  trimInvalidRange: "تحقق من أن البداية أقل من النهاية وضمن مدة الفيديو.",
+  trimClear: "مسح القص",
+  chaptersTitle: "اختيار الفصول (ملفات مستقلة مرقمة)",
+  chaptersSelectAll: "تحديد الكل",
+  chaptersClearAll: "إلغاء الكل",
+  chaptersSelectedCount: "الفصول المحددة",
+  chaptersNoneTitle: "لا توجد فصول في هذا الفيديو.",
+  chaptersOpenTrimFallback: "فتح القص اليدوي المرئي",
+  chaptersEnqueueBtn: "تنزيل الفصول المحددة",
+  tracksAudioLabel: "مسار الصوت",
+  tracksAudioDefault: "الافتراضي",
+  tracksSubsModeLabel: "الترجمة",
+  tracksSubsOff: "بدون ترجمة",
+  tracksSubsEmbed: "تضمين داخل الفيديو",
+  tracksSubsSrt: "ملف SRT منفصل",
+  tracksSubsLangsLabel: "لغات الترجمة (مفصولة بفاصلة)",
+  tracksSubsAutoLabel: "تضمين الترجمة التلقائية",
+  sponsorBlockLabel: "SponsorBlock",
+  sponsorOff: "إيقاف",
+  sponsorMark: "تحديد كفصول",
+  sponsorRemove: "إزالة المقاطع",
+  sponsorCategoriesLabel: "فئات SponsorBlock",
+  embedMetadataLabel: "تضمين البيانات الوصفية",
+  embedChaptersLabel: "تضمين الفصول",
+  embedThumbnailLabel: "تضمين الصورة المصغرة",
+  searchTitle: "البحث في YouTube",
+  searchLead: "ابحث عن الفيديوهات أو القنوات وأضفها مباشرة إلى التنزيل أو الطابور.",
+  searchPlaceholder: "اكتب كلمة البحث بالعربية أو الإنجليزية",
+  searchScopeVideos: "فيديوهات",
+  searchScopeChannels: "قنوات",
+  searchSubmitBtn: "بحث",
+  searchEmptyTitle: "لا توجد نتائج مطابقة",
+  searchEmptyBody: "جرب كلمات مفتاحية أخرى أو بدّل بين الفيديوهات والقنوات.",
+  searchErrorTitle: "خدمة البحث غير متاحة حاليا",
+  searchRateLimitedTitle: "تم بلوغ حد طلبات البحث (HTTP 429)",
+  searchOutageNote: "المكتبة والطابور والتنزيلات المحلية تعمل بشكل طبيعي تماما.",
+  searchRetryBtn: "إعادة المحاولة",
+  searchPreviewBtn: "معاينة وتنزيل",
+  searchQuickAddBtn: "إضافة سريعة",
+  searchVideosCount: "فيديو",
+  playlistModalTitle: "اختيار عناصر القائمة أو القناة",
+  playlistSearchPlaceholder: "تصفية العناصر بالاسم",
+  playlistRangeLabel: "نطاق الأرقام",
+  playlistRangePlaceholder: "1-3, 5",
+  playlistApplyRange: "تطبيق النطاق",
+  playlistLatestNLabel: "أحدث",
+  playlistApplyLatest: "تحديد الأحدث",
+  playlistSubfolderLabel: "إنشاء مجلد فرعي للقائمة",
+  playlistNumberFilesLabel: "ترقيم الملفات (01 - ...)",
+  playlistEnqueueSelected: "إضافة المحدد للطابور",
+  playlistLoading: "جاري تحميل عناصر القائمة",
+  smartDownloadLabel: "تفعيل التنزيل الذكي",
+  prefAudioLangLabel: "لغة الصوت المفضلة (مثل ar أو en)",
+  prefSubLangsLabel: "لغات الترجمة المفضلة (مثل ar,en)",
+  batchImportedToast: "تم استيراد الروابط من الملف",
+  sidecarsLabel: "ملفات ترجمة مرفقة",
   summaryBarTitle: "ملخص ما سيتم حفظه",
   summaryEffectiveFormat: "الصيغة والجودة",
   summaryAudioSubs: "الصوت والترجمة",
@@ -441,6 +593,7 @@ const EN: LocaleStrings = {
   tagline: "Calm media utility",
   navLabel: "Main navigation",
   navDownload: "Download",
+  navSearch: "Search",
   navQueue: "Queue",
   navLibrary: "Library",
   navSettings: "Settings",
@@ -456,6 +609,8 @@ const EN: LocaleStrings = {
   urlLabel: "Media URL",
   urlPlaceholder: "https://example.com/watch?v=... or direct media link",
   btnInspect: "Preview",
+  btnImportBatch: "Import links file",
+  btnOpenPlaylistPicker: "Select playlist items",
   batchDetectedLabel: "Batch URLs detected",
   previewLoading: "Inspecting link metadata",
   previewPlaceholderTitle: "Live preview before you start",
@@ -463,10 +618,83 @@ const EN: LocaleStrings = {
   previewSingleVideo: "This video only",
   previewFullPlaylist: "Full playlist",
   previewFallbackPrefix: "Requested quality unavailable; selected",
+  previewAudioFallbackPrefix: "Preferred audio language unavailable; using default audio.",
+  previewSubsMissingPrefix: "Requested subtitles unavailable:",
+  previewLiveBadge: "Live",
   previewQualitiesLabel: "Available qualities",
   previewUnknownDuration: "Unknown duration",
   previewItemsLabel: "items",
   qualityBestLabel: "Best",
+  smartPresetActiveLabel: "Smart Download active",
+  duplicateWarningTitle: "An identical task is already in the queue",
+  duplicateAddAnyway: "Add anyway",
+  duplicateCancel: "Cancel",
+  toolTabNone: "Hidden",
+  toolTabTrim: "Trim",
+  toolTabChapters: "Chapters",
+  toolTabTracks: "Tracks",
+  toolTabOptions: "Advanced",
+  trimTitle: "Visual timeline trim",
+  trimStartLabel: "Start",
+  trimEndLabel: "End",
+  trimDurationLabel: "Selected length",
+  trimLiveDisabled: "Timeline trim is unavailable for live streams.",
+  trimInvalidRange: "Start must be earlier than end and within video duration.",
+  trimClear: "Clear trim",
+  chaptersTitle: "Select chapters (independent numbered files)",
+  chaptersSelectAll: "Select all",
+  chaptersClearAll: "Clear all",
+  chaptersSelectedCount: "Selected chapters",
+  chaptersNoneTitle: "No chapters found for this video.",
+  chaptersOpenTrimFallback: "Open manual visual trim",
+  chaptersEnqueueBtn: "Download selected chapters",
+  tracksAudioLabel: "Audio track",
+  tracksAudioDefault: "Default",
+  tracksSubsModeLabel: "Subtitles",
+  tracksSubsOff: "Off",
+  tracksSubsEmbed: "Embed in video",
+  tracksSubsSrt: "SRT sidecar file",
+  tracksSubsLangsLabel: "Subtitle languages (comma-separated)",
+  tracksSubsAutoLabel: "Include auto-generated captions",
+  sponsorBlockLabel: "SponsorBlock",
+  sponsorOff: "Off",
+  sponsorMark: "Mark as chapters",
+  sponsorRemove: "Remove segments",
+  sponsorCategoriesLabel: "SponsorBlock categories",
+  embedMetadataLabel: "Embed metadata",
+  embedChaptersLabel: "Embed chapters",
+  embedThumbnailLabel: "Embed thumbnail",
+  searchTitle: "YouTube Search",
+  searchLead: "Find videos or channels and send them straight to Download or Queue.",
+  searchPlaceholder: "Search in Arabic or English",
+  searchScopeVideos: "Videos",
+  searchScopeChannels: "Channels",
+  searchSubmitBtn: "Search",
+  searchEmptyTitle: "No matching results",
+  searchEmptyBody: "Try another query or switch between Videos and Channels.",
+  searchErrorTitle: "Search is temporarily unavailable",
+  searchRateLimitedTitle: "Search rate limit reached (HTTP 429)",
+  searchOutageNote: "Library, Queue, and local downloads remain 100% operational.",
+  searchRetryBtn: "Retry search",
+  searchPreviewBtn: "Preview and download",
+  searchQuickAddBtn: "Quick add",
+  searchVideosCount: "videos",
+  playlistModalTitle: "Select playlist or channel entries",
+  playlistSearchPlaceholder: "Filter entries by title",
+  playlistRangeLabel: "Range",
+  playlistRangePlaceholder: "1-3, 5",
+  playlistApplyRange: "Apply range",
+  playlistLatestNLabel: "Latest",
+  playlistApplyLatest: "Select latest",
+  playlistSubfolderLabel: "Create playlist subfolder",
+  playlistNumberFilesLabel: "Number files (01 - ...)",
+  playlistEnqueueSelected: "Enqueue selected",
+  playlistLoading: "Loading playlist entries",
+  smartDownloadLabel: "Enable Smart Download preset",
+  prefAudioLangLabel: "Preferred audio language (e.g. ar or en)",
+  prefSubLangsLabel: "Preferred subtitle languages (e.g. ar,en)",
+  batchImportedToast: "Imported URLs from batch file",
+  sidecarsLabel: "Subtitle sidecars",
   summaryBarTitle: "Ready to save",
   summaryEffectiveFormat: "Format and quality",
   summaryAudioSubs: "Audio and subtitles",

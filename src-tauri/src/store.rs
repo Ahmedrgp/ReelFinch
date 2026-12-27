@@ -2,7 +2,7 @@ use crate::dpapi::{protect_secret, unprotect_secret};
 use crate::error::{sanitize_sensitive_text, AppError};
 use crate::models::{
     AppSettings, ConflictPolicy, HistoryEntry, Language, PersistedSettings, PostQueueAction,
-    SettingsPatch, TaskRecord,
+    SettingsPatch, SponsorBlockMode, SubsMode, TaskRecord,
 };
 use chrono::Local;
 use serde::{Deserialize, Serialize};
@@ -160,6 +160,18 @@ impl AppStore {
             use_download_archive: p.use_download_archive,
             post_queue_action: p.post_queue_action,
             allow_power_action_on_failure: p.allow_power_action_on_failure,
+            smart_download_enabled: p.smart_download_enabled,
+            preferred_audio_lang: p.preferred_audio_lang.clone(),
+            preferred_sub_langs: p.preferred_sub_langs.clone(),
+            preferred_subs_mode: p.preferred_subs_mode,
+            preferred_subs_auto: p.preferred_subs_auto,
+            sponsorblock_mode: p.sponsorblock_mode,
+            sponsorblock_categories: p.sponsorblock_categories.clone(),
+            embed_metadata: p.embed_metadata,
+            embed_chapters: p.embed_chapters,
+            embed_thumbnail: p.embed_thumbnail,
+            create_playlist_subfolder: p.create_playlist_subfolder,
+            number_playlist_files: p.number_playlist_files,
         }
     }
 
@@ -255,6 +267,42 @@ impl AppStore {
         }
         if let Some(allow_fail) = patch.allow_power_action_on_failure {
             current.allow_power_action_on_failure = allow_fail;
+        }
+        if let Some(v) = patch.smart_download_enabled {
+            current.smart_download_enabled = v;
+        }
+        if let Some(v) = patch.preferred_audio_lang {
+            current.preferred_audio_lang = v.trim().to_ascii_lowercase();
+        }
+        if let Some(v) = patch.preferred_sub_langs {
+            current.preferred_sub_langs = v.trim().to_ascii_lowercase();
+        }
+        if let Some(v) = patch.preferred_subs_mode {
+            current.preferred_subs_mode = v;
+        }
+        if let Some(v) = patch.preferred_subs_auto {
+            current.preferred_subs_auto = v;
+        }
+        if let Some(v) = patch.sponsorblock_mode {
+            current.sponsorblock_mode = v;
+        }
+        if let Some(cats) = patch.sponsorblock_categories {
+            current.sponsorblock_categories = crate::media_ops::filter_sponsorblock_categories(&cats);
+        }
+        if let Some(v) = patch.embed_metadata {
+            current.embed_metadata = v;
+        }
+        if let Some(v) = patch.embed_chapters {
+            current.embed_chapters = v;
+        }
+        if let Some(v) = patch.embed_thumbnail {
+            current.embed_thumbnail = v;
+        }
+        if let Some(v) = patch.create_playlist_subfolder {
+            current.create_playlist_subfolder = v;
+        }
+        if let Some(v) = patch.number_playlist_files {
+            current.number_playlist_files = v;
         }
         let fallback_dir = default_download_dir();
         normalize_persisted_settings(&mut current, &fallback_dir);
@@ -694,6 +742,18 @@ pub fn default_persisted_settings() -> PersistedSettings {
         use_download_archive: false,
         post_queue_action: PostQueueAction::None,
         allow_power_action_on_failure: false,
+        smart_download_enabled: false,
+        preferred_audio_lang: String::new(),
+        preferred_sub_langs: String::new(),
+        preferred_subs_mode: SubsMode::Off,
+        preferred_subs_auto: false,
+        sponsorblock_mode: SponsorBlockMode::Off,
+        sponsorblock_categories: vec!["sponsor".to_string()],
+        embed_metadata: true,
+        embed_chapters: true,
+        embed_thumbnail: false,
+        create_playlist_subfolder: true,
+        number_playlist_files: true,
     }
 }
 
@@ -719,6 +779,7 @@ fn normalize_persisted_settings(s: &mut PersistedSettings, fallback_dir: &str) {
     };
     s.pinned_folders = dedup_paths(std::mem::take(&mut s.pinned_folders), 6);
     s.recent_folders = dedup_paths(std::mem::take(&mut s.recent_folders), 6);
+    s.sponsorblock_categories = crate::media_ops::filter_sponsorblock_categories(&s.sponsorblock_categories);
 }
 
 fn dedup_paths(input: Vec<String>, limit: usize) -> Vec<String> {

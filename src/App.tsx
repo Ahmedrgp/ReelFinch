@@ -9,12 +9,14 @@ import {
   IconArrowUp,
   IconAudio,
   IconBackup,
+  IconChapters,
   IconCheck,
   IconChevron,
   IconClock,
   IconClose,
   IconDownload,
   IconExternal,
+  IconFileImport,
   IconFolder,
   IconGlobe,
   IconInfo,
@@ -36,6 +38,9 @@ import {
   IconTrash,
   IconVideo,
 } from "./components/Icons";
+import { MediaTools, parseHms, type MediaToolTab } from "./components/MediaTools";
+import { PlaylistPickerModal } from "./components/PlaylistPickerModal";
+import { SearchView } from "./components/SearchView";
 import {
   FinchError,
   FinchIdle,
@@ -50,8 +55,10 @@ import type {
   ArchiveInfo,
   BackupExportResult,
   BackupImportResult,
+  ChapterInfo,
   ConflictPolicy,
   DownloadFormat,
+  DownloadOptions,
   EngineStatus,
   Language,
   LegacyDetection,
@@ -61,14 +68,17 @@ import type {
   MediaPreview,
   MigrationRollbackResult,
   NotificationBanner,
+  PlaylistInfo,
   PostQueueAction,
   QueueSnapshot,
+  SponsorBlockMode,
+  SubsMode,
   TaskRecord,
   ThemeMode,
   ThemeState,
 } from "./types";
 
-type ActiveView = "download" | "queue" | "library" | "settings";
+type ActiveView = "download" | "search" | "queue" | "library" | "settings";
 type LibraryFilter = "all" | "video" | "audio" | "missing";
 
 interface ToastItem {
@@ -77,7 +87,7 @@ interface ToastItem {
   text: string;
 }
 
-const VIEW_ORDER: ActiveView[] = ["download", "queue", "library", "settings"];
+const VIEW_ORDER: ActiveView[] = ["download", "search", "queue", "library", "settings"];
 const PAGE_SIZE = 50;
 
 function formatBytes(bytes: number | null, fallback: string): string {
@@ -175,12 +185,36 @@ export default function App() {
   const [preview, setPreview] = useState<MediaPreview | null>(null);
   const [probing, setProbing] = useState(false);
   const [probeError, setProbeError] = useState<string | null>(null);
-  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [toolTab, setToolTab] = useState<MediaToolTab>("none");
   const [conflictPolicy, setConflictPolicy] = useState<ConflictPolicy>("rename");
   const [useArchive, setUseArchive] = useState(false);
   const [filenameTemplate, setFilenameTemplate] = useState("{title}");
   const [postQueueAction, setPostQueueAction] = useState<PostQueueAction>("none");
   const [busyEnqueue, setBusyEnqueue] = useState(false);
+
+  // RF04 Media Tool states (Trim, Chapters, Audio/Subs, SponsorBlock, Metadata, Duplicate Guard, Playlist Modal)
+  const [trimStartText, setTrimStartText] = useState("");
+  const [trimEndText, setTrimEndText] = useState("");
+  const [selectedChapterIds, setSelectedChapterIds] = useState<number[]>([]);
+  const [audioFormatId, setAudioFormatId] = useState("");
+  const [subsMode, setSubsMode] = useState<SubsMode>("off");
+  const [subsLangsText, setSubsLangsText] = useState("");
+  const [subsAuto, setSubsAuto] = useState(false);
+  const [sponsorMode, setSponsorMode] = useState<SponsorBlockMode>("off");
+  const [sponsorCats, setSponsorCats] = useState<string[]>(["sponsor"]);
+  const [embedMetadata, setEmbedMetadata] = useState(true);
+  const [embedChapters, setEmbedChapters] = useState(true);
+  const [embedThumbnail, setEmbedThumbnail] = useState(false);
+  const [duplicatePrompt, setDuplicatePrompt] = useState<{ message: string; retryFn: () => Promise<void> } | null>(null);
+  const [playlistModal, setPlaylistModal] = useState<PlaylistInfo | null>(null);
+  const [loadingPlaylist, setLoadingPlaylist] = useState(false);
+
+  // RF04 Smart Download settings drafts
+  const [smartEnabledDraft, setSmartEnabledDraft] = useState(false);
+  const [prefAudioLangDraft, setPrefAudioLangDraft] = useState("");
+  const [prefSubLangsDraft, setPrefSubLangsDraft] = useState("");
+  const [createSubfolderDraft, setCreateSubfolderDraft] = useState(true);
+  const [numberFilesDraft, setNumberFilesDraft] = useState(true);
 
   // Queue state
   const [queue, setQueue] = useState<QueueSnapshot>({
@@ -283,6 +317,19 @@ export default function App() {
     setAllowPowerFailDraft(st.allow_power_action_on_failure);
     setSocketTimeoutDraft(st.socket_timeout);
     setRetriesDraft(st.retries_count);
+    setSmartEnabledDraft(st.smart_download_enabled);
+    setPrefAudioLangDraft(st.preferred_audio_lang);
+    setPrefSubLangsDraft(st.preferred_sub_langs);
+    setSubsMode(st.preferred_subs_mode);
+    setSubsLangsText(st.preferred_sub_langs);
+    setSubsAuto(st.preferred_subs_auto);
+    setSponsorMode(st.sponsorblock_mode);
+    setSponsorCats(st.sponsorblock_categories);
+    setEmbedMetadata(st.embed_metadata);
+    setEmbedChapters(st.embed_chapters);
+    setEmbedThumbnail(st.embed_thumbnail);
+    setCreateSubfolderDraft(st.create_playlist_subfolder);
+    setNumberFilesDraft(st.number_playlist_files);
   }, []);
 
   const refreshLibrary = useCallback(async (search: string, filter: LibraryFilter) => {
@@ -370,7 +417,11 @@ export default function App() {
   }, [libFilter, libSearch, refreshDataPanel, refreshLibrary, view]);
 
   // Modal focus trap & Escape close with focus return
-  const hasModal = queue.pending_conflicts.length > 0 || deleteTarget !== null;
+  const hasModal =
+    queue.pending_conflicts.length > 0 ||
+    deleteTarget !== null ||
+    playlistModal !== null ||
+    duplicatePrompt !== null;
   useEffect(() => {
     if (hasModal) {
       lastFocusedRef.current = document.activeElement as HTMLElement | null;
@@ -426,13 +477,27 @@ export default function App() {
         const res = await invoke<MediaPreview>("probe_media_url", {
           url: target,
           preferredQuality: format === "mp3" ? "mp3" : selectedQuality,
+          preferredAudioLang: settings?.preferred_audio_lang ?? "",
+          preferredSubLangs: settings?.preferred_sub_langs ?? "",
         });
         setPreview(res);
+        setSelectedChapterIds([]);
+        setTrimStartText("");
+        setTrimEndText("");
+        setAudioFormatId("");
         setPlaylistScope(res.is_playlist ? "playlist" : "single");
         if (res.effective_quality === "mp3") {
           setFormat("mp3");
         } else if (res.effective_quality) {
           setSelectedQuality(res.effective_quality);
+        }
+        // Auto-select matching preferred audio track when present
+        const wantAud = (settings?.preferred_audio_lang ?? "").trim().toLowerCase();
+        if (wantAud) {
+          const hit = res.audio_tracks.find(
+            (t) => t.language === wantAud || t.language.startsWith(`${wantAud}-`)
+          );
+          if (hit) setAudioFormatId(hit.format_id);
         }
       } catch (err) {
         const msg = extractError(err);
@@ -444,7 +509,7 @@ export default function App() {
         setProbing(false);
       }
     },
-    [format, isBatchInput, parsedUrls, selectedQuality]
+    [format, isBatchInput, parsedUrls, selectedQuality, settings?.preferred_audio_lang, settings?.preferred_sub_langs]
   );
 
   // Cancel stale probe when input clears or switches to batch
@@ -457,45 +522,111 @@ export default function App() {
     }
   }, [parsedUrls.length]);
 
-  const handleEnqueue = useCallback(async () => {
+  const buildCurrentOptions = useCallback((): DownloadOptions => {
+    const startSecs = trimStartText.trim() ? parseHms(trimStartText) : null;
+    const endSecs = trimEndText.trim() ? parseHms(trimEndText) : null;
+    const parsedSubs = subsLangsText
+      .split(",")
+      .map((x) => x.trim().toLowerCase())
+      .filter(Boolean);
+    const chosenAud = audioFormatId.trim()
+      ? preview?.audio_tracks.find((t) => t.format_id === audioFormatId)
+      : undefined;
+    return {
+      audio_format_id: audioFormatId.trim() || null,
+      audio_lang: chosenAud?.language ?? (settings?.preferred_audio_lang || null),
+      subs_mode: subsMode,
+      subs_langs: parsedSubs,
+      subs_auto: subsAuto,
+      trim_start_secs: startSecs !== null && endSecs !== null ? startSecs : null,
+      trim_end_secs: startSecs !== null && endSecs !== null ? endSecs : null,
+      sponsorblock_mode: sponsorMode,
+      sponsorblock_categories: sponsorCats,
+      embed_metadata: embedMetadata,
+      embed_chapters: embedChapters,
+      embed_thumbnail: embedThumbnail,
+    };
+  }, [
+    audioFormatId,
+    embedChapters,
+    embedMetadata,
+    embedThumbnail,
+    preview?.audio_tracks,
+    settings?.preferred_audio_lang,
+    sponsorCats,
+    sponsorMode,
+    subsAuto,
+    subsLangsText,
+    subsMode,
+    trimEndText,
+    trimStartText,
+  ]);
+
+  const handleOpenPlaylistPicker = useCallback(async (targetUrl: string) => {
+    setLoadingPlaylist(true);
+    try {
+      const info = await invoke<PlaylistInfo>("expand_playlist_entries", { url: targetUrl });
+      setPlaylistModal(info);
+    } catch (err) {
+      pushToast("err", extractError(err));
+    } finally {
+      setLoadingPlaylist(false);
+    }
+  }, [pushToast]);
+
+  const handleImportBatchFile = useCallback(async () => {
+    try {
+      const picked = await invoke<string | null>("pick_batch_file");
+      if (!picked) return;
+      const urls = await invoke<string[]>("import_batch_file", { filePath: picked });
+      setUrlInput(urls.join("\n"));
+      pushToast("ok", `${s.batchImportedToast} (${urls.length})`);
+    } catch (err) {
+      pushToast("err", extractError(err));
+    }
+  }, [pushToast, s.batchImportedToast]);
+
+  const handleEnqueue = useCallback(async (forceDuplicate = false) => {
     if (parsedUrls.length === 0) return;
+    // Validate trim inputs before enqueueing single video
+    if (parsedUrls.length === 1 && (trimStartText.trim() || trimEndText.trim())) {
+      const st = parseHms(trimStartText);
+      const en = parseHms(trimEndText);
+      if (
+        preview?.is_live ||
+        st === null ||
+        en === null ||
+        st < 0 ||
+        st >= en ||
+        (preview?.duration_secs && en > preview.duration_secs + 0.5)
+      ) {
+        setToolTab("trim");
+        pushToast("err", preview?.is_live ? s.trimLiveDisabled : s.trimInvalidRange);
+        return;
+      }
+    }
+
     setBusyEnqueue(true);
     try {
       const effDir = destDir.trim();
       const qualOverride = format === "mp4" ? selectedQuality : null;
+      const opts = buildCurrentOptions();
       if (parsedUrls.length === 1) {
         if (preview?.is_video_in_playlist && playlistScope === "playlist") {
-          const expanded = await invoke<string[]>("expand_playlist_urls", { url: parsedUrls[0] });
-          if (expanded.length > 1) {
-            await invoke<TaskRecord>("enqueue_batch_group", {
-              title: preview.playlist_title || `${s.batchGroupLabel} (${expanded.length})`,
-              urls: expanded,
-              format,
-              destDir: effDir,
-              conflictPolicy,
-              useArchive,
-              qualityOverride: qualOverride,
-            });
-          } else {
-            await invoke<TaskRecord>("enqueue_download", {
-              url: expanded[0] ?? parsedUrls[0],
-              format,
-              destDir: effDir,
-              conflictPolicy,
-              useArchive,
-              qualityOverride: qualOverride,
-            });
-          }
-        } else {
-          await invoke<TaskRecord>("enqueue_download", {
-            url: parsedUrls[0],
-            format,
-            destDir: effDir,
-            conflictPolicy,
-            useArchive,
-            qualityOverride: qualOverride,
-          });
+          await handleOpenPlaylistPicker(parsedUrls[0]);
+          setBusyEnqueue(false);
+          return;
         }
+        await invoke<TaskRecord>("enqueue_download", {
+          url: parsedUrls[0],
+          format,
+          destDir: effDir,
+          conflictPolicy,
+          useArchive,
+          qualityOverride: qualOverride,
+          options: opts,
+          allowDuplicate: forceDuplicate,
+        });
       } else {
         await invoke<TaskRecord>("enqueue_batch_group", {
           title: `${s.batchGroupLabel} (${parsedUrls.length})`,
@@ -505,6 +636,7 @@ export default function App() {
           conflictPolicy,
           useArchive,
           qualityOverride: qualOverride,
+          options: opts,
         });
       }
       const updated = await invoke<AppSettings>("record_recent_folder", { dir: effDir });
@@ -512,28 +644,96 @@ export default function App() {
       setUrlInput("");
       setPreview(null);
       setProbeError(null);
+      setTrimStartText("");
+      setTrimEndText("");
+      setSelectedChapterIds([]);
+      setToolTab("none");
+      setDuplicatePrompt(null);
       setView("queue");
     } catch (err) {
-      pushToast("err", extractError(err));
+      const payload = err && typeof err === "object" ? (err as AppErrorPayload) : null;
+      if (payload?.code === "duplicate_task") {
+        setDuplicatePrompt({
+          message: payload.message,
+          retryFn: async () => {
+            await handleEnqueue(true);
+          },
+        });
+      } else {
+        pushToast("err", extractError(err));
+      }
     } finally {
       setBusyEnqueue(false);
     }
-  }, [applySettings, conflictPolicy, destDir, format, parsedUrls, playlistScope, preview, pushToast, s.batchGroupLabel, selectedQuality, useArchive]);
+  }, [
+    applySettings,
+    buildCurrentOptions,
+    conflictPolicy,
+    destDir,
+    format,
+    handleOpenPlaylistPicker,
+    parsedUrls,
+    playlistScope,
+    preview,
+    pushToast,
+    s.batchGroupLabel,
+    s.trimInvalidRange,
+    s.trimLiveDisabled,
+    selectedQuality,
+    trimEndText,
+    trimStartText,
+    useArchive,
+  ]);
 
-  // Global keyboard shortcuts (Ctrl+1..4, Ctrl+L, Ctrl+Enter, Escape)
+  const handleEnqueueChapters = useCallback(
+    async (chosen: ChapterInfo[]) => {
+      if (!preview || chosen.length === 0) return;
+      setBusyEnqueue(true);
+      try {
+        const effDir = destDir.trim();
+        const opts = buildCurrentOptions();
+        opts.trim_start_secs = null;
+        opts.trim_end_secs = null;
+        await invoke<TaskRecord>("enqueue_chapters", {
+          url: preview.url,
+          title: preview.title,
+          format,
+          destDir: effDir,
+          chapters: chosen,
+          totalChapters: preview.chapters.length,
+          conflictPolicy,
+          qualityOverride: format === "mp4" ? selectedQuality : null,
+          options: opts,
+        });
+        const updated = await invoke<AppSettings>("record_recent_folder", { dir: effDir });
+        applySettings(updated);
+        setSelectedChapterIds([]);
+        setUrlInput("");
+        setPreview(null);
+        setView("queue");
+      } catch (err) {
+        pushToast("err", extractError(err));
+      } finally {
+        setBusyEnqueue(false);
+      }
+    },
+    [applySettings, buildCurrentOptions, conflictPolicy, destDir, format, preview, pushToast, selectedQuality]
+  );
+
+  // Global keyboard shortcuts (Ctrl+1..5, Ctrl+L, Ctrl+Enter, Escape)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        if (deleteTarget) {
-          setDeleteTarget(null);
-          return;
-        }
+        if (deleteTarget) { setDeleteTarget(null); return; }
+        if (playlistModal) { setPlaylistModal(null); return; }
+        if (duplicatePrompt) { setDuplicatePrompt(null); return; }
       }
       if (e.ctrlKey && !e.shiftKey && !e.altKey) {
         if (e.key === "1") { e.preventDefault(); setView("download"); }
-        else if (e.key === "2") { e.preventDefault(); setView("queue"); }
-        else if (e.key === "3") { e.preventDefault(); setView("library"); }
-        else if (e.key === "4") { e.preventDefault(); setView("settings"); }
+        else if (e.key === "2") { e.preventDefault(); setView("search"); }
+        else if (e.key === "3") { e.preventDefault(); setView("queue"); }
+        else if (e.key === "4") { e.preventDefault(); setView("library"); }
+        else if (e.key === "5") { e.preventDefault(); setView("settings"); }
         else if (e.key.toLowerCase() === "l") {
           e.preventDefault();
           setView("download");
@@ -546,7 +746,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [deleteTarget, handleEnqueue, view]);
+  }, [deleteTarget, duplicatePrompt, handleEnqueue, playlistModal, view]);
 
   const handleLanguage = async (next: Language) => {
     try {
@@ -608,6 +808,18 @@ export default function App() {
         dark_true_black: trueBlack,
         light_pure_white: pureWhite,
         reduced_motion: reducedMotion,
+        smart_download_enabled: smartEnabledDraft,
+        preferred_audio_lang: prefAudioLangDraft,
+        preferred_sub_langs: prefSubLangsDraft,
+        preferred_subs_mode: subsMode,
+        preferred_subs_auto: subsAuto,
+        sponsorblock_mode: sponsorMode,
+        sponsorblock_categories: sponsorCats,
+        embed_metadata: embedMetadata,
+        embed_chapters: embedChapters,
+        embed_thumbnail: embedThumbnail,
+        create_playlist_subfolder: createSubfolderDraft,
+        number_playlist_files: numberFilesDraft,
       };
       if (proxyDraft.trim()) patch.proxy_url = proxyDraft.trim();
       const st = await invoke<AppSettings>("update_settings", { patch });
@@ -699,6 +911,7 @@ export default function App() {
             {(
               [
                 ["download", s.navDownload, <IconDownload key="d" />],
+                ["search", s.navSearch, <IconSearch key="r" />],
                 ["queue", s.navQueue, <IconQueue key="q" />],
                 ["library", s.navLibrary, <IconLibrary key="l" />],
                 ["settings", s.navSettings, <IconSettings key="s" />],
@@ -824,13 +1037,21 @@ export default function App() {
                       type="button"
                       id="btn-inspect"
                       className="btn"
-                      disabled={probing}
                       onClick={() => void handleInspectUrl()}
                     >
                       <IconSearch size={16} />
                       <span>{s.btnInspect}</span>
                     </button>
                   )}
+                  <button
+                    type="button"
+                    id="btn-import-batch"
+                    className="btn"
+                    onClick={() => void handleImportBatchFile()}
+                  >
+                    <IconFileImport />
+                    <span>{s.btnImportBatch}</span>
+                  </button>
                 </div>
                 {isBatchInput && (
                   <div className="notice info">
@@ -881,10 +1102,30 @@ export default function App() {
                         <IconClock size={13} style={{ verticalAlign: "-2px", marginInlineEnd: 4 }} />
                         {formatDuration(preview.duration_secs, s.previewUnknownDuration)}
                       </span>
+                      {preview.is_live && (
+                        <span className="badge error">{s.previewLiveBadge}</span>
+                      )}
                       {preview.is_playlist && preview.playlist_count !== null && (
                         <span className="badge queued num">{preview.playlist_count} {s.previewItemsLabel}</span>
                       )}
+                      {settings?.smart_download_enabled && (
+                        <span className="badge present">{s.smartPresetActiveLabel}</span>
+                      )}
                     </div>
+                    {(preview.is_playlist || preview.is_video_in_playlist) && (
+                      <div className="actions-row">
+                        <button
+                          type="button"
+                          id="btn-open-playlist-picker"
+                          className="chip-btn"
+                          disabled={loadingPlaylist}
+                          onClick={() => void handleOpenPlaylistPicker(preview.url)}
+                        >
+                          <IconChapters size={14} />
+                          <span>{s.btnOpenPlaylistPicker}</span>
+                        </button>
+                      </div>
+                    )}
                     {preview.is_video_in_playlist && (
                       <div className="stack-sm">
                         <span className="hint" style={{ fontSize: 12, color: "var(--text-secondary)" }}>
@@ -911,11 +1152,23 @@ export default function App() {
                       </div>
                     )}
                     {!preview.preferred_quality_available && preview.fallback_notice && (
-                      <div className="notice warn">
-                        <IconAlert />
+                      <div className="notice warn notice-compact" id="quality-fallback-notice">
+                        <IconAlert size={14} />
                         <span>
                           {s.previewFallbackPrefix} <strong className="mono">{preview.effective_quality}p</strong>
                         </span>
+                      </div>
+                    )}
+                    {!preview.preferred_audio_available && preview.preferred_audio_fallback_notice && (
+                      <div className="notice warn notice-compact" id="preview-audio-fallback">
+                        <IconAlert size={14} />
+                        <span>{s.previewAudioFallbackPrefix}</span>
+                      </div>
+                    )}
+                    {preview.preferred_subs_missing.length > 0 && (
+                      <div className="notice warn notice-compact" id="preview-subs-missing">
+                        <IconAlert size={14} />
+                        <span>{s.previewSubsMissingPrefix} <strong className="mono">{preview.preferred_subs_missing.join(", ")}</strong></span>
                       </div>
                     )}
                     <div className="qual-chips" role="group" aria-label={s.previewQualitiesLabel}>
@@ -1043,90 +1296,106 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Single Von Restorff focal tangerine CTA */}
+              {/* Single Von Restorff focal tangerine CTA (demoted when chapter batch CTA takes focus) */}
               <div className="actions-row" style={{ justifyContent: "flex-end" }}>
                 <button
                   type="button"
                   id="btn-start"
-                  className="btn btn-cta"
+                  className={`btn ${toolTab === "chapters" && selectedChapterIds.length > 0 ? "" : "btn-cta"}`}
                   disabled={busyEnqueue || parsedUrls.length === 0 || !destDir.trim()}
-                  onClick={() => void handleEnqueue()}
+                  onClick={() => void handleEnqueue(false)}
                 >
                   <IconDownload />
                   <span>{s.btnStartDownload}</span>
                 </button>
               </div>
 
-              {/* Collapsible Advanced Options Accordion (Micro-Interaction #3) */}
-              <div>
-                <button
-                  type="button"
-                  id="btn-advanced-toggle"
-                  className="accordion-trigger"
-                  aria-expanded={advancedOpen}
-                  onClick={() => setAdvancedOpen(!advancedOpen)}
-                >
-                  <span>{s.advancedOptions}</span>
-                  <span className={`accordion-chevron ${advancedOpen ? "open" : ""}`}>
-                    <IconChevron />
-                  </span>
-                </button>
-                <div className={`accordion-panel ${advancedOpen ? "open" : ""}`}>
-                  <div className="accordion-inner">
-                    <div className="accordion-content">
-                      <div className="form-grid">
-                        <div className="field">
-                          <label htmlFor="conflict-select">{s.conflictLabel}</label>
-                          <select
-                            id="conflict-select"
-                            value={conflictPolicy}
-                            onChange={(e) => setConflictPolicy(e.target.value as ConflictPolicy)}
-                          >
-                            <option value="rename">{s.conflictRename}</option>
-                            <option value="skip">{s.conflictSkip}</option>
-                            <option value="overwrite">{s.conflictOverwrite}</option>
-                            <option value="ask">{s.conflictAsk}</option>
-                          </select>
-                        </div>
-                        <div className="field">
-                          <label htmlFor="template-input">{s.filenameTemplateLabel}</label>
-                          <input
-                            id="template-input"
-                            type="text"
-                            className="mono"
-                            value={filenameTemplate}
-                            onChange={(e) => setFilenameTemplate(e.target.value)}
-                          />
-                        </div>
-                        <div className="field">
-                          <label htmlFor="adv-power-select">{s.postQueueActionLabel}</label>
-                          <select
-                            id="adv-power-select"
-                            value={postQueueAction}
-                            onChange={(e) => setPostQueueAction(e.target.value as PostQueueAction)}
-                          >
-                            <option value="none">{s.powerNone}</option>
-                            <option value="exit">{s.powerExit}</option>
-                            <option value="sleep">{s.powerSleep}</option>
-                            <option value="shutdown">{s.powerShutdown}</option>
-                          </select>
-                        </div>
-                      </div>
-                      <label className="checkbox-hit">
-                        <input
-                          id="use-archive-chk"
-                          type="checkbox"
-                          checked={useArchive}
-                          onChange={(e) => setUseArchive(e.target.checked)}
-                        />
-                        <span>{s.useArchiveLabel}</span>
-                      </label>
-                    </div>
-                  </div>
-                </div>
-              </div>
+              {/* RF04 Contextual Media Tools (Trim, Chapters, Audio/Subs, Advanced + SponsorBlock + Metadata) */}
+              <MediaTools
+                s={s}
+                preview={preview}
+                activeTab={toolTab}
+                onTabChange={setToolTab}
+                trimEnabled={Boolean(trimStartText.trim() && trimEndText.trim())}
+                trimStartText={trimStartText}
+                trimEndText={trimEndText}
+                onTrimStartChange={setTrimStartText}
+                onTrimEndChange={setTrimEndText}
+                onClearTrim={() => {
+                  setTrimStartText("");
+                  setTrimEndText("");
+                }}
+                selectedChapterIds={selectedChapterIds}
+                onToggleChapter={(idx) =>
+                  setSelectedChapterIds((prev) =>
+                    prev.includes(idx) ? prev.filter((x) => x !== idx) : [...prev, idx].sort((a, b) => a - b)
+                  )
+                }
+                onSelectAllChapters={() =>
+                  setSelectedChapterIds((preview?.chapters ?? []).map((c) => c.index))
+                }
+                onClearChapters={() => setSelectedChapterIds([])}
+                onEnqueueChapters={(chList) => void handleEnqueueChapters(chList)}
+                audioFormatId={audioFormatId}
+                onAudioFormatIdChange={setAudioFormatId}
+                subsMode={subsMode}
+                onSubsModeChange={setSubsMode}
+                subsLangsText={subsLangsText}
+                onSubsLangsTextChange={setSubsLangsText}
+                subsAuto={subsAuto}
+                onSubsAutoChange={setSubsAuto}
+                conflictPolicy={conflictPolicy}
+                onConflictPolicyChange={setConflictPolicy}
+                filenameTemplate={filenameTemplate}
+                onFilenameTemplateChange={setFilenameTemplate}
+                postQueueAction={postQueueAction}
+                onPostQueueActionChange={setPostQueueAction}
+                useArchive={useArchive}
+                onUseArchiveChange={setUseArchive}
+                sponsorMode={sponsorMode}
+                onSponsorModeChange={setSponsorMode}
+                sponsorCats={sponsorCats}
+                onToggleSponsorCat={(cat) =>
+                  setSponsorCats((prev) =>
+                    prev.includes(cat) ? prev.filter((c) => c !== cat) : [...prev, cat]
+                  )
+                }
+                embedMetadata={embedMetadata}
+                onEmbedMetadataChange={setEmbedMetadata}
+                embedChapters={embedChapters}
+                onEmbedChaptersChange={setEmbedChapters}
+                embedThumbnail={embedThumbnail}
+                onEmbedThumbnailChange={setEmbedThumbnail}
+              />
             </section>
           </>
+        )}
+
+        {/* ================= SEARCH VIEW ================= */}
+        {view === "search" && (
+          <SearchView
+            s={s}
+            lang={lang}
+            onPreviewResult={(u) => {
+              setUrlInput(u);
+              setView("download");
+              window.setTimeout(() => void handleInspectUrl(u), 80);
+            }}
+            onQuickAdd={(u) => {
+              void runAction(async () => {
+                await invoke<TaskRecord>("enqueue_download", {
+                  url: u,
+                  format,
+                  destDir: destDir.trim(),
+                  conflictPolicy,
+                  useArchive,
+                  qualityOverride: format === "mp4" ? selectedQuality : null,
+                  options: buildCurrentOptions(),
+                });
+                setView("queue");
+              });
+            }}
+          />
         )}
 
         {/* ================= QUEUE VIEW ================= */}
@@ -1455,6 +1724,11 @@ export default function App() {
                         <span className="mono num">{item.completed_at}</span>
                       </div>
                       <div className="path-line mono">{item.filepath}</div>
+                      {item.sidecar_paths && item.sidecar_paths.length > 0 && (
+                        <div className="meta-row">
+                          <span className="badge">{s.sidecarsLabel}: {item.sidecar_paths.length}</span>
+                        </div>
+                      )}
                       <div className="lib-actions">
                         <div className="lib-actions-primary">
                           <button
@@ -1631,6 +1905,28 @@ export default function App() {
                   <input id="allow-power-fail-chk" type="checkbox" checked={allowPowerFailDraft} onChange={(e) => setAllowPowerFailDraft(e.target.checked)} />
                   <span>{s.allowPowerOnFailLabel}</span>
                 </label>
+                <label className="checkbox-hit">
+                  <input id="chk-smart-download" type="checkbox" checked={smartEnabledDraft} onChange={(e) => setSmartEnabledDraft(e.target.checked)} />
+                  <span>{s.smartDownloadLabel}</span>
+                </label>
+                <label className="checkbox-hit">
+                  <input id="chk-pref-subfolder" type="checkbox" checked={createSubfolderDraft} onChange={(e) => setCreateSubfolderDraft(e.target.checked)} />
+                  <span>{s.playlistSubfolderLabel}</span>
+                </label>
+                <label className="checkbox-hit">
+                  <input id="chk-pref-number" type="checkbox" checked={numberFilesDraft} onChange={(e) => setNumberFilesDraft(e.target.checked)} />
+                  <span>{s.playlistNumberFilesLabel}</span>
+                </label>
+              </div>
+              <div className="form-grid">
+                <div className="field">
+                  <label htmlFor="pref-audio-input">{s.prefAudioLangLabel}</label>
+                  <input id="pref-audio-input" type="text" className="mono" placeholder="ar" value={prefAudioLangDraft} onChange={(e) => setPrefAudioLangDraft(e.target.value)} />
+                </div>
+                <div className="field">
+                  <label htmlFor="pref-subs-input">{s.prefSubLangsLabel}</label>
+                  <input id="pref-subs-input" type="text" className="mono" placeholder="ar,en" value={prefSubLangsDraft} onChange={(e) => setPrefSubLangsDraft(e.target.value)} />
+                </div>
               </div>
             </section>
 
@@ -1925,6 +2221,64 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Duplicate Task Guard Modal */}
+      {duplicatePrompt && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="dup-modal-title">
+          <div className="modal-dialog" ref={modalRef} id="duplicate-modal">
+            <h2 id="dup-modal-title">{s.duplicateWarningTitle}</h2>
+            <p>{duplicatePrompt.message}</p>
+            <div className="actions-row" style={{ justifyContent: "flex-end" }}>
+              <button type="button" id="btn-dup-cancel" className="btn" onClick={() => setDuplicatePrompt(null)}>
+                {s.duplicateCancel}
+              </button>
+              <button
+                type="button"
+                id="btn-dup-add-anyway"
+                className="btn btn-cta"
+                onClick={() => void duplicatePrompt.retryFn()}
+              >
+                {s.duplicateAddAnyway}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Playlist / Channel Picker Modal */}
+      {playlistModal && (
+        <PlaylistPickerModal
+          s={s}
+          playlist={playlistModal}
+          createSubfolderDefault={createSubfolderDraft}
+          numberFilesDefault={numberFilesDraft}
+          modalRef={modalRef}
+          onClose={() => setPlaylistModal(null)}
+          onConfirm={({ selectedIndices, createSubfolder, numberFiles }) => {
+            const chosen = playlistModal.entries.filter((e) => selectedIndices.includes(e.index));
+            if (chosen.length === 0) return;
+            void runAction(async () => {
+              await invoke<TaskRecord>("enqueue_batch_group", {
+                title: playlistModal.title,
+                urls: chosen.map((e) => e.url),
+                format,
+                destDir: destDir.trim(),
+                conflictPolicy,
+                useArchive,
+                qualityOverride: format === "mp4" ? selectedQuality : null,
+                options: buildCurrentOptions(),
+                subfolder: createSubfolder ? playlistModal.title : null,
+                numberFiles,
+                itemTitles: chosen.map((e) => e.title),
+              });
+              setPlaylistModal(null);
+              setUrlInput("");
+              setPreview(null);
+              setView("queue");
+            });
+          }}
+        />
       )}
 
       {/* Toast Stack (aria-live polite, pauses on hover/focus) */}

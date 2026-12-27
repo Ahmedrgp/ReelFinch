@@ -101,6 +101,58 @@ pub struct QueueSummary {
     pub cancelled: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum SubsMode {
+    #[default]
+    Off,
+    Embed,
+    Srt,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum SponsorBlockMode {
+    #[default]
+    Off,
+    Mark,
+    Remove,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct DownloadOptions {
+    #[serde(default)]
+    pub audio_format_id: Option<String>,
+    #[serde(default)]
+    pub audio_lang: Option<String>,
+    #[serde(default)]
+    pub subs_mode: SubsMode,
+    #[serde(default)]
+    pub subs_langs: Vec<String>,
+    #[serde(default)]
+    pub subs_auto: bool,
+    #[serde(default)]
+    pub trim_start_secs: Option<f64>,
+    #[serde(default)]
+    pub trim_end_secs: Option<f64>,
+    #[serde(default)]
+    pub chapter_index: Option<u32>,
+    #[serde(default)]
+    pub chapter_title: Option<String>,
+    #[serde(default)]
+    pub output_prefix: Option<String>,
+    #[serde(default)]
+    pub sponsorblock_mode: SponsorBlockMode,
+    #[serde(default)]
+    pub sponsorblock_categories: Vec<String>,
+    #[serde(default)]
+    pub embed_metadata: bool,
+    #[serde(default)]
+    pub embed_chapters: bool,
+    #[serde(default)]
+    pub embed_thumbnail: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TaskRecord {
     pub task_id: u64,
@@ -129,6 +181,10 @@ pub struct TaskRecord {
     pub conflict_policy: ConflictPolicy,
     #[serde(default)]
     pub quality_override: Option<String>,
+    #[serde(default)]
+    pub options: DownloadOptions,
+    #[serde(default)]
+    pub duplicate_key: Option<String>,
     pub updated_at_ms: u64,
 }
 
@@ -144,6 +200,8 @@ pub struct HistoryEntry {
     pub filepath: String,
     pub file_size_bytes: u64,
     pub completed_at: String,
+    #[serde(default)]
+    pub sidecar_paths: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -236,6 +294,34 @@ pub struct PersistedSettings {
     pub post_queue_action: PostQueueAction,
     #[serde(default)]
     pub allow_power_action_on_failure: bool,
+    #[serde(default)]
+    pub smart_download_enabled: bool,
+    #[serde(default)]
+    pub preferred_audio_lang: String,
+    #[serde(default)]
+    pub preferred_sub_langs: String,
+    #[serde(default)]
+    pub preferred_subs_mode: SubsMode,
+    #[serde(default)]
+    pub preferred_subs_auto: bool,
+    #[serde(default)]
+    pub sponsorblock_mode: SponsorBlockMode,
+    #[serde(default = "default_sponsorblock_cats")]
+    pub sponsorblock_categories: Vec<String>,
+    #[serde(default = "default_true")]
+    pub embed_metadata: bool,
+    #[serde(default = "default_true")]
+    pub embed_chapters: bool,
+    #[serde(default)]
+    pub embed_thumbnail: bool,
+    #[serde(default = "default_true")]
+    pub create_playlist_subfolder: bool,
+    #[serde(default = "default_true")]
+    pub number_playlist_files: bool,
+}
+
+fn default_sponsorblock_cats() -> Vec<String> {
+    vec!["sponsor".to_string()]
 }
 
 /// UI-safe settings DTO; omits raw proxy credentials while reporting configuration and decryption status.
@@ -263,6 +349,18 @@ pub struct AppSettings {
     pub use_download_archive: bool,
     pub post_queue_action: PostQueueAction,
     pub allow_power_action_on_failure: bool,
+    pub smart_download_enabled: bool,
+    pub preferred_audio_lang: String,
+    pub preferred_sub_langs: String,
+    pub preferred_subs_mode: SubsMode,
+    pub preferred_subs_auto: bool,
+    pub sponsorblock_mode: SponsorBlockMode,
+    pub sponsorblock_categories: Vec<String>,
+    pub embed_metadata: bool,
+    pub embed_chapters: bool,
+    pub embed_thumbnail: bool,
+    pub create_playlist_subfolder: bool,
+    pub number_playlist_files: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -288,6 +386,18 @@ pub struct SettingsPatch {
     pub use_download_archive: Option<bool>,
     pub post_queue_action: Option<PostQueueAction>,
     pub allow_power_action_on_failure: Option<bool>,
+    pub smart_download_enabled: Option<bool>,
+    pub preferred_audio_lang: Option<String>,
+    pub preferred_sub_langs: Option<String>,
+    pub preferred_subs_mode: Option<SubsMode>,
+    pub preferred_subs_auto: Option<bool>,
+    pub sponsorblock_mode: Option<SponsorBlockMode>,
+    pub sponsorblock_categories: Option<Vec<String>>,
+    pub embed_metadata: Option<bool>,
+    pub embed_chapters: Option<bool>,
+    pub embed_thumbnail: Option<bool>,
+    pub create_playlist_subfolder: Option<bool>,
+    pub number_playlist_files: Option<bool>,
 }
 
 fn default_settings_version() -> u32 {
@@ -414,6 +524,31 @@ pub struct MediaQualityOption {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AudioTrackOption {
+    pub format_id: String,
+    pub language: String,
+    pub label: String,
+    pub abr: Option<f64>,
+    pub acodec: Option<String>,
+    pub is_default: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SubtitleTrackOption {
+    pub language: String,
+    pub label: String,
+    pub is_auto: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChapterInfo {
+    pub index: u32,
+    pub title: String,
+    pub start_time: f64,
+    pub end_time: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MediaPreview {
     pub request_id: u64,
     pub url: String,
@@ -421,14 +556,65 @@ pub struct MediaPreview {
     pub uploader: Option<String>,
     pub duration_secs: Option<f64>,
     pub thumbnail_url: Option<String>,
+    pub is_live: bool,
     pub is_playlist: bool,
     pub is_video_in_playlist: bool,
     pub playlist_count: Option<usize>,
     pub playlist_title: Option<String>,
     pub available_qualities: Vec<MediaQualityOption>,
+    pub audio_tracks: Vec<AudioTrackOption>,
+    pub subtitle_tracks: Vec<SubtitleTrackOption>,
+    pub chapters: Vec<ChapterInfo>,
     pub preferred_quality_available: bool,
     pub effective_quality: String,
     pub fallback_notice: Option<String>,
+    pub preferred_audio_available: bool,
+    pub preferred_audio_fallback_notice: Option<String>,
+    pub preferred_subs_missing: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SearchResultItem {
+    pub id: String,
+    pub title: String,
+    pub url: String,
+    pub channel: Option<String>,
+    pub duration_secs: Option<f64>,
+    pub video_count: Option<usize>,
+    pub thumbnail_url: Option<String>,
+    pub is_channel: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SearchResponse {
+    pub request_id: u64,
+    pub query: String,
+    pub scope: String,
+    pub items: Vec<SearchResultItem>,
+    pub provider_mode: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlaylistEntryItem {
+    pub index: usize,
+    pub title: String,
+    pub url: String,
+    pub duration_secs: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlaylistInfo {
+    pub title: String,
+    pub is_channel: bool,
+    pub entries: Vec<PlaylistEntryItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DuplicateCheckResult {
+    pub duplicate_key: String,
+    pub is_duplicate: bool,
+    pub match_source: Option<String>,
+    pub existing_title: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

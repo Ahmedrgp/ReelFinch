@@ -8,6 +8,28 @@ export type ConflictPolicy = "rename" | "skip" | "overwrite" | "ask";
 
 export type PostQueueAction = "none" | "exit" | "sleep" | "shutdown";
 
+export type SubsMode = "off" | "embed" | "srt";
+
+export type SponsorBlockMode = "off" | "mark" | "remove";
+
+export interface DownloadOptions {
+  audio_format_id?: string | null;
+  audio_lang?: string | null;
+  subs_mode: SubsMode;
+  subs_langs: string[];
+  subs_auto: boolean;
+  trim_start_secs?: number | null;
+  trim_end_secs?: number | null;
+  chapter_index?: number | null;
+  chapter_title?: string | null;
+  output_prefix?: string | null;
+  sponsorblock_mode: SponsorBlockMode;
+  sponsorblock_categories: string[];
+  embed_metadata: boolean;
+  embed_chapters: boolean;
+  embed_thumbnail: boolean;
+}
+
 export type TaskStatus =
   | "queued"
   | "extracting"
@@ -55,6 +77,8 @@ export interface TaskRecord {
   use_archive: boolean;
   conflict_policy: ConflictPolicy;
   quality_override?: string | null;
+  options?: DownloadOptions;
+  duplicate_key?: string | null;
   updated_at_ms: number;
 }
 
@@ -69,6 +93,7 @@ export interface HistoryEntry {
   filepath: string;
   file_size_bytes: number;
   completed_at: string;
+  sidecar_paths?: string[];
 }
 
 export interface LibraryItem extends HistoryEntry {
@@ -131,6 +156,18 @@ export interface AppSettings {
   use_download_archive: boolean;
   post_queue_action: PostQueueAction;
   allow_power_action_on_failure: boolean;
+  smart_download_enabled: boolean;
+  preferred_audio_lang: string;
+  preferred_sub_langs: string;
+  preferred_subs_mode: SubsMode;
+  preferred_subs_auto: boolean;
+  sponsorblock_mode: SponsorBlockMode;
+  sponsorblock_categories: string[];
+  embed_metadata: boolean;
+  embed_chapters: boolean;
+  embed_thumbnail: boolean;
+  create_playlist_subfolder: boolean;
+  number_playlist_files: boolean;
 }
 
 export interface ThemeState {
@@ -147,6 +184,28 @@ export interface MediaQualityOption {
   is_audio_only: boolean;
 }
 
+export interface AudioTrackOption {
+  format_id: string;
+  language: string;
+  label: string;
+  abr: number | null;
+  acodec: string | null;
+  is_default: boolean;
+}
+
+export interface SubtitleTrackOption {
+  language: string;
+  label: string;
+  is_auto: boolean;
+}
+
+export interface ChapterInfo {
+  index: number;
+  title: string;
+  start_time: number;
+  end_time: number;
+}
+
 export interface MediaPreview {
   request_id: number;
   url: string;
@@ -154,14 +213,60 @@ export interface MediaPreview {
   uploader: string | null;
   duration_secs: number | null;
   thumbnail_url: string | null;
+  is_live: boolean;
   is_playlist: boolean;
   is_video_in_playlist: boolean;
   playlist_count: number | null;
   playlist_title: string | null;
   available_qualities: MediaQualityOption[];
+  audio_tracks: AudioTrackOption[];
+  subtitle_tracks: SubtitleTrackOption[];
+  chapters: ChapterInfo[];
   preferred_quality_available: boolean;
   effective_quality: string;
   fallback_notice: string | null;
+  preferred_audio_available: boolean;
+  preferred_audio_fallback_notice: string | null;
+  preferred_subs_missing: string[];
+}
+
+export interface SearchResultItem {
+  id: string;
+  title: string;
+  url: string;
+  channel: string | null;
+  duration_secs: number | null;
+  video_count: number | null;
+  thumbnail_url: string | null;
+  is_channel: boolean;
+}
+
+export interface SearchResponse {
+  request_id: number;
+  query: string;
+  scope: "videos" | "channels";
+  items: SearchResultItem[];
+  provider_mode: string;
+}
+
+export interface PlaylistEntryItem {
+  index: number;
+  title: string;
+  url: string;
+  duration_secs: number | null;
+}
+
+export interface PlaylistInfo {
+  title: string;
+  is_channel: boolean;
+  entries: PlaylistEntryItem[];
+}
+
+export interface DuplicateCheckResult {
+  duplicate_key: string;
+  is_duplicate: boolean;
+  match_source: string | null;
+  existing_title: string | null;
 }
 
 export interface EngineToolInfo {

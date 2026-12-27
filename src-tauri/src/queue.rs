@@ -567,6 +567,8 @@ mod tests {
             use_archive: false,
             conflict_policy: ConflictPolicy::Rename,
             quality_override: None,
+            options: crate::models::DownloadOptions::default(),
+            duplicate_key: None,
             updated_at_ms: 0,
         }
     }

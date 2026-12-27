@@ -82,6 +82,8 @@ fn build_dataset(count: usize) -> Vec<TaskRecord> {
             use_archive: false,
             conflict_policy: ConflictPolicy::Rename,
             quality_override: None,
+            options: reelfinch_lib::models::DownloadOptions::default(),
+            duplicate_key: None,
             updated_at_ms: i,
         });
     }

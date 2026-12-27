@@ -323,3 +323,53 @@ export function IconClock({ size = 14, ...props }: IconProps) {
     </svg>
   );
 }
+
+export function IconScissors({ size = 15, ...props }: IconProps) {
+  return (
+    <svg {...baseProps(size, props)}>
+      <circle cx="6" cy="6" r="2.7" />
+      <circle cx="6" cy="18" r="2.7" />
+      <path d="M20 4.5 8.1 15.9M14.5 14.5 20 19.5M8.1 8.1 12 12" />
+    </svg>
+  );
+}
+
+export function IconChapters({ size = 15, ...props }: IconProps) {
+  return (
+    <svg {...baseProps(size, props)}>
+      <path d="M9 6h11M9 12h11M9 18h11" />
+      <circle cx="4.5" cy="6" r="1.2" fill="currentColor" stroke="none" />
+      <circle cx="4.5" cy="12" r="1.2" fill="currentColor" stroke="none" />
+      <circle cx="4.5" cy="18" r="1.2" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+export function IconSubtitles({ size = 15, ...props }: IconProps) {
+  return (
+    <svg {...baseProps(size, props)}>
+      <rect x="3" y="5" width="18" height="14" rx="2" />
+      <path d="M7 13h4M13 13h4M7 16h10" />
+    </svg>
+  );
+}
+
+export function IconFileImport({ size = 15, ...props }: IconProps) {
+  return (
+    <svg {...baseProps(size, props)}>
+      <path d="M14 2.5H6a2 2 0 0 0-2 2v15a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8.5Z" />
+      <path d="M14 2.5v6h6M12 18v-6M9 14.5l3-3 3 3" />
+    </svg>
+  );
+}
+
+export function IconSliders({ size = 15, ...props }: IconProps) {
+  return (
+    <svg {...baseProps(size, props)}>
+      <path d="M4 6h16M4 12h16M4 18h16" />
+      <circle cx="9" cy="6" r="2" fill="var(--canvas, #151515)" />
+      <circle cx="15" cy="12" r="2" fill="var(--canvas, #151515)" />
+      <circle cx="10" cy="18" r="2" fill="var(--canvas, #151515)" />
+    </svg>
+  );
+}

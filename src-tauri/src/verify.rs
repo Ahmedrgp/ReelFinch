@@ -322,6 +322,7 @@ pub struct VerifiedMedia {
     pub clean_filename: String,
     pub size_bytes: u64,
     pub stream_codecs: Vec<String>,
+    pub probe_details: MediaProbeDetails,
 }
 
 /// Enforce all truthful-completion gates against the per-attempt staging directory.
@@ -399,8 +400,8 @@ pub fn verify_staged_media(
         ));
     };
 
-    let codecs = probe_media_streams(probe_path, &canonical)?;
-    if codecs.is_empty() {
+    let probe_details = probe_media_details(probe_path, &canonical)?;
+    if probe_details.codecs.is_empty() {
         return Err(AppError::verification(
             "ffprobe found no valid audio or video streams",
         ));
@@ -411,18 +412,29 @@ pub fn verify_staged_media(
         staged_path: canonical,
         clean_filename,
         size_bytes,
-        stream_codecs: codecs,
+        stream_codecs: probe_details.codecs.clone(),
+        probe_details,
     })
 }
 
-/// Probe media container streams with concurrent stdout/stderr draining so pipes can never deadlock.
-pub fn probe_media_streams(ffprobe_exe: &Path, media_path: &Path) -> Result<Vec<String>, AppError> {
+#[derive(Debug, Clone)]
+pub struct MediaProbeDetails {
+    pub codecs: Vec<String>,
+    pub format_duration_secs: Option<f64>,
+    pub video_duration_secs: Option<f64>,
+    pub audio_duration_secs: Option<f64>,
+    pub audio_langs: Vec<String>,
+    pub subtitle_langs: Vec<String>,
+}
+
+/// Probe media container streams and durations with concurrent stdout/stderr draining.
+pub fn probe_media_details(ffprobe_exe: &Path, media_path: &Path) -> Result<MediaProbeDetails, AppError> {
     let job = JobHandle::new()?;
     let args = vec![
         "-v".to_string(),
         "error".to_string(),
         "-show_entries".to_string(),
-        "stream=codec_type,codec_name".to_string(),
+        "format=duration:stream=codec_type,codec_name,duration:stream_tags=language".to_string(),
         "-of".to_string(),
         "json".to_string(),
         media_path.to_string_lossy().to_string(),
@@ -454,20 +466,142 @@ pub fn probe_media_streams(ffprobe_exe: &Path, media_path: &Path) -> Result<Vec<
 
     let json: Value = serde_json::from_str(&stdout_buf)
         .map_err(|e| AppError::verification(format!("invalid ffprobe JSON output: {e}")))?;
+    let format_duration_secs = json
+        .get("format")
+        .and_then(|f| f.get("duration"))
+        .and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
+        .filter(|d| d.is_finite() && *d > 0.0);
+
     let mut codecs = Vec::new();
+    let mut video_duration_secs: Option<f64> = None;
+    let mut audio_duration_secs: Option<f64> = None;
+    let mut audio_langs = Vec::new();
+    let mut subtitle_langs = Vec::new();
+
     if let Some(streams) = json.get("streams").and_then(Value::as_array) {
         for s in streams {
             let kind = s.get("codec_type").and_then(Value::as_str).unwrap_or("");
-            if kind == "video" || kind == "audio" {
-                let name = s
-                    .get("codec_name")
-                    .and_then(Value::as_str)
-                    .unwrap_or("unknown");
+            let name = s
+                .get("codec_name")
+                .and_then(Value::as_str)
+                .unwrap_or("unknown");
+            let dur = s
+                .get("duration")
+                .and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|x| x.parse().ok())))
+                .filter(|d| d.is_finite() && *d > 0.0);
+            let lang = s
+                .get("tags")
+                .and_then(|t| t.get("language"))
+                .and_then(Value::as_str)
+                .map(|l| l.trim().to_ascii_lowercase())
+                .unwrap_or_default();
+
+            if kind == "video" {
                 codecs.push(format!("{kind}:{name}"));
+                if video_duration_secs.is_none() {
+                    video_duration_secs = dur;
+                }
+            } else if kind == "audio" {
+                codecs.push(format!("{kind}:{name}"));
+                if audio_duration_secs.is_none() {
+                    audio_duration_secs = dur;
+                }
+                if !lang.is_empty() && !audio_langs.contains(&lang) {
+                    audio_langs.push(lang);
+                }
+            } else if kind == "subtitle" && !lang.is_empty() && !subtitle_langs.contains(&lang) {
+                subtitle_langs.push(lang);
             }
         }
     }
-    Ok(codecs)
+    Ok(MediaProbeDetails {
+        codecs,
+        format_duration_secs,
+        video_duration_secs,
+        audio_duration_secs,
+        audio_langs,
+        subtitle_langs,
+    })
+}
+
+/// Probe media container streams with concurrent stdout/stderr draining so pipes can never deadlock.
+pub fn probe_media_streams(ffprobe_exe: &Path, media_path: &Path) -> Result<Vec<String>, AppError> {
+    Ok(probe_media_details(ffprobe_exe, media_path)?.codecs)
+}
+
+/// Validate trimmed duration and A/V sync (ignoring non-AV data/chapter tracks).
+pub fn verify_expected_section_duration(
+    details: &MediaProbeDetails,
+    expected_secs: f64,
+) -> Result<(), AppError> {
+    if !expected_secs.is_finite() || expected_secs <= 0.0 {
+        return Ok(());
+    }
+    let tol = (expected_secs * 0.25).max(2.5);
+    if let Some(actual) = details.video_duration_secs.or(details.audio_duration_secs).or(details.format_duration_secs) {
+        if (actual - expected_secs).abs() > tol {
+            return Err(AppError::verification(format!(
+                "Trimmed duration mismatch: expected ~{expected_secs:.1}s, got {actual:.1}s."
+            )));
+        }
+    }
+    if let (Some(vd), Some(ad)) = (details.video_duration_secs, details.audio_duration_secs) {
+        if (vd - ad).abs() > 1.5 {
+            return Err(AppError::verification(format!(
+                "Audio/video duration drift exceeded tolerance (video {vd:.2}s vs audio {ad:.2}s)."
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Commit any staged .srt sidecar files alongside the verified final media path.
+pub fn commit_srt_sidecars(
+    stage_dir: &Path,
+    dest_dir: &Path,
+    final_media_path: &Path,
+) -> Vec<String> {
+    let mut committed = Vec::new();
+    let Ok(rd) = fs::read_dir(stage_dir) else {
+        return committed;
+    };
+    let final_stem = final_media_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("download");
+    for entry in rd.flatten() {
+        let p = entry.path();
+        if !p.is_file() {
+            continue;
+        }
+        let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        if ext != "srt" {
+            continue;
+        }
+        let raw_name = p.file_name().and_then(|n| n.to_str()).unwrap_or("sub.srt");
+        // Keep language suffix if present (e.g. .ar.srt) attached to final_stem
+        let lang_suffix = raw_name
+            .strip_suffix(".srt")
+            .and_then(|stem| stem.rsplit_once('.').map(|(_, l)| l))
+            .filter(|l| l.len() <= 10 && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'));
+        let target_name = match lang_suffix {
+            Some(l) => sanitize_final_filename(&format!("{final_stem}.{l}.srt")),
+            None => sanitize_final_filename(&format!("{final_stem}.srt")),
+        };
+        let target = clean_display_path(&dest_dir.join(&target_name));
+        if path_looks_outside_dir(dest_dir, &target) {
+            continue;
+        }
+        let final_target = if target.exists() {
+            next_renamed_path(dest_dir, &target_name)
+        } else {
+            target
+        };
+        if fs::rename(&p, &final_target).is_ok() {
+            committed.push(final_target.to_string_lossy().to_string());
+        }
+    }
+    committed
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

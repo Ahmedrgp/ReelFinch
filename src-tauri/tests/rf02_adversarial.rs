@@ -127,6 +127,7 @@ fn backup_export_strips_proxy_and_import_rolls_back_byte_for_byte() -> Result<()
         filepath: root.join("NewVideo.mp4").to_string_lossy().to_string(),
         file_size_bytes: 1234,
         completed_at: "2026-12-27 00:00:00".to_string(),
+        sidecar_paths: Vec::new(),
     })?;
     src.save_archive_entries(&["youtube new_arc_1".to_string()])?;
 
@@ -160,6 +161,7 @@ fn backup_export_strips_proxy_and_import_rolls_back_byte_for_byte() -> Result<()
         filepath: root.join("OldVideo.mp4").to_string_lossy().to_string(),
         file_size_bytes: 99,
         completed_at: "2026-12-26 12:00:00".to_string(),
+        sidecar_paths: Vec::new(),
     })?;
     dst.save_archive_entries(&["youtube old_arc_1".to_string()])?;
 
@@ -383,6 +385,8 @@ fn partial_failure_queue_staging_and_log_rotation() -> Result<(), Box<dyn std::e
         use_archive: false,
         conflict_policy: ConflictPolicy::Rename,
         quality_override: None,
+        options: reelfinch_lib::models::DownloadOptions::default(),
+        duplicate_key: None,
         updated_at_ms: 0,
     }];
     for i in 2..=101u64 {
@@ -408,6 +412,8 @@ fn partial_failure_queue_staging_and_log_rotation() -> Result<(), Box<dyn std::e
             use_archive: false,
             conflict_policy: ConflictPolicy::Rename,
             quality_override: None,
+            options: reelfinch_lib::models::DownloadOptions::default(),
+            duplicate_key: None,
             updated_at_ms: 0,
         });
     }
