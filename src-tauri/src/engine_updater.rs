@@ -292,13 +292,6 @@ pub fn get_engine_update_state(
         .bundled_yt_dlp
         .as_ref()
         .map(|p| p.to_string_lossy().to_string());
-    if st.current_version.is_none() {
-        if let Some(ref yt) = tools.yt_dlp {
-            if let Ok(ver) = smoke_verify_ytdlp(yt, None) {
-                st.current_version = Some(ver);
-            }
-        }
-    }
     Ok(st)
 }
 
