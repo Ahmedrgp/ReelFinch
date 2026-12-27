@@ -173,7 +173,7 @@ pub fn readonly_dialog_text(lang: Language, exe_dir: &Path) -> (String, String) 
 #[cfg(windows)]
 pub fn show_readonly_portable_dialog(lang: Language, exe_dir: &Path) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        MessageBoxW, MB_ICONERROR, MB_OK, MB_RIGHT, MB_RTLREADING, MB_SETFOREGROUND, MB_TOPMOST,
+        MessageBoxW, MB_ICONERROR, MB_OK, MB_RIGHT, MB_SETFOREGROUND, MB_TOPMOST,
     };
 
     if let Ok(action) = std::env::var("REELFINCH_PORTABLE_READONLY_TEST_ACTION") {
@@ -189,7 +189,7 @@ pub fn show_readonly_portable_dialog(lang: Language, exe_dir: &Path) {
     let body_w: Vec<u16> = body.encode_utf16().chain(std::iter::once(0)).collect();
     let mut flags = MB_OK | MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST;
     if matches!(lang, Language::Ar) {
-        flags |= MB_RTLREADING | MB_RIGHT;
+        flags |= MB_RIGHT;
     }
     unsafe {
         let _ = MessageBoxW(std::ptr::null_mut(), body_w.as_ptr(), title_w.as_ptr(), flags);

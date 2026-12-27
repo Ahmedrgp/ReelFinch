@@ -2445,7 +2445,7 @@ export default function App() {
                   className={`notice ${appUpdate.status === "error" ? "err" : "info"}`}
                 >
                   {appUpdate.status === "error" ? <IconAlert /> : <IconInfo />}
-                  <span>{appUpdate.last_message}</span>
+                  <span><bdi dir="auto">{appUpdate.last_message}</bdi></span>
                 </div>
               )}
               <div className="actions-row">

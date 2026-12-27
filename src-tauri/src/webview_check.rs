@@ -126,15 +126,15 @@ pub fn ensure_webview2_or_show_dialog() -> bool {
 
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        MessageBoxW, IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_RIGHT, MB_RTLREADING,
-        MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, SW_SHOWNORMAL,
+        MessageBoxW, IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_RIGHT, MB_SETFOREGROUND,
+        MB_TOPMOST, MB_YESNO, SW_SHOWNORMAL,
     };
 
     let title_w: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
     let body_w: Vec<u16> = body.encode_utf16().chain(std::iter::once(0)).collect();
     let mut flags = MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND | MB_TOPMOST;
     if matches!(lang, Language::Ar) {
-        flags |= MB_RTLREADING | MB_RIGHT;
+        flags |= MB_RIGHT;
     }
 
     let response = unsafe {
