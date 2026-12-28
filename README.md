@@ -8,11 +8,11 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-1F1F1F?style=flat-square&amp;labelColor=151515&amp;color=FF812D" alt="Platform Windows 10/11 x64" />
-  <img src="https://img.shields.io/badge/Stack-Rust%20%2B%20Tauri%202%20%2B%20React-1F1F1F?style=flat-square&amp;labelColor=151515&amp;color=C8BCB0" alt="Stack Rust Tauri 2 React" />
+  <img src="https://img.shields.io/badge/Windows-10%2F11%20x64-1F1F1F?style=flat-square&amp;labelColor=151515&amp;color=FF812D" alt="Platform Windows 10/11 x64" />
+  <img src="https://img.shields.io/badge/Rust%20%2B%20Tauri%202-React-1F1F1F?style=flat-square&amp;labelColor=151515&amp;color=C8BCB0" alt="Stack Rust Tauri 2 React" />
   <img src="https://img.shields.io/badge/License-GPL--3.0--only-1F1F1F?style=flat-square&amp;labelColor=151515&amp;color=63D49B" alt="License GPL-3.0-only" />
   <img src="https://img.shields.io/badge/Privacy-Zero%20Telemetry-1F1F1F?style=flat-square&amp;labelColor=151515&amp;color=63D49B" alt="Privacy Zero Telemetry" />
-  <img src="https://img.shields.io/badge/Languages-AR%20RTL%20%C2%B7%20EN%20LTR-1F1F1F?style=flat-square&amp;labelColor=151515&amp;color=FF9644" alt="Languages Arabic RTL and English LTR" />
+  <img src="https://img.shields.io/badge/UI-AR%20RTL%20%C2%B7%20EN%20LTR-1F1F1F?style=flat-square&amp;labelColor=151515&amp;color=FF9644" alt="Languages Arabic RTL and English LTR" />
   <a href="https://t.me/ApkBlitz"><img src="https://img.shields.io/badge/Telegram-ApkBlitz-1F1F1F?style=flat-square&amp;labelColor=151515&amp;color=FF812D" alt="Telegram ApkBlitz" /></a>
 </p>
 

@@ -1478,7 +1478,7 @@ export default function App() {
                       <button
                         type="button"
                         id="btn-support-star"
-                        className="btn btn-cta"
+                        className="btn"
                         onClick={() => void runAction(() => invoke("open_external_url", { url: aboutInfo.repo_url }))}
                       >
                         <IconStar size={15} /><span>{s.supportStarBtn}</span>
@@ -1487,7 +1487,7 @@ export default function App() {
                     <button
                       type="button"
                       id="btn-support-telegram"
-                      className={aboutInfo.repo_url ? "btn" : "btn btn-cta"}
+                      className="btn"
                       onClick={() => void runAction(() => invoke("open_external_url", { url: aboutInfo.telegram_url }))}
                     >
                       <IconSend size={15} /><span>{s.supportTelegramBtn}</span>
@@ -2295,7 +2295,7 @@ export default function App() {
                     {aboutInfo.repo_url && (
                       <button
                         type="button"
-                        className="btn btn-cta"
+                        className="btn"
                         onClick={() => void runAction(() => invoke("open_external_url", { url: aboutInfo.repo_url }))}
                       >
                         <IconStar size={15} /><span>{s.supportStarBtn}</span>
@@ -2303,7 +2303,7 @@ export default function App() {
                     )}
                     <button
                       type="button"
-                      className={aboutInfo.repo_url ? "btn" : "btn btn-cta"}
+                      className="btn"
                       onClick={() => void runAction(() => invoke("open_external_url", { url: aboutInfo.telegram_url }))}
                     >
                       <IconSend size={15} /><span>{s.supportTelegramBtn}</span>
