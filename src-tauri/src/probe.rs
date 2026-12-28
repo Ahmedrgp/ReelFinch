@@ -13,7 +13,19 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::{Duration, Instant};
 use url::Url;
+
+pub const DEFAULT_PROBE_TIMEOUT_SECS: u64 = 35;
+
+pub fn resolve_probe_timeout() -> Duration {
+    let secs = std::env::var("REELFINCH_PROBE_TIMEOUT_SECS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map(|s| s.clamp(1, 180))
+        .unwrap_or(DEFAULT_PROBE_TIMEOUT_SECS);
+    Duration::from_secs(secs)
+}
 
 /// Owns the active URL probe Job Object so a newer URL immediately cancels stale probes.
 pub struct ProbeController {
@@ -146,13 +158,16 @@ pub fn probe_media_url(
     args.push(valid_url.clone());
 
     let env_overrides = [("PYTHONUTF8", "1"), ("PYTHONIOENCODING", "utf-8")];
-    let mut child = match spawn_in_job(&job, ytdlp_exe, &args, &env_overrides, None) {
+    let child = match spawn_in_job(&job, ytdlp_exe, &args, &env_overrides, None) {
         Ok(c) => c,
         Err(e) => {
             controller.finish_probe(req_id);
             return Err(e);
         }
     };
+
+    let timeout = resolve_probe_timeout();
+    let deadline = Instant::now() + timeout;
 
     let mut stderr_pipe = child
         .stderr
@@ -163,12 +178,49 @@ pub fn probe_media_url(
         let _ = stderr_pipe.read_to_string(&mut buf);
         buf
     });
+    let mut stdout_pipe = child
+        .stdout
+        .try_clone()
+        .map_err(|e| AppError::io(format!("clone probe stdout failed: {e}")))?;
+    let stdout_handle = thread::spawn(move || {
+        let mut buf = String::new();
+        let _ = stdout_pipe.read_to_string(&mut buf);
+        buf
+    });
 
-    let mut stdout_buf = String::new();
-    let _ = child.stdout.read_to_string(&mut stdout_buf);
-    let stderr_buf = stderr_handle.join().unwrap_or_default();
-    let exit_code = child.wait()?;
+    let exit_code = loop {
+        if !controller.is_latest(req_id) {
+            let _ = job.terminate();
+            let _ = child.wait_timeout(Duration::from_secs(2));
+            let _ = stdout_handle.join();
+            let _ = stderr_handle.join();
+            controller.finish_probe(req_id);
+            return Err(AppError::new("probe_cancelled", "Superseded by newer URL probe."));
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            let _ = job.terminate();
+            let _ = child.wait_timeout(Duration::from_secs(2));
+            let _ = stdout_handle.join();
+            let _ = stderr_handle.join();
+            controller.finish_probe(req_id);
+            return Err(AppError::new(
+                "probe_timeout",
+                format!(
+                    "Preview timed out after {}s. You can retry or download directly.",
+                    timeout.as_secs()
+                ),
+            ));
+        }
+        let slice = remaining.min(Duration::from_millis(120));
+        match child.wait_timeout(slice)? {
+            Some(code) => break code,
+            None => continue,
+        }
+    };
     let _ = job.terminate();
+    let stdout_buf = stdout_handle.join().unwrap_or_default();
+    let stderr_buf = stderr_handle.join().unwrap_or_default();
     controller.finish_probe(req_id);
 
     if !controller.is_latest(req_id) {
@@ -199,20 +251,28 @@ pub fn probe_media_url(
         video_in_playlist,
     );
 
-    if !preview.is_playlist
+    if controller.is_latest(req_id)
+        && !preview.is_playlist
         && (preview.duration_secs.is_none() || preview.chapters.is_empty())
         && is_direct_media_url(&valid_url)
     {
         if let Some(ffprobe) = tools.ffprobe.as_ref().filter(|p| p.is_file()) {
-            if let Some((dur, chs)) = ffprobe_direct_url_metadata(ffprobe, &valid_url) {
-                if preview.duration_secs.is_none() {
-                    preview.duration_secs = dur;
-                }
-                if preview.chapters.is_empty() && !chs.is_empty() {
-                    preview.chapters = chs;
+            let rem = deadline.saturating_duration_since(Instant::now());
+            if !rem.is_zero() {
+                if let Some((dur, chs)) = ffprobe_direct_url_metadata(ffprobe, &valid_url, rem) {
+                    if preview.duration_secs.is_none() {
+                        preview.duration_secs = dur;
+                    }
+                    if preview.chapters.is_empty() && !chs.is_empty() {
+                        preview.chapters = chs;
+                    }
                 }
             }
         }
+    }
+
+    if !controller.is_latest(req_id) {
+        return Err(AppError::new("probe_cancelled", "Superseded by newer URL probe."));
     }
 
     Ok(preview)
@@ -221,6 +281,7 @@ pub fn probe_media_url(
 fn ffprobe_direct_url_metadata(
     ffprobe_exe: &Path,
     url: &str,
+    timeout: Duration,
 ) -> Option<(Option<f64>, Vec<ChapterInfo>)> {
     let job = JobHandle::new().ok()?;
     let args = vec![
@@ -233,17 +294,32 @@ fn ffprobe_direct_url_metadata(
         "json".to_string(),
         url.to_string(),
     ];
-    let mut child = spawn_in_job(&job, ffprobe_exe, &args, &[], None).ok()?;
+    let child = spawn_in_job(&job, ffprobe_exe, &args, &[], None).ok()?;
     let mut stderr_pipe = child.stderr.try_clone().ok()?;
     let stderr_handle = thread::spawn(move || {
         let mut buf = String::new();
         let _ = stderr_pipe.read_to_string(&mut buf);
     });
-    let mut stdout_buf = String::new();
-    let _ = child.stdout.read_to_string(&mut stdout_buf);
-    let _ = stderr_handle.join();
-    let exit_code = child.wait().ok()?;
+    let mut stdout_pipe = child.stdout.try_clone().ok()?;
+    let stdout_handle = thread::spawn(move || {
+        let mut buf = String::new();
+        let _ = stdout_pipe.read_to_string(&mut buf);
+        buf
+    });
+    let exit_opt = child.wait_timeout(timeout).ok()?;
+    let exit_code = match exit_opt {
+        Some(c) => c,
+        None => {
+            let _ = job.terminate();
+            let _ = child.wait_timeout(Duration::from_secs(2));
+            let _ = stdout_handle.join();
+            let _ = stderr_handle.join();
+            return None;
+        }
+    };
     let _ = job.terminate();
+    let stdout_buf = stdout_handle.join().unwrap_or_default();
+    let _ = stderr_handle.join();
     if exit_code != 0 {
         return None;
     }

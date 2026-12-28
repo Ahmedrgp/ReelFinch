@@ -1,10 +1,14 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string]$Version = "1.0.0",
     [string]$OutDir = "",
     [string]$SignKeyPath = "",
     [string]$SignPassword = "",
     [string]$DownloadBaseUrl = "http://127.0.0.1:48999",
+    [string]$WebView2InstallerPath = "",
+    [string]$ProdUpdateBaseUrl = "",
+    [string]$ProdUpdatePubkey = "",
+    [switch]$EnableTestOverrides,
     [switch]$SkipSourceArchive,
     [switch]$SkipFrontendBuild,
     [switch]$SkipTauriBuild
@@ -31,7 +35,30 @@ if ((Test-Path $cargoBin) -and ($env:PATH -notlike "*$cargoBin*")) {
 $remapFlags = "--remap-path-prefix=$RepoRoot=/rf_src --remap-path-prefix=$env:USERPROFILE=/rf_user"
 $env:RUSTFLAGS = $remapFlags
 
-Write-Output "=== ReelFinch Release Packager (v$Version) ==="
+# Optional compile-time production update config (never embeds private keys)
+if (-not [string]::IsNullOrWhiteSpace($ProdUpdateBaseUrl)) {
+    $env:REELFINCH_PROD_UPDATE_BASE_URL = $ProdUpdateBaseUrl
+}
+if (-not [string]::IsNullOrWhiteSpace($ProdUpdatePubkey)) {
+    $env:REELFINCH_PROD_UPDATE_PUBKEY = $ProdUpdatePubkey
+}
+
+# Stage verified offline WebView2 Evergreen installer strictly for NSIS build ONLY (never committed, never in Portable ZIP)
+$wv2StageDir = Join-Path $RepoRoot "src-tauri\prereqs"
+$wv2StageExe = Join-Path $wv2StageDir "MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
+$copiedWv2 = $false
+if (-not [string]::IsNullOrWhiteSpace($WebView2InstallerPath)) {
+    if (-not (Test-Path -LiteralPath $WebView2InstallerPath)) {
+        throw "WebView2 offline installer not found: $WebView2InstallerPath"
+    }
+    New-Item -ItemType Directory -Path $wv2StageDir -Force | Out-Null
+    Copy-Item -LiteralPath $WebView2InstallerPath -Destination $wv2StageExe -Force
+    $copiedWv2 = $true
+    $wv2Sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $wv2StageExe).Hash.ToLower()
+    Write-Output "Staged offline WebView2 Evergreen prerequisite: $wv2Sha ($((Get-Item $wv2StageExe).Length) bytes)"
+}
+
+Write-Output "=== ReelFinch Release Packager (v$Version, testOverrides=$EnableTestOverrides) ==="
 Write-Output "RepoRoot: $RepoRoot"
 Write-Output "OutDir:   $OutFull"
 
@@ -45,11 +72,19 @@ try {
 
     if (-not $SkipTauriBuild) {
         Write-Output "[2/6] Building Tauri 2 Release + NSIS Installer..."
-        & pnpm tauri build --bundles nsis
+        if ($EnableTestOverrides) {
+            & pnpm tauri build --bundles nsis -- --features test-updater-overrides
+        } else {
+            & pnpm tauri build --bundles nsis
+        }
         if ($LASTEXITCODE -ne 0) { throw "pnpm tauri build failed ($LASTEXITCODE)" }
 
         Write-Output "[3/6] Building helper binaries (rf_portable_updater, rf_verify_update)..."
-        & cargo build --release --manifest-path src-tauri/Cargo.toml --bin rf_portable_updater --bin rf_verify_update
+        if ($EnableTestOverrides) {
+            & cargo build --release --manifest-path src-tauri/Cargo.toml --features test-updater-overrides --bin rf_portable_updater --bin rf_verify_update
+        } else {
+            & cargo build --release --manifest-path src-tauri/Cargo.toml --bin rf_portable_updater --bin rf_verify_update
+        }
         if ($LASTEXITCODE -ne 0) { throw "cargo build helpers failed ($LASTEXITCODE)" }
     }
 
@@ -64,9 +99,10 @@ try {
 
     $instTarget = Join-Path $OutFull "ReelFinch_${Version}_x64-setup.exe"
     Copy-Item -LiteralPath $nsisExe.FullName -Destination $instTarget -Force
-    Write-Output "Staged Installer: $instTarget ($((Get-Item $instTarget).Length) bytes)"
+    $instSize = (Get-Item -LiteralPath $instTarget).Length
+    Write-Output "Staged Installer: $instTarget ($instSize bytes)"
 
-    # Stage Portable Lite layout
+    # Stage Portable Lite layout (STRICTLY omits offline WebView2 installer!)
     Write-Output "[4/6] Assembling Portable Lite ZIP..."
     $stageRoot = Join-Path $OutFull "_portable_stage_${Version}"
     if (Test-Path $stageRoot) { Remove-Item -LiteralPath $stageRoot -Recurse -Force }
@@ -106,7 +142,6 @@ try {
         Copy-Item -LiteralPath $srcTool -Destination (Join-Path $stageRoot "binaries\$tool") -Force
     }
 
-    # Copy browser_extension files excluding automated test file
     $extSrc = Join-Path $RepoRoot "browser_extension"
     $extFiles = Get-ChildItem -Path $extSrc -Recurse -File | Where-Object { $_.Name -notlike "*.test.*" }
     foreach ($ef in $extFiles) {
@@ -121,9 +156,10 @@ try {
     if (Test-Path $portZipTarget) { Remove-Item -LiteralPath $portZipTarget -Force }
     Compress-Archive -Path (Join-Path $stageRoot "*") -DestinationPath $portZipTarget -CompressionLevel Optimal
     Remove-Item -LiteralPath $stageRoot -Recurse -Force
-    Write-Output "Staged Portable ZIP: $portZipTarget ($((Get-Item $portZipTarget).Length) bytes)"
+    $portSize = (Get-Item -LiteralPath $portZipTarget).Length
+    Write-Output "Staged Portable ZIP: $portZipTarget ($portSize bytes)"
 
-    # Create GPL-3.0-only Corresponding Source archive using clean git archive (no binaries, no .git, no secrets)
+    # Create GPL-3.0-only Corresponding Source archive using clean git archive
     $srcZipTarget = Join-Path $OutFull "ReelFinch_${Version}_source.zip"
     if (-not $SkipSourceArchive) {
         Write-Output "[5/6] Exporting Corresponding Source archive (git archive)..."
@@ -133,8 +169,7 @@ try {
         Write-Output "Staged Source ZIP: $srcZipTarget ($((Get-Item $srcZipTarget).Length) bytes)"
     }
 
-    # Compute SHA-256 checksums
-    Write-Output "[6/6] Computing SHA256SUMS and update manifests..."
+    Write-Output "[6/6] Computing SHA256SUMS, signing artifacts and update manifests..."
     $instHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $instTarget).Hash.ToLower()
     $portHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $portZipTarget).Hash.ToLower()
     $sumLines = @(
@@ -147,23 +182,21 @@ try {
     }
     Set-Content -Path (Join-Path $OutFull "SHA256SUMS.txt") -Value ($sumLines -join "`r`n") -Encoding ASCII
 
-    # Optionally sign both update artifacts with Minisign via Tauri CLI
     $instSig = $null
     $portSig = $null
-    if (-not [string]::IsNullOrWhiteSpace($SignKeyPath) -and (Test-Path $SignKeyPath)) {
+    $oldPw = $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+    $canSign = (-not [string]::IsNullOrWhiteSpace($SignKeyPath) -and (Test-Path $SignKeyPath))
+    if ($canSign) {
         Write-Output "Signing artifacts with Minisign key (outside repository)..."
-        $oldPw = $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD
         $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = $SignPassword
         try {
             & pnpm tauri signer sign -f $SignKeyPath $instTarget | Out-Null
             if ($LASTEXITCODE -ne 0) { throw "tauri signer sign failed for installer ($LASTEXITCODE)" }
-            $instSigFile = "$instTarget.sig"
-            if (Test-Path $instSigFile) { $instSig = (Get-Content -LiteralPath $instSigFile -Raw).Trim() }
+            if (Test-Path "$instTarget.sig") { $instSig = (Get-Content -LiteralPath "$instTarget.sig" -Raw).Trim() }
 
             & pnpm tauri signer sign -f $SignKeyPath $portZipTarget | Out-Null
             if ($LASTEXITCODE -ne 0) { throw "tauri signer sign failed for portable zip ($LASTEXITCODE)" }
-            $portSigFile = "$portZipTarget.sig"
-            if (Test-Path $portSigFile) { $portSig = (Get-Content -LiteralPath $portSigFile -Raw).Trim() }
+            if (Test-Path "$portZipTarget.sig") { $portSig = (Get-Content -LiteralPath "$portZipTarget.sig" -Raw).Trim() }
         }
         finally {
             if ($null -eq $oldPw) { Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -ErrorAction SilentlyContinue }
@@ -172,37 +205,64 @@ try {
     }
 
     $instManifest = [ordered]@{
-        version      = $Version
-        package_kind = "installer"
-        url          = "$DownloadBaseUrl/ReelFinch_${Version}_x64-setup.exe"
-        sha256       = $instHash
-        signature    = $instSig
-        notes        = "ReelFinch $Version Windows x64 NSIS Installer"
+        version                     = $Version
+        package_kind                = "installer"
+        arch                        = "x86_64"
+        size_bytes                  = $instSize
+        min_compatible_data_version = 1
+        url                         = "$DownloadBaseUrl/ReelFinch_${Version}_x64-setup.exe"
+        sha256                      = $instHash
+        signature                   = $instSig
+        notes                       = "ReelFinch $Version Windows x64 NSIS Installer"
+        notes_en                    = "ReelFinch v$Version: URL-bound preview, crash-safe persistence, offline WebView2 setup check, and verified HTTPS updates."
+        notes_ar                    = "إصدار ReelFinch v$Version: ربط المعاينة بالرابط الحالي، حفظ آمن للطابور، فحص WebView2 دون إنترنت، وتحديثات HTTPS موقعة."
     }
     $portManifest = [ordered]@{
-        version      = $Version
-        package_kind = "portable"
-        url          = "$DownloadBaseUrl/ReelFinch_${Version}_x64-portable.zip"
-        sha256       = $portHash
-        signature    = $portSig
-        notes        = "ReelFinch $Version Windows x64 Portable Lite ZIP"
+        version                     = $Version
+        package_kind                = "portable"
+        arch                        = "x86_64"
+        size_bytes                  = $portSize
+        min_compatible_data_version = 1
+        url                         = "$DownloadBaseUrl/ReelFinch_${Version}_x64-portable.zip"
+        sha256                      = $portHash
+        signature                   = $portSig
+        notes                       = "ReelFinch $Version Windows x64 Portable Lite ZIP"
+        notes_en                    = "ReelFinch v$Version Portable Lite: isolated USB storage, journaled crash-safe updates, and verified HTTPS channel."
+        notes_ar                    = "إصدار ReelFinch v$Version Portable Lite: عزل كامل على USB، تحديثات محمية بسجل استعادة، وقناة HTTPS موقعة."
     }
-    ($instManifest | ConvertTo-Json -Depth 4) | Set-Content -Path (Join-Path $OutFull "installer-latest.json") -Encoding UTF8
-    ($portManifest | ConvertTo-Json -Depth 4) | Set-Content -Path (Join-Path $OutFull "portable-latest.json") -Encoding UTF8
+    $instManifestPath = Join-Path $OutFull "installer-latest.json"
+    $portManifestPath = Join-Path $OutFull "portable-latest.json"
+    [System.IO.File]::WriteAllText($instManifestPath, ($instManifest | ConvertTo-Json -Depth 4) + "`n", [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText($portManifestPath, ($portManifest | ConvertTo-Json -Depth 4) + "`n", [System.Text.UTF8Encoding]::new($false))
+
+    # Sign the manifest JSON files themselves so clients verify manifest authenticity BEFORE trusting fields.
+    if ($canSign) {
+        $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = $SignPassword
+        try {
+            & pnpm tauri signer sign -f $SignKeyPath $instManifestPath | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "tauri signer sign failed for installer-latest.json ($LASTEXITCODE)" }
+            & pnpm tauri signer sign -f $SignKeyPath $portManifestPath | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "tauri signer sign failed for portable-latest.json ($LASTEXITCODE)" }
+        }
+        finally {
+            if ($null -eq $oldPw) { Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -ErrorAction SilentlyContinue }
+            else { $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = $oldPw }
+        }
+    }
 
     $notes = @(
-        "# ReelFinch v$Version Release Notes (Local Release Candidate)",
+        "# ReelFinch v$Version Release Notes",
         "",
         "## Highlights",
-        "- Dual Windows x64 packages: per-user NSIS Installer and strictly isolated Portable Lite ZIP.",
-        "- Pre-React native Win32 missing-WebView2 Evergreen dialog in Arabic and English (zero auto-install).",
-        "- Portable Lite keeps all data and WebView2 profile inside data\ beside reelfinch.exe, survives USB drive-letter changes, and refuses read-only folders cleanly.",
-        "- Independent Minisign-signed update verification with strict cross-package isolation and Portable rollback.",
-        "- Bundled media tools: yt-dlp, FFmpeg, FFprobe, QuickJS (qjs.exe), plus Manifest V3 Chromium companion extension.",
+        "- URL-bound previews with monotonic request generation, cancel, bounded timeout, and bilingual retry.",
+        "- Durable queue save error surfacing with emergency recovery snapshot and partial channel-monitor error retention.",
+        "- Journaled crash-safe portable updater transactions with automatic interrupted-swap recovery.",
+        "- Branded Windows x64 NSIS Installer with verified offline WebView2 Evergreen prerequisite path; Portable Lite remains guidance-only.",
+        "- Dual-channel HTTPS app updater with detached manifest signatures, SemVer replay protection, and compile-time production isolation.",
         "",
         "## Signing Notice",
-        "- Update packages support Minisign cryptographic verification.",
-        "- Windows Authenticode signing is pending certificate provisioning prior to public release.",
+        "- Update packages and manifests support Minisign cryptographic verification.",
+        "- Windows Authenticode signing is NotSigned pending owner certificate provisioning.",
         "",
         "## License",
         "- GNU General Public License v3.0 only (GPL-3.0-only). Corresponding source is provided in ReelFinch_${Version}_source.zip."
@@ -212,5 +272,8 @@ try {
     Write-Output "=== Packaging complete ==="
 }
 finally {
+    if ($copiedWv2 -and (Test-Path -LiteralPath $wv2StageExe)) {
+        Remove-Item -LiteralPath $wv2StageExe -Force -ErrorAction SilentlyContinue
+    }
     Pop-Location
 }

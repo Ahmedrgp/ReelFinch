@@ -85,6 +85,78 @@ pub struct AppState {
     pub power_countdown: Arc<Mutex<Option<PowerCountdownState>>>,
     pub power_countdown_seq: Arc<AtomicU64>,
     pub pending_handoffs: Arc<Mutex<Vec<InboundHandoffEvent>>>,
+    pub queue_save_error: Arc<Mutex<Option<String>>>,
+    pub app_update_state: Arc<Mutex<app_updater::AppUpdateStatus>>,
+    pub app_update_cancel: Arc<AtomicBool>,
+}
+
+fn emit_queue_save_error_state(app: &AppHandle, detail: Option<&str>) {
+    let payload = serde_json::json!({
+        "ok": detail.is_none(),
+        "detail": detail,
+    });
+    let _ = app.emit("rf-queue-save-error", payload);
+}
+
+fn handle_queue_save_outcome(
+    app: Option<&AppHandle>,
+    store: &AppStore,
+    queue: &Mutex<QueueIndex>,
+    err_slot: &Mutex<Option<String>>,
+    next_id: u64,
+    snapshot: &[TaskRecord],
+    save_res: Result<(), AppError>,
+) -> Result<(), AppError> {
+    match save_res {
+        Ok(()) => {
+            let had_error = err_slot
+                .lock()
+                .ok()
+                .and_then(|mut g| g.take())
+                .is_some();
+            if had_error {
+                if let Some(a) = app {
+                    emit_queue_save_error_state(a, None);
+                }
+            }
+            Ok(())
+        }
+        Err(e) => {
+            let clean = crate::error::sanitize_sensitive_text(&e.message);
+            let _ = store.append_error_log("queue_save", &clean);
+            let recovery_note = match store.save_queue_recovery(next_id, snapshot) {
+                Ok(()) => " (emergency snapshot saved to queue.recovery.json)",
+                Err(re) => {
+                    let _ = store.append_error_log(
+                        "queue_save",
+                        &format!(
+                            "queue.recovery.json fallback failed: {}",
+                            crate::error::sanitize_sensitive_text(&re.message)
+                        ),
+                    );
+                    " (emergency recovery snapshot also failed; keep app open to retry)"
+                }
+            };
+            let full_msg = format!("{clean}{recovery_note}");
+            if let Ok(mut g) = err_slot.lock() {
+                *g = Some(full_msg.clone());
+            }
+            if let Some(a) = app {
+                emit_queue_save_error_state(a, Some(&full_msg));
+                if let Ok(q) = queue.lock() {
+                    let mut snap = q.snapshot();
+                    snap.notification_banner = Some(NotificationBanner {
+                        kind: "warning".to_string(),
+                        code: "queue_save_failed".to_string(),
+                        detail: full_msg.clone(),
+                        summary: Some(snap.summary.clone()),
+                    });
+                    let _ = a.emit("rf-queue-updated", snap);
+                }
+            }
+            Err(AppError::io(full_msg))
+        }
+    }
 }
 
 impl AppState {
@@ -171,7 +243,36 @@ impl AppState {
                 .map_err(|_| AppError::internal("queue lock poisoned"))?;
             (q.next_task_id(), q.tasks().to_vec())
         };
-        self.store.save_queue(next_id, &snapshot)
+        let res = self.store.save_queue(next_id, &snapshot);
+        handle_queue_save_outcome(
+            None,
+            &self.store,
+            &self.queue,
+            &self.queue_save_error,
+            next_id,
+            &snapshot,
+            res,
+        )
+    }
+
+    pub fn persist_queue_with_notify(&self, app: &AppHandle) -> Result<(), AppError> {
+        let (next_id, snapshot) = {
+            let q = self
+                .queue
+                .lock()
+                .map_err(|_| AppError::internal("queue lock poisoned"))?;
+            (q.next_task_id(), q.tasks().to_vec())
+        };
+        let res = self.store.save_queue(next_id, &snapshot);
+        handle_queue_save_outcome(
+            Some(app),
+            &self.store,
+            &self.queue,
+            &self.queue_save_error,
+            next_id,
+            &snapshot,
+            res,
+        )
     }
 
     pub fn terminate_all_jobs(&self) {
@@ -219,6 +320,7 @@ struct SchedulerCtx {
     shutdown_flag: Arc<AtomicBool>,
     power_countdown: Arc<Mutex<Option<PowerCountdownState>>>,
     power_countdown_seq: Arc<AtomicU64>,
+    queue_save_error: Arc<Mutex<Option<String>>>,
 }
 
 impl SchedulerCtx {
@@ -234,6 +336,7 @@ impl SchedulerCtx {
             shutdown_flag: Arc::clone(&state.shutdown_flag),
             power_countdown: Arc::clone(&state.power_countdown),
             power_countdown_seq: Arc::clone(&state.power_countdown_seq),
+            queue_save_error: Arc::clone(&state.queue_save_error),
         }
     }
 
@@ -251,9 +354,27 @@ impl SchedulerCtx {
     }
 
     fn persist_queue(&self) {
-        if let Ok(q) = self.queue.lock() {
-            let _ = self.store.save_queue(q.next_task_id(), q.tasks());
-        }
+        let pair = self
+            .queue
+            .lock()
+            .ok()
+            .map(|q| (q.next_task_id(), q.tasks().to_vec()));
+        let Some((next_id, snapshot)) = pair else {
+            let _ = self
+                .store
+                .append_error_log("queue_save", "queue lock poisoned during persist_queue");
+            return;
+        };
+        let res = self.store.save_queue(next_id, &snapshot);
+        let _ = handle_queue_save_outcome(
+            Some(&self.app),
+            &self.store,
+            &self.queue,
+            &self.queue_save_error,
+            next_id,
+            &snapshot,
+            res,
+        );
     }
 
     /// Synchronously claims available concurrency slots, registers TaskControl BEFORE spawning
@@ -3386,32 +3507,301 @@ fn get_runtime_mode(state: tauri::State<'_, AppState>) -> Result<RuntimeModeInfo
 }
 
 #[tauri::command]
-fn get_app_update_status() -> app_updater::AppUpdateStatus {
-    app_updater::get_app_update_status()
+fn retry_save_queue(app: AppHandle, state: State<'_, AppState>) -> Result<(), AppError> {
+    state.persist_queue_with_notify(&app)
 }
 
 #[tauri::command]
-fn check_app_update() -> Result<app_updater::AppUpdateStatus, AppError> {
-    app_updater::check_app_update(portable::current_package_kind())
+fn get_queue_save_error(state: State<'_, AppState>) -> Option<String> {
+    state.queue_save_error.lock().ok().and_then(|g| g.clone())
 }
 
 #[tauri::command]
-fn download_and_verify_app_update(
-    state: tauri::State<'_, AppState>,
+fn get_app_update_status(state: tauri::State<'_, AppState>) -> app_updater::AppUpdateStatus {
+    state
+        .app_update_state
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| app_updater::get_app_update_status())
+}
+
+#[tauri::command]
+async fn check_app_update(app: AppHandle) -> Result<app_updater::AppUpdateStatus, AppError> {
+    let app_bg = app.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        let st = app_bg.state::<AppState>();
+        let pkg = portable::current_package_kind();
+        match app_updater::check_app_update(pkg) {
+            Ok(mut updated) => {
+                if let Ok(mut g) = st.app_update_state.lock() {
+                    if let Some(ref j) = g.just_updated_to {
+                        updated.just_updated_to = Some(j.clone());
+                    }
+                    updated.consecutive_failures = 0;
+                    updated.next_check_backoff_secs = Some(app_updater::compute_backoff_secs(0));
+                    *g = updated.clone();
+                }
+                let _ = app_bg.emit("rf-app-update-changed", updated.clone());
+                Ok(updated)
+            }
+            Err(e) => {
+                let mut snap = st
+                    .app_update_state
+                    .lock()
+                    .map(|g| g.clone())
+                    .unwrap_or_else(|_| app_updater::get_app_update_status());
+                snap.status = "error".to_string();
+                snap.consecutive_failures = snap.consecutive_failures.saturating_add(1);
+                snap.next_check_backoff_secs =
+                    Some(app_updater::compute_backoff_secs(snap.consecutive_failures));
+                snap.last_message = Some(crate::error::sanitize_sensitive_text(&e.message));
+                snap.error_code = Some(e.code.clone());
+                if let Ok(mut g) = st.app_update_state.lock() {
+                    *g = snap.clone();
+                }
+                let _ = st.store.append_error_log("app_updater", &e.message);
+                let _ = app_bg.emit("rf-app-update-changed", snap);
+                Err(e)
+            }
+        }
+    })
+    .await
+    .map_err(|e| AppError::internal(format!("check_app_update task failed: {e}")))?;
+    res
+}
+
+#[tauri::command]
+async fn download_and_verify_app_update(
+    app: AppHandle,
     manifest_url: Option<String>,
     pubkey_override: Option<String>,
 ) -> Result<app_updater::AppUpdateStatus, AppError> {
-    let staging_dir = state.store.data_dir().join("app_updates");
-    let res = app_updater::download_and_verify_app_update(
-        manifest_url.as_deref(),
-        portable::current_package_kind(),
-        pubkey_override.as_deref(),
-        &staging_dir,
-    );
-    if let Err(ref e) = res {
-        let _ = state.store.append_error_log("app_updater", &e.message);
-    }
+    let app_bg = app.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        let st = app_bg.state::<AppState>();
+        st.app_update_cancel.store(false, Ordering::Release);
+        let cancel_flag = Arc::clone(&st.app_update_cancel);
+        let staging_dir = st.store.data_dir().join("app_updates");
+        let pkg = portable::current_package_kind();
+
+        {
+            if let Ok(mut g) = st.app_update_state.lock() {
+                g.status = "downloading".to_string();
+                g.error_code = None;
+                g.last_message = None;
+                g.progress = Some(app_updater::AppUpdateProgress {
+                    bytes_downloaded: 0,
+                    total_bytes: g.artifact_size_bytes,
+                    percent: 0.0,
+                });
+                let _ = app_bg.emit("rf-app-update-changed", g.clone());
+            }
+        }
+
+        let last_emit = Mutex::new(std::time::Instant::now());
+        let app_prog = app_bg.clone();
+        let state_arc = Arc::clone(&st.app_update_state);
+        let progress_cb = move |bytes: u64, total: Option<u64>| {
+            let should_emit = if let Ok(mut t) = last_emit.lock() {
+                if t.elapsed() >= Duration::from_millis(120)
+                    || total.map(|tot| bytes >= tot).unwrap_or(false)
+                {
+                    *t = std::time::Instant::now();
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            if should_emit {
+                let pct = match total {
+                    Some(tot) if tot > 0 => ((bytes as f64 / tot as f64) * 100.0).clamp(0.0, 100.0),
+                    _ => 0.0,
+                };
+                if let Ok(mut g) = state_arc.lock() {
+                    g.progress = Some(app_updater::AppUpdateProgress {
+                        bytes_downloaded: bytes,
+                        total_bytes: total,
+                        percent: pct,
+                    });
+                    let _ = app_prog.emit("rf-app-update-changed", g.clone());
+                }
+            }
+        };
+
+        let result = app_updater::download_and_verify_app_update_with_progress(
+            manifest_url.as_deref(),
+            pkg,
+            pubkey_override.as_deref(),
+            &staging_dir,
+            Some(&cancel_flag),
+            Some(&progress_cb),
+        );
+        match result {
+            Ok(mut ok_st) => {
+                let active = st.queue.lock().map(|q| q.summary().active).unwrap_or(0);
+                ok_st.active_work_deferred = active > 0;
+                if let Ok(mut g) = st.app_update_state.lock() {
+                    *g = ok_st.clone();
+                }
+                let _ = app_bg.emit("rf-app-update-changed", ok_st.clone());
+                Ok(ok_st)
+            }
+            Err(e) => {
+                let _ = st.store.append_error_log("app_updater", &e.message);
+                let mut snap = st
+                    .app_update_state
+                    .lock()
+                    .map(|g| g.clone())
+                    .unwrap_or_else(|_| app_updater::get_app_update_status());
+                snap.status = if e.code == "update_cancelled" {
+                    "available".to_string()
+                } else {
+                    "error".to_string()
+                };
+                snap.progress = None;
+                snap.last_message = Some(crate::error::sanitize_sensitive_text(&e.message));
+                snap.error_code = Some(e.code.clone());
+                if let Ok(mut g) = st.app_update_state.lock() {
+                    *g = snap.clone();
+                }
+                let _ = app_bg.emit("rf-app-update-changed", snap);
+                Err(e)
+            }
+        }
+    })
+    .await
+    .map_err(|e| AppError::internal(format!("download_and_verify_app_update task failed: {e}")))?;
     res
+}
+
+#[tauri::command]
+fn cancel_app_update_download(app: AppHandle, state: State<'_, AppState>) {
+    state.app_update_cancel.store(true, Ordering::Release);
+    if let Ok(mut g) = state.app_update_state.lock() {
+        if g.status == "downloading" {
+            g.status = "available".to_string();
+            g.progress = None;
+            let _ = app.emit("rf-app-update-changed", g.clone());
+        }
+    }
+}
+
+#[tauri::command]
+fn defer_app_update(app: AppHandle, state: State<'_, AppState>) -> app_updater::AppUpdateStatus {
+    let updated = if let Ok(mut g) = state.app_update_state.lock() {
+        g.deferred_version = g.latest_version.clone();
+        g.status = "deferred".to_string();
+        g.clone()
+    } else {
+        app_updater::get_app_update_status()
+    };
+    let _ = app.emit("rf-app-update-changed", updated.clone());
+    updated
+}
+
+#[tauri::command]
+fn apply_staged_app_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<app_updater::AppUpdateStatus, AppError> {
+    let active_count = state.queue.lock().map(|q| q.summary().active).unwrap_or(0);
+    if active_count > 0 {
+        let updated = if let Ok(mut g) = state.app_update_state.lock() {
+            g.active_work_deferred = true;
+            g.last_message = Some(format!(
+                "Update ready. Waiting for {active_count} active download(s) to finish before restarting."
+            ));
+            g.clone()
+        } else {
+            app_updater::get_app_update_status()
+        };
+        let _ = app.emit("rf-app-update-changed", updated.clone());
+        return Ok(updated);
+    }
+
+    let snap = state
+        .app_update_state
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| app_updater::get_app_update_status());
+    let Some(staged_path_str) = snap.staged_path.clone() else {
+        return Err(AppError::invalid_input("No verified update package is staged."));
+    };
+    let Some(target_version) = snap.latest_version.clone() else {
+        return Err(AppError::invalid_input("Staged update is missing target version."));
+    };
+    let Some(expected_sha) = snap.staged_sha256.clone() else {
+        return Err(AppError::verification("Staged update is missing SHA-256 digest."));
+    };
+    let Some(expected_sig) = snap.staged_signature.clone() else {
+        return Err(AppError::verification("Staged update is missing Minisign signature."));
+    };
+
+    let pubkey = app_updater::resolve_trusted_pubkey()?;
+    let staged_path = PathBuf::from(&staged_path_str);
+    app_updater::reverify_staged_artifact(
+        &staged_path,
+        &expected_sha,
+        &expected_sig,
+        snap.artifact_size_bytes,
+        &pubkey,
+    )?;
+
+    let pkg = portable::current_package_kind();
+    app_updater::write_pending_upgrade_marker(state.store.data_dir(), &target_version, pkg)?;
+
+    let current_exe = std::env::current_exe()
+        .map_err(|e| AppError::io(format!("Cannot locate running executable: {e}")))?;
+    let exe_dir = current_exe
+        .parent()
+        .ok_or_else(|| AppError::io("Running executable has no parent directory."))?
+        .to_path_buf();
+    let my_pid = std::process::id();
+
+    if pkg == "portable" {
+        let helper = exe_dir.join("rf_portable_updater.exe");
+        if !helper.is_file() {
+            return Err(AppError::io("rf_portable_updater.exe is missing beside reelfinch.exe."));
+        }
+        std::process::Command::new(&helper)
+            .arg("--zip")
+            .arg(&staged_path)
+            .arg("--target")
+            .arg(&exe_dir)
+            .arg("--wait-pid")
+            .arg(my_pid.to_string())
+            .arg("--relaunch")
+            .arg(&current_exe)
+            .current_dir(&exe_dir)
+            .spawn()
+            .map_err(|e| AppError::process(format!("Failed to launch portable updater: {e}")))?;
+    } else {
+        std::process::Command::new(&staged_path)
+            .arg("/S")
+            .arg("/R")
+            .arg(format!("/D={}", exe_dir.to_string_lossy()))
+            .spawn()
+            .map_err(|e| AppError::process(format!("Failed to launch verified installer: {e}")))?;
+    }
+
+    let mut applied = snap;
+    applied.status = "applying".to_string();
+    applied.active_work_deferred = false;
+    applied.last_message = Some(format!("Applying update v{target_version} and restarting..."));
+    if let Ok(mut g) = state.app_update_state.lock() {
+        *g = applied.clone();
+    }
+    let _ = app.emit("rf-app-update-changed", applied.clone());
+
+    let app_exit = app.clone();
+    thread::spawn(move || {
+        thread::sleep(Duration::from_millis(200));
+        perform_clean_shutdown(&app_exit, false);
+    });
+
+    Ok(applied)
 }
 
 fn dispatch_inbound_cli_args(app: &AppHandle, args: &[String], restore_window: bool) {
@@ -3535,7 +3925,11 @@ fn perform_clean_shutdown(app: &AppHandle, record_full_exit_timestamp: bool) {
             });
         }
     }
-    let _ = st.persist_queue();
+    if let Err(e) = st.persist_queue_with_notify(app) {
+        let _ = st
+            .store
+            .append_error_log("shutdown", &format!("queue save failed on shutdown: {}", e.message));
+    }
 
     if let Ok(mut br) = st.bridge.lock() {
         if let Some(srv) = br.take() {
@@ -3703,6 +4097,9 @@ pub fn run() {
         power_countdown: Arc::new(Mutex::new(None)),
         power_countdown_seq: Arc::new(AtomicU64::new(0)),
         pending_handoffs: Arc::new(Mutex::new(Vec::new())),
+        queue_save_error: Arc::new(Mutex::new(None)),
+        app_update_state: Arc::new(Mutex::new(app_updater::get_app_update_status())),
+        app_update_cancel: Arc::new(AtomicBool::new(false)),
     };
 
     let startup_args = cli_args;
@@ -3724,6 +4121,40 @@ pub fn run() {
             // Parse any protocol/batch CLI args passed on initial launch without blocking window show.
             if !startup_args.is_empty() {
                 dispatch_inbound_cli_args(&handle, &startup_args, false);
+            }
+
+            // Post-restart upgrade health & data-compatibility self-check.
+            {
+                let st_hc = handle.state::<AppState>();
+                match app_updater::run_post_upgrade_health_check(st_hc.store.data_dir()) {
+                    app_updater::PostUpgradeCheck::None => {}
+                    app_updater::PostUpgradeCheck::Passed { from_version, to_version } => {
+                        if let Ok(mut g) = st_hc.app_update_state.lock() {
+                            g.status = "up_to_date".to_string();
+                            g.just_updated_to = Some(to_version.clone());
+                            g.last_message = Some(format!(
+                                "Updated successfully from v{from_version} to v{to_version}."
+                            ));
+                            let _ = handle.emit("rf-app-update-changed", g.clone());
+                        }
+                    }
+                    app_updater::PostUpgradeCheck::Failed {
+                        expected_version,
+                        actual_version,
+                        detail,
+                    } => {
+                        let msg = format!(
+                            "Post-upgrade check failed (expected v{expected_version}, got v{actual_version}): {detail}"
+                        );
+                        let _ = st_hc.store.append_error_log("app_updater", &msg);
+                        if let Ok(mut g) = st_hc.app_update_state.lock() {
+                            g.status = "error".to_string();
+                            g.error_code = Some("post_upgrade_health_failed".to_string());
+                            g.last_message = Some(msg);
+                            let _ = handle.emit("rf-app-update-changed", g.clone());
+                        }
+                    }
+                }
             }
 
             // Start Local Authenticated HTTP Bridge, Single-Instance IPC, WM_POWERBROADCAST,
@@ -3772,9 +4203,10 @@ pub fn run() {
                     *g = Some(pb);
                 }
 
-                // 4. Unified non-blocking background scheduler & channel polling loop.
+                // 4. Unified non-blocking background scheduler, channel polling & app update check loop.
                 // Delay first tick so cold startup settles cleanly before any background probes.
                 let mut tick_count: u64 = 0;
+                let mut next_update_check_tick: u64 = 3;
                 while !st.shutdown_flag.load(Ordering::Acquire) {
                     for _ in 0..20 {
                         if st.shutdown_flag.load(Ordering::Acquire) {
@@ -3786,6 +4218,48 @@ pub fn run() {
                     let woke = st.scheduler.check_wall_clock_drift();
                     if tick_count >= 2 || woke {
                         let _ = evaluate_schedules_internal(&handle_bg, &st, woke);
+                    }
+                    if tick_count >= next_update_check_tick {
+                        let cfg = st.store.load_persisted_settings().ok();
+                        let auto_ok = cfg.as_ref().map(|c| c.auto_check_app_updates).unwrap_or(true);
+                        let pkg = portable::current_package_kind();
+                        let has_endpoint = app_updater::resolve_app_update_url(pkg)
+                            .ok()
+                            .flatten()
+                            .is_some();
+                        if auto_ok && has_endpoint && app_updater::resolve_trusted_pubkey().is_ok() {
+                            match app_updater::check_app_update(pkg) {
+                                Ok(mut upd) => {
+                                    upd.consecutive_failures = 0;
+                                    upd.next_check_backoff_secs =
+                                        Some(app_updater::compute_backoff_secs(0));
+                                    if let Ok(mut g) = st.app_update_state.lock() {
+                                        if g.status != "verified_staged" && g.status != "downloading" {
+                                            *g = upd.clone();
+                                        }
+                                    }
+                                    let _ = handle_bg.emit("rf-app-update-changed", upd);
+                                    next_update_check_tick = tick_count.saturating_add(
+                                        app_updater::compute_backoff_secs(0) / 2,
+                                    );
+                                }
+                                Err(e) => {
+                                    let _ = st.store.append_error_log("app_updater", &e.message);
+                                    let mut failures = 1u32;
+                                    if let Ok(mut g) = st.app_update_state.lock() {
+                                        failures = g.consecutive_failures.saturating_add(1);
+                                        g.consecutive_failures = failures;
+                                        g.next_check_backoff_secs =
+                                            Some(app_updater::compute_backoff_secs(failures));
+                                    }
+                                    next_update_check_tick = tick_count.saturating_add(
+                                        app_updater::compute_backoff_secs(failures) / 2,
+                                    );
+                                }
+                            }
+                        } else {
+                            next_update_check_tick = tick_count.saturating_add(1800);
+                        }
                     }
                     // Channel periodic polling starts only after 15s (tick >= 8) and checks due intervals.
                     if tick_count >= 8 && tick_count % 15 == 0 {
@@ -3898,6 +4372,11 @@ pub fn run() {
             get_app_update_status,
             check_app_update,
             download_and_verify_app_update,
+            cancel_app_update_download,
+            defer_app_update,
+            apply_staged_app_update,
+            retry_save_queue,
+            get_queue_save_error,
         ]);
 
     let app_result = builder.build(tauri::generate_context!());
@@ -3949,7 +4428,12 @@ pub fn run() {
                         st.probe_controller.cancel_active();
                         st.search_controller.cancel_active();
                         st.terminate_all_jobs();
-                        let _ = st.persist_queue();
+                        if let Err(e) = st.persist_queue_with_notify(app_handle) {
+                            let _ = st.store.append_error_log(
+                                "exit",
+                                &format!("queue save failed on exit: {}", e.message),
+                            );
+                        }
                         if let Ok(mut br) = st.bridge.lock() {
                             if let Some(srv) = br.take() {
                                 srv.stop();

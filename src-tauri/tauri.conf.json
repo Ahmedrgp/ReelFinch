@@ -57,6 +57,11 @@
     "windows": {
       "webviewInstallMode": {
         "type": "skip"
+      },
+      "nsis": {
+        "installerHooks": "nsis/hooks.nsh",
+        "installMode": "currentUser",
+        "displayLanguageSelector": false
       }
     }
   },

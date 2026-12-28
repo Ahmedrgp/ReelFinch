@@ -58,6 +58,7 @@ pub struct AppStore {
     data_dir: PathBuf,
     pub settings_path: PathBuf,
     pub queue_path: PathBuf,
+    pub queue_recovery_path: PathBuf,
     pub history_path: PathBuf,
     pub archive_path: PathBuf,
     pub error_log_path: PathBuf,
@@ -82,6 +83,7 @@ impl AppStore {
         Ok(Self {
             settings_path: dir.join("settings.json"),
             queue_path: dir.join("queue.json"),
+            queue_recovery_path: dir.join("queue.recovery.json"),
             history_path: dir.join("history.json"),
             archive_path: dir.join("archive.txt"),
             error_log_path: dir.join("error.log"),
@@ -203,6 +205,8 @@ impl AppStore {
             number_playlist_files: p.number_playlist_files,
             minimize_to_tray: p.minimize_to_tray,
             start_with_windows: p.start_with_windows,
+            auto_check_app_updates: p.auto_check_app_updates,
+            skip_update_download_on_metered: p.skip_update_download_on_metered,
         }
     }
 
@@ -345,6 +349,12 @@ impl AppStore {
         if let Some(v) = patch.start_with_windows {
             current.start_with_windows = v;
         }
+        if let Some(v) = patch.auto_check_app_updates {
+            current.auto_check_app_updates = v;
+        }
+        if let Some(v) = patch.skip_update_download_on_metered {
+            current.skip_update_download_on_metered = v;
+        }
         let fallback_dir = default_download_dir();
         normalize_persisted_settings(&mut current, &fallback_dir);
         let mut to_write = current.clone();
@@ -365,39 +375,72 @@ impl AppStore {
             .io_lock
             .lock()
             .map_err(|_| AppError::internal("store lock poisoned"))?;
-        if !self.queue_path.is_file() {
-            return Ok((1, Vec::new()));
-        }
-        let raw = fs::read_to_string(&self.queue_path)
-            .map_err(|e| AppError::io(format!("read queue failed: {e}")))?;
-        match serde_json::from_str::<PersistedQueue>(&raw) {
-            Ok(mut pq) => {
-                let mut max_id = pq.next_task_id.max(1);
-                let valid_ids: HashSet<u64> = pq.tasks.iter().map(|t| t.task_id).collect();
-                for task in &mut pq.tasks {
-                    max_id = max_id.max(task.task_id.saturating_add(1));
-                    if let Some(pid) = task.parent_task_id {
-                        if !valid_ids.contains(&pid) || pid == task.task_id {
-                            task.parent_task_id = None;
+        let (mut max_id, mut tasks) = if !self.queue_path.is_file() {
+            (1u64, Vec::new())
+        } else {
+            let raw = fs::read_to_string(&self.queue_path)
+                .map_err(|e| AppError::io(format!("read queue failed: {e}")))?;
+            match serde_json::from_str::<PersistedQueue>(&raw) {
+                Ok(pq) => (pq.next_task_id.max(1), pq.tasks),
+                Err(_) => {
+                    backup_corrupt(&self.queue_path);
+                    let _ = self.append_error_log_unlocked(
+                        "store",
+                        "queue.json was corrupt; backed up and started with empty queue",
+                    );
+                    (1u64, Vec::new())
+                }
+            }
+        };
+
+        // Merge any emergency recovery snapshot saved when a prior queue.json write failed,
+        // without duplicating existing tasks (matched by task_id or attempt_id).
+        if self.queue_recovery_path.is_file() {
+            if let Ok(rec_raw) = fs::read_to_string(&self.queue_recovery_path) {
+                if let Ok(rec_pq) = serde_json::from_str::<PersistedQueue>(&rec_raw) {
+                    max_id = max_id.max(rec_pq.next_task_id);
+                    let mut existing_ids: HashSet<u64> = tasks.iter().map(|t| t.task_id).collect();
+                    let mut existing_attempts: HashSet<String> =
+                        tasks.iter().map(|t| t.attempt_id.clone()).collect();
+                    let mut merged = 0usize;
+                    for t in rec_pq.tasks {
+                        if !existing_ids.contains(&t.task_id)
+                            && !existing_attempts.contains(&t.attempt_id)
+                        {
+                            existing_ids.insert(t.task_id);
+                            existing_attempts.insert(t.attempt_id.clone());
+                            tasks.push(t);
+                            merged += 1;
                         }
                     }
-                    if task.status.is_queued_or_active() && !task.is_parent {
-                        task.status = crate::models::TaskStatus::Paused;
-                        task.speed_bps = None;
-                        task.eta_secs = None;
+                    if merged > 0 {
+                        let _ = self.append_error_log_unlocked(
+                            "store",
+                            &format!(
+                                "Recovered {merged} task(s) from queue.recovery.json without duplication"
+                            ),
+                        );
                     }
+                    let _ = fs::remove_file(&self.queue_recovery_path);
                 }
-                Ok((max_id, pq.tasks))
-            }
-            Err(_) => {
-                backup_corrupt(&self.queue_path);
-                let _ = self.append_error_log_unlocked(
-                    "store",
-                    "queue.json was corrupt; backed up and started with empty queue",
-                );
-                Ok((1, Vec::new()))
             }
         }
+
+        let valid_ids: HashSet<u64> = tasks.iter().map(|t| t.task_id).collect();
+        for task in &mut tasks {
+            max_id = max_id.max(task.task_id.saturating_add(1));
+            if let Some(pid) = task.parent_task_id {
+                if !valid_ids.contains(&pid) || pid == task.task_id {
+                    task.parent_task_id = None;
+                }
+            }
+            if task.status.is_queued_or_active() && !task.is_parent {
+                task.status = crate::models::TaskStatus::Paused;
+                task.speed_bps = None;
+                task.eta_secs = None;
+            }
+        }
+        Ok((max_id, tasks))
     }
 
     pub fn save_queue(&self, next_task_id: u64, tasks: &[TaskRecord]) -> Result<(), AppError> {
@@ -412,7 +455,32 @@ impl AppStore {
         };
         let json = serde_json::to_string_pretty(&payload)
             .map_err(|e| AppError::internal(format!("serialize queue failed: {e}")))?;
-        atomic_write(&self.queue_path, json.as_bytes())
+        atomic_write(&self.queue_path, json.as_bytes())?;
+        // Clear any stale emergency recovery snapshot once primary queue.json commits cleanly.
+        if self.queue_recovery_path.is_file() {
+            let _ = fs::remove_file(&self.queue_recovery_path);
+        }
+        Ok(())
+    }
+
+    /// Write an emergency recovery snapshot when primary queue.json save fails (e.g., lock/ACL).
+    pub fn save_queue_recovery(
+        &self,
+        next_task_id: u64,
+        tasks: &[TaskRecord],
+    ) -> Result<(), AppError> {
+        let _guard = self
+            .io_lock
+            .lock()
+            .map_err(|_| AppError::internal("store lock poisoned"))?;
+        let payload = PersistedQueue {
+            version: QUEUE_VERSION,
+            next_task_id,
+            tasks: tasks.to_vec(),
+        };
+        let json = serde_json::to_string_pretty(&payload)
+            .map_err(|e| AppError::internal(format!("serialize queue recovery failed: {e}")))?;
+        atomic_write(&self.queue_recovery_path, json.as_bytes())
     }
 
     pub fn load_history(&self) -> Result<Vec<HistoryEntry>, AppError> {
@@ -950,6 +1018,8 @@ pub fn default_persisted_settings() -> PersistedSettings {
         number_playlist_files: true,
         minimize_to_tray: false,
         start_with_windows: false,
+        auto_check_app_updates: true,
+        skip_update_download_on_metered: true,
     }
 }
 
@@ -1066,4 +1136,62 @@ pub fn now_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{DownloadFormat, DownloadOptions, TaskStatus};
+
+    fn dummy_task(id: u64, attempt: &str) -> TaskRecord {
+        TaskRecord {
+            task_id: id,
+            attempt_id: attempt.to_string(),
+            title: format!("Task {id}"),
+            url: format!("http://127.0.0.1/v{id}.mp4"),
+            format: DownloadFormat::Mp4,
+            dest_dir: ".".to_string(),
+            status: TaskStatus::Downloading,
+            percent: 10.0,
+            downloaded_bytes: 100,
+            total_bytes: Some(1000),
+            speed_bps: None,
+            eta_secs: None,
+            filepath: None,
+            file_size_bytes: None,
+            error_detail: None,
+            parent_task_id: None,
+            is_parent: false,
+            child_summary: None,
+            use_archive: false,
+            conflict_policy: ConflictPolicy::Rename,
+            quality_override: None,
+            options: DownloadOptions::default(),
+            duplicate_key: None,
+            updated_at_ms: now_ms(),
+        }
+    }
+
+    #[test]
+    fn queue_recovery_merges_without_duplicating_and_clears_after_save() {
+        let root = std::env::temp_dir().join(format!("rf_qrec_{}", uuid::Uuid::new_v4().simple()));
+        let store = AppStore::open_at(root.clone()).unwrap();
+        let t1 = dummy_task(1, "att_1");
+        let t2 = dummy_task(2, "att_2");
+        store.save_queue(2, std::slice::from_ref(&t1)).unwrap();
+        store.save_queue_recovery(3, &[t1.clone(), t2.clone()]).unwrap();
+        assert!(store.queue_recovery_path.is_file());
+
+        let (next_id, loaded) = store.load_queue().unwrap();
+        assert_eq!(next_id, 3);
+        assert_eq!(loaded.len(), 2, "must merge t2 without duplicating t1");
+        assert!(loaded.iter().all(|t| t.status == TaskStatus::Paused));
+        assert!(!store.queue_recovery_path.exists());
+
+        store.save_queue(next_id, &loaded).unwrap();
+        let (_n2, reloaded) = store.load_queue().unwrap();
+        assert_eq!(reloaded.len(), 2);
+
+        let _ = fs::remove_dir_all(&root);
+    }
 }

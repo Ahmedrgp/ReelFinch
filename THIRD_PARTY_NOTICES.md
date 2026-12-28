@@ -39,4 +39,6 @@ Downloaded locally by `scripts/fetch_tools.ps1` with pinned SHA-256 verification
 
 ## Runtime Platform Dependency
 
-- **Microsoft Edge WebView2 Evergreen Runtime** - Proprietary Microsoft system component (not bundled).
+- **Microsoft Edge WebView2 Evergreen Runtime** - Proprietary Microsoft system component.
+  - **Windows Installer (`ReelFinch_*_x64-setup.exe`):** Bundles the verified official Microsoft Edge WebView2 Evergreen Standalone x64 Installer (`MicrosoftEdgeWebView2RuntimeInstallerX64.exe`, v1.3.329.19, SHA-256 `3676000d661ef2532b384d985c4e508862f3f7c0426a9e7c66895c28d9f0c8ac`, Microsoft Authenticode `Valid`) strictly as an offline prerequisite invoked only when a usable Evergreen runtime is missing.
+  - **Portable Lite ZIP (`ReelFinch_*_x64-portable.zip`):** Does NOT bundle or auto-install WebView2; shows a bilingual guidance-only dialog with the official Microsoft link.

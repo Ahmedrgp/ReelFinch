@@ -340,6 +340,7 @@ where
                 subscription_id: sub_snapshot.id,
                 checked_entries: 0,
                 new_enqueued: 0,
+                failed_entries: 0,
                 skipped_existing: 0,
                 error: Some(clean_err),
             });
@@ -349,6 +350,8 @@ where
     let mut seen_set: HashSet<String> = subs[idx].seen_ids.iter().cloned().collect();
     let mut new_enqueued = 0usize;
     let mut skipped_existing = 0usize;
+    let mut failed_in_poll = 0usize;
+    let mut failure_details: Vec<String> = Vec::new();
     let checked_entries = feed.entries.len();
 
     for entry in &feed.entries {
@@ -388,7 +391,11 @@ where
                     subs[idx].seen_ids.push(entry.id.clone());
                     skipped_existing += 1;
                 } else {
-                    subs[idx].last_error = Some(sanitize_sensitive_text(&e.message));
+                    failed_in_poll += 1;
+                    let clean = sanitize_sensitive_text(&e.message);
+                    if failure_details.len() < 3 {
+                        failure_details.push(format!("{}: {clean}", entry.id));
+                    }
                 }
             }
         }
@@ -400,7 +407,16 @@ where
     }
     subs[idx].last_checked_at_ms = Some(now);
     subs[idx].next_check_at_ms = Some(next_check);
-    if new_enqueued > 0 || subs[idx].last_error.is_none() {
+    if failed_in_poll > 0 {
+        let joined = failure_details.join("; ");
+        let summary = if new_enqueued > 0 {
+            format!("{failed_in_poll} failed while {new_enqueued} succeeded: {joined}")
+        } else {
+            format!("{failed_in_poll} failed: {joined}")
+        };
+        let _ = store.append_error_log("monitor", &format!("{}: {}", sub_snapshot.id, summary));
+        subs[idx].last_error = Some(summary);
+    } else {
         subs[idx].last_error = None;
     }
     store.save_subscriptions(&subs)?;
@@ -409,6 +425,7 @@ where
         subscription_id: sub_snapshot.id,
         checked_entries,
         new_enqueued,
+        failed_entries: failed_in_poll,
         skipped_existing,
         error: subs[idx].last_error.clone(),
     })
@@ -592,6 +609,72 @@ mod tests {
         // 5. Unsubscribe cleanly.
         assert!(remove_subscription(&store, &sub.id).unwrap());
         assert!(!has_enabled_subscriptions(&store));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn partial_enqueue_failure_retains_last_error_until_clean_poll() {
+        let tmp = std::env::temp_dir().join(format!("rf_mon_part_{}", uuid::Uuid::new_v4().simple()));
+        let dl = tmp.join("dl");
+        std::fs::create_dir_all(&dl).unwrap();
+        let store = AppStore::open_at(tmp.join("store")).unwrap();
+
+        let feed_base = ChannelFeed {
+            title: Some("Partial Test".to_string()),
+            entries: vec![],
+        };
+        let feed_two = ChannelFeed {
+            title: Some("Partial Test".to_string()),
+            entries: vec![
+                ChannelFeedEntry { id: "ok_1".into(), title: "OK 1".into(), url: "http://127.0.0.1/ok1.mp4".into() },
+                ChannelFeedEntry { id: "bad_2".into(), title: "Bad 2".into(), url: "http://127.0.0.1/bad2.mp4".into() },
+            ],
+        };
+        let fetcher = MockFetcher {
+            responses: Mutex::new(vec![
+                Ok(feed_base),
+                Ok(feed_two.clone()),
+                Ok(feed_two),
+            ]),
+        };
+        let sub = subscribe_channel(
+            &store,
+            &fetcher,
+            "https://example.com/@partial",
+            None,
+            30,
+            "1080",
+            DownloadFormat::Mp4,
+            &dl.to_string_lossy(),
+        )
+        .unwrap();
+
+        // Entry 1 succeeds, Entry 2 fails -> last_error MUST be retained!
+        let r_part = poll_subscription(&store, &fetcher, &sub.id, &HashSet::new(), &HashSet::new(), |_, e| {
+            if e.id == "bad_2" {
+                Err(AppError::io("disk busy for bad_2"))
+            } else {
+                Ok(10)
+            }
+        })
+        .unwrap();
+        assert_eq!(r_part.new_enqueued, 1);
+        assert_eq!(r_part.failed_entries, 1);
+        let err_msg = r_part.error.expect("partial error must be retained");
+        assert!(err_msg.contains("1 failed while 1 succeeded"), "got: {err_msg}");
+        assert!(err_msg.contains("bad_2"), "got: {err_msg}");
+        assert_eq!(
+            store.load_subscriptions().unwrap()[0].last_error.as_deref(),
+            Some(err_msg.as_str())
+        );
+
+        // Next poll succeeds cleanly for bad_2 -> last_error clears.
+        let r_clean = poll_subscription(&store, &fetcher, &sub.id, &HashSet::new(), &HashSet::new(), |_, _| Ok(11)).unwrap();
+        assert_eq!(r_clean.new_enqueued, 1);
+        assert_eq!(r_clean.failed_entries, 0);
+        assert!(r_clean.error.is_none());
+        assert!(store.load_subscriptions().unwrap()[0].last_error.is_none());
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

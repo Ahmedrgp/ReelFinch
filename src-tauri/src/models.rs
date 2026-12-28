@@ -322,6 +322,10 @@ pub struct PersistedSettings {
     pub minimize_to_tray: bool,
     #[serde(default)]
     pub start_with_windows: bool,
+    #[serde(default = "default_true")]
+    pub auto_check_app_updates: bool,
+    #[serde(default = "default_true")]
+    pub skip_update_download_on_metered: bool,
 }
 
 fn default_sponsorblock_cats() -> Vec<String> {
@@ -367,6 +371,8 @@ pub struct AppSettings {
     pub number_playlist_files: bool,
     pub minimize_to_tray: bool,
     pub start_with_windows: bool,
+    pub auto_check_app_updates: bool,
+    pub skip_update_download_on_metered: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -406,6 +412,8 @@ pub struct SettingsPatch {
     pub number_playlist_files: Option<bool>,
     pub minimize_to_tray: Option<bool>,
     pub start_with_windows: Option<bool>,
+    pub auto_check_app_updates: Option<bool>,
+    pub skip_update_download_on_metered: Option<bool>,
 }
 
 fn default_settings_version() -> u32 {
@@ -663,6 +671,8 @@ pub struct ChannelCheckResult {
     pub subscription_id: String,
     pub checked_entries: usize,
     pub new_enqueued: usize,
+    #[serde(default)]
+    pub failed_entries: usize,
     pub skipped_existing: usize,
     pub error: Option<String>,
 }

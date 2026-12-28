@@ -29,6 +29,12 @@ path = "src/bin/rf_portable_updater.rs"
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
+[features]
+default = []
+# Compile-time gate enabling test/staging updater endpoint, key, metered, and pause-barrier overrides.
+# Production release builds MUST NOT enable this feature.
+test-updater-overrides = []
+
 [dependencies]
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-updater = "2"

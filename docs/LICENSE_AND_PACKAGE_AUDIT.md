@@ -10,8 +10,9 @@ This audit is maintained independently for ReelFinch (`GPL-3.0-only`). It docume
 ## 2. Shipped Files Inventory
 
 ### A. NSIS Installer (`ReelFinch_1.0.0_x64-setup.exe`)
-Installed per-user without bundling or silently installing WebView2 (`webviewInstallMode: "skip"`):
+Installed per-user with a verified offline Microsoft Edge WebView2 Evergreen prerequisite path (invoked only if usable runtime >= 109.0.0.0 is missing):
 - `reelfinch.exe` (ReelFinch desktop host + Rust core)
+- `MicrosoftEdgeWebView2RuntimeInstallerX64.exe` (temporary offline prerequisite extracted to `$PLUGINSDIR` only when missing; v1.3.329.19, SHA-256 `3676000d661ef2532b384d985c4e508862f3f7c0426a9e7c66895c28d9f0c8ac`, Microsoft Authenticode `Valid`)
 - `LICENSE` (GPL-3.0-only full text)
 - `THIRD_PARTY_NOTICES.md`
 - `binaries/yt-dlp.exe`

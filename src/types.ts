@@ -170,6 +170,8 @@ export interface AppSettings {
   number_playlist_files: boolean;
   minimize_to_tray: boolean;
   start_with_windows: boolean;
+  auto_check_app_updates: boolean;
+  skip_update_download_on_metered: boolean;
 }
 
 export interface ThemeState {
@@ -379,6 +381,7 @@ export interface ChannelCheckResult {
   subscription_id: string;
   checked_entries: number;
   new_enqueued: number;
+  failed_entries?: number;
   skipped_existing: number;
   error: string | null;
 }
@@ -489,14 +492,37 @@ export interface RuntimeModeInfo {
   downloads_dir: string;
 }
 
+export interface AppUpdateProgress {
+  bytes_downloaded: number;
+  total_bytes: number | null;
+  percent: number;
+}
+
 export interface AppUpdateStatus {
   current_version: string;
   package_kind: "portable" | "installer";
+  arch?: string;
   status: string;
   latest_version: string | null;
   update_available: boolean;
+  artifact_size_bytes?: number | null;
+  notes?: string | null;
+  notes_ar?: string | null;
+  notes_en?: string | null;
   staged_path: string | null;
+  staged_sha256?: string | null;
+  staged_signature?: string | null;
   manifest_url: string | null;
+  download_url?: string | null;
+  progress?: AppUpdateProgress | null;
+  last_checked_at_ms?: number | null;
+  next_check_backoff_secs?: number | null;
+  consecutive_failures?: number;
+  metered_connection?: boolean;
+  active_work_deferred?: boolean;
+  deferred_version?: string | null;
+  just_updated_to?: string | null;
+  test_overrides_active?: boolean;
   last_message: string | null;
   error_code: string | null;
 }

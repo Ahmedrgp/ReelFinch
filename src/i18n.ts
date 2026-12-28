@@ -408,6 +408,32 @@ export interface LocaleStrings {
   appUpdaterStatusStaged: string;
   appUpdaterStatusError: string;
   appUpdaterMinisignHint: string;
+  appUpdaterAutoCheckLabel: string;
+  appUpdaterSkipMeteredLabel: string;
+  appUpdaterMeteredBadge: string;
+  appUpdaterDownloadBtn: string;
+  appUpdaterDeferBtn: string;
+  appUpdaterCancelDownloadBtn: string;
+  appUpdaterRetryBtn: string;
+  appUpdaterApplyRestartBtn: string;
+  appUpdaterActiveDeferral: string;
+  appUpdaterNotesLabel: string;
+  appUpdaterSizeLabel: string;
+  appUpdaterNewVersionLabel: string;
+  appUpdaterUpdatedBanner: string;
+  appUpdaterStatusDownloading: string;
+  appUpdaterStatusDeferred: string;
+  appUpdaterStatusApplying: string;
+  appUpdaterAuthenticodeNote: string;
+  previewCancelBtn: string;
+  previewRetryBtn: string;
+  previewErrorTitle: string;
+  previewErrorHint: string;
+  previewElapsedSuffix: string;
+  previewMismatchBlocked: string;
+  queueSaveErrorTitle: string;
+  queueSaveRetryBtn: string;
+  queueSaveRetriedOk: string;
 }
 
 const AR: LocaleStrings = {
@@ -816,7 +842,33 @@ const AR: LocaleStrings = {
   appUpdaterStatusUpToDate: "محدّث لأحدث إصدار",
   appUpdaterStatusStaged: "تم التحقق من توقيع Minisign وتجهيز الحزمة",
   appUpdaterStatusError: "رُفض التحديث",
-  appUpdaterMinisignHint: "يتحقق التحديث من توقيع Minisign ونوع الحزمة بصرامة (ترفض النسخة المحمولة حزم المثبت والعكس).",
+  appUpdaterMinisignHint: "يتحقق التحديث من توقيع Minisign وSHA-256 ونوع الحزمة والمعمارية بصرامة (ترفض النسخة المحمولة حزم المثبت والعكس).",
+  appUpdaterAutoCheckLabel: "فحص التحديثات تلقائيا",
+  appUpdaterSkipMeteredLabel: "تخطي التنزيل التلقائي على الشبكات المحدودة",
+  appUpdaterMeteredBadge: "اتصال محدود",
+  appUpdaterDownloadBtn: "تنزيل التحديث",
+  appUpdaterDeferBtn: "لاحقا",
+  appUpdaterCancelDownloadBtn: "إلغاء التنزيل",
+  appUpdaterRetryBtn: "إعادة المحاولة",
+  appUpdaterApplyRestartBtn: "تطبيق وإعادة التشغيل",
+  appUpdaterActiveDeferral: "التحديث جاهز. بانتظار اكتمال التنزيلات الجارية قبل إعادة التشغيل.",
+  appUpdaterNotesLabel: "ملاحظات الإصدار",
+  appUpdaterSizeLabel: "حجم الحزمة",
+  appUpdaterNewVersionLabel: "الإصدار الجديد",
+  appUpdaterUpdatedBanner: "تم التحديث بنجاح إلى الإصدار",
+  appUpdaterStatusDownloading: "جارٍ التنزيل",
+  appUpdaterStatusDeferred: "مؤجل",
+  appUpdaterStatusApplying: "جارٍ التطبيق وإعادة التشغيل",
+  appUpdaterAuthenticodeNote: "توقيع Windows Authenticode منفصل عن Minisign (NotSigned في مرشحات الإصدار المحلية).",
+  previewCancelBtn: "إلغاء المعاينة",
+  previewRetryBtn: "إعادة المحاولة",
+  previewErrorTitle: "بيانات المعاينة غير متاحة",
+  previewErrorHint: "يمكنك إعادة المحاولة أو التنزيل مباشرة دون معاينة.",
+  previewElapsedSuffix: "ث",
+  previewMismatchBlocked: "تم تجاهل خيارات الفيديو السابق بعد تغيير الرابط. أعد المعاينة للرابط الحالي.",
+  queueSaveErrorTitle: "تعذّر حفظ الطابور على القرص",
+  queueSaveRetryBtn: "إعادة محاولة الحفظ",
+  queueSaveRetriedOk: "تم حفظ الطابور بنجاح.",
 };
 
 const EN: LocaleStrings = {
@@ -1225,7 +1277,33 @@ const EN: LocaleStrings = {
   appUpdaterStatusUpToDate: "Up to date",
   appUpdaterStatusStaged: "Minisign verified and staged",
   appUpdaterStatusError: "Update rejected",
-  appUpdaterMinisignHint: "Strict Minisign verification and cross-package isolation (Portable rejects Installer updates and vice versa).",
+  appUpdaterMinisignHint: "Strict Minisign, SHA-256, architecture, and channel verification (Portable rejects Installer updates and vice versa).",
+  appUpdaterAutoCheckLabel: "Check for updates automatically",
+  appUpdaterSkipMeteredLabel: "Skip automatic downloads on metered connections",
+  appUpdaterMeteredBadge: "Metered",
+  appUpdaterDownloadBtn: "Download update",
+  appUpdaterDeferBtn: "Later",
+  appUpdaterCancelDownloadBtn: "Cancel download",
+  appUpdaterRetryBtn: "Retry",
+  appUpdaterApplyRestartBtn: "Apply & Restart",
+  appUpdaterActiveDeferral: "Update ready. Waiting for active downloads to finish before restarting.",
+  appUpdaterNotesLabel: "Release notes",
+  appUpdaterSizeLabel: "Package size",
+  appUpdaterNewVersionLabel: "New version",
+  appUpdaterUpdatedBanner: "Updated successfully to",
+  appUpdaterStatusDownloading: "Downloading",
+  appUpdaterStatusDeferred: "Deferred",
+  appUpdaterStatusApplying: "Applying & restarting",
+  appUpdaterAuthenticodeNote: "Windows Authenticode signing is separate from Minisign (NotSigned on local release candidates).",
+  previewCancelBtn: "Cancel preview",
+  previewRetryBtn: "Retry preview",
+  previewErrorTitle: "Preview metadata unavailable",
+  previewErrorHint: "You can retry or download directly without preview metadata.",
+  previewElapsedSuffix: "s",
+  previewMismatchBlocked: "Previous video options were discarded because the URL changed. Re-preview the current link.",
+  queueSaveErrorTitle: "Could not save queue to disk",
+  queueSaveRetryBtn: "Retry save",
+  queueSaveRetriedOk: "Queue saved successfully.",
 };
 
 export const LOCALES: Record<Language, LocaleStrings> = { ar: AR, en: EN };

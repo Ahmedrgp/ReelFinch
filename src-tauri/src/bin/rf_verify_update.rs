@@ -84,6 +84,49 @@ fn parse_arg(args: &[String], flag: &str) -> Option<String> {
 
 fn main() {
     let args: Vec<String> = env::args().collect();
+
+    // Standalone single-file cryptographic Minisign check (used by website pre-promotion verifier).
+    if let (Some(vf), Some(sf), Some(pkf)) = (
+        parse_arg(&args, "--verify-file"),
+        parse_arg(&args, "--sig"),
+        parse_arg(&args, "--pubkey"),
+    ) {
+        let pubkey = match fs::read_to_string(&pkf) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("Failed reading pubkey: {e}");
+                std::process::exit(2);
+            }
+        };
+        let payload = match fs::read(&vf) {
+            Ok(b) => b,
+            Err(e) => {
+                eprintln!("Failed reading file: {e}");
+                std::process::exit(2);
+            }
+        };
+        let sig = match fs::read_to_string(&sf) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("Failed reading sig: {e}");
+                std::process::exit(2);
+            }
+        };
+        match verify_update_payload(&pubkey, Some(sig.trim()), &payload) {
+            Ok(()) => {
+                println!("{{\"ok\":true,\"verified\":true}}");
+                return;
+            }
+            Err(e) => {
+                eprintln!(
+                    "{{\"ok\":false,\"error\":\"{}\"}}",
+                    e.message.replace('"', "'")
+                );
+                std::process::exit(1);
+            }
+        }
+    }
+
     let Some(pubkey_path) = parse_arg(&args, "--pubkey") else {
         eprintln!("Usage: rf_verify_update --pubkey <file> --payload <file> --valid-sig <file> --untrusted-sig <file> --prior-file <file>");
         std::process::exit(2);

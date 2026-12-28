@@ -10,7 +10,7 @@ use std::os::windows::io::FromRawHandle;
 #[cfg(windows)]
 use windows_sys::Win32::Foundation::{
     CloseHandle, GetLastError, SetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT,
-    INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
+    INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 #[cfg(windows)]
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
@@ -201,6 +201,35 @@ impl SpawnedChild {
 
     #[cfg(not(windows))]
     pub fn wait(&self) -> Result<u32, AppError> {
+        Err(AppError::process("not supported on this platform"))
+    }
+
+    #[cfg(windows)]
+    pub fn wait_timeout(&self, timeout: std::time::Duration) -> Result<Option<u32>, AppError> {
+        let ms = timeout.as_millis().min(u32::MAX as u128) as u32;
+        let wait_res = unsafe { WaitForSingleObject(self.process_handle, ms) };
+        if wait_res == WAIT_TIMEOUT {
+            return Ok(None);
+        }
+        if wait_res != WAIT_OBJECT_0 {
+            let err = unsafe { GetLastError() };
+            return Err(AppError::process(format!(
+                "WaitForSingleObject failed (win32 error {err})"
+            )));
+        }
+        let mut code: u32 = 1;
+        let ok = unsafe { GetExitCodeProcess(self.process_handle, &mut code) };
+        if ok == 0 {
+            let err = unsafe { GetLastError() };
+            return Err(AppError::process(format!(
+                "GetExitCodeProcess failed (win32 error {err})"
+            )));
+        }
+        Ok(Some(code))
+    }
+
+    #[cfg(not(windows))]
+    pub fn wait_timeout(&self, _timeout: std::time::Duration) -> Result<Option<u32>, AppError> {
         Err(AppError::process("not supported on this platform"))
     }
 }

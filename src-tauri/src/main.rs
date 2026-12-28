@@ -10,6 +10,12 @@ fn main() {
     if let Some(pctx) = reelfinch_lib::portable::resolve_portable_context() {
         match reelfinch_lib::portable::check_portable_dir_writable(&pctx.exe_dir) {
             Ok(verified_ctx) => {
+                // Recover any interrupted portable update transaction BEFORE launching UI.
+                if let Err(e) =
+                    reelfinch_lib::app_updater::recover_interrupted_portable_tx(&verified_ctx.exe_dir)
+                {
+                    eprintln!("[PORTABLE_RECOVERY_WARN] {}", e.message);
+                }
                 reelfinch_lib::portable::apply_portable_webview2_env(&verified_ctx);
             }
             Err(_) => {

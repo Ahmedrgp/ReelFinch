@@ -124,6 +124,23 @@ function formatDuration(secs: number | null, fallback: string): string {
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
+function normalizePreviewUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  try {
+    const parsed = new URL(trimmed);
+    parsed.hash = "";
+    parsed.protocol = parsed.protocol.toLowerCase();
+    parsed.hostname = parsed.hostname.toLowerCase();
+    if (parsed.pathname === "/" && !parsed.search) {
+      return `${parsed.protocol}//${parsed.host}/`;
+    }
+    return parsed.toString();
+  } catch {
+    return trimmed;
+  }
+}
+
 function folderBaseName(p: string): string {
   const clean = p.replace(/[\\/]+$/, "");
   const idx = Math.max(clean.lastIndexOf("\\"), clean.lastIndexOf("/"));
@@ -199,8 +216,13 @@ export default function App() {
   const [selectedQuality, setSelectedQuality] = useState("1080");
   const [playlistScope, setPlaylistScope] = useState<"single" | "playlist">("single");
   const [preview, setPreview] = useState<MediaPreview | null>(null);
+  const [previewBoundUrl, setPreviewBoundUrl] = useState("");
   const [probing, setProbing] = useState(false);
+  const [probeElapsedSecs, setProbeElapsedSecs] = useState(0);
   const [probeError, setProbeError] = useState<string | null>(null);
+  const probeGenRef = useRef(0);
+  const probeBoundUrlRef = useRef("");
+  const probeStartedAtRef = useRef<number | null>(null);
   const [toolTab, setToolTab] = useState<MediaToolTab>("none");
   const [conflictPolicy, setConflictPolicy] = useState<ConflictPolicy>("rename");
   const [useArchive, setUseArchive] = useState(false);
@@ -287,6 +309,10 @@ export default function App() {
   const [runtimeMode, setRuntimeMode] = useState<RuntimeModeInfo | null>(null);
   const [appUpdate, setAppUpdate] = useState<AppUpdateStatus | null>(null);
   const [appUpdateBusy, setAppUpdateBusy] = useState(false);
+  const [autoCheckUpdatesDraft, setAutoCheckUpdatesDraft] = useState(true);
+  const [skipMeteredUpdatesDraft, setSkipMeteredUpdatesDraft] = useState(true);
+  const [queueSaveError, setQueueSaveError] = useState<string | null>(null);
+  const [retryingQueueSave, setRetryingQueueSave] = useState(false);
 
   // Toasts (pause on hover/focus)
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -363,6 +389,8 @@ export default function App() {
     setCreateSubfolderDraft(st.create_playlist_subfolder);
     setNumberFilesDraft(st.number_playlist_files);
     setMinimizeToTrayDraft(st.minimize_to_tray);
+    setAutoCheckUpdatesDraft(st.auto_check_app_updates ?? true);
+    setSkipMeteredUpdatesDraft(st.skip_update_download_on_metered ?? true);
   }, []);
 
   const refreshAutomation = useCallback(async () => {
@@ -420,7 +448,7 @@ export default function App() {
     let mounted = true;
     void (async () => {
       try {
-        const [st, ts, qSnap, arc, canRb, subs, schs, missed, winInt, brStat, pwrCd, handoffs, rtMode, appUpd] = await Promise.all([
+        const [st, ts, qSnap, arc, canRb, subs, schs, missed, winInt, brStat, pwrCd, handoffs, rtMode, appUpd, qSaveErr] = await Promise.all([
           invoke<AppSettings>("get_settings"),
           invoke<ThemeState>("get_theme_state"),
           invoke<QueueSnapshot>("get_queue_snapshot"),
@@ -435,6 +463,7 @@ export default function App() {
           invoke<InboundHandoffEvent[]>("take_pending_handoffs"),
           invoke<RuntimeModeInfo>("get_runtime_mode"),
           invoke<AppUpdateStatus>("get_app_update_status"),
+          invoke<string | null>("get_queue_save_error").catch(() => null),
         ]);
         if (!mounted) return;
         applySettings(st);
@@ -449,6 +478,7 @@ export default function App() {
         setBridgeStatus(brStat);
         setRuntimeMode(rtMode);
         setAppUpdate(appUpd);
+        setQueueSaveError(qSaveErr);
         if (pwrCd && pwrCd.active) setPowerCountdown(pwrCd);
         if (handoffs.length > 0) {
           const last = handoffs[handoffs.length - 1];
@@ -494,12 +524,42 @@ export default function App() {
     void listen<EngineUpdateState>("rf-engine-update-changed", (ev) => {
       setEngineUpdate(ev.payload);
     }).then((fn) => unsubs.push(fn));
+    void listen<AppUpdateStatus>("rf-app-update-changed", (ev) => {
+      setAppUpdate(ev.payload);
+    }).then((fn) => unsubs.push(fn));
+    void listen<{ ok: boolean; detail: string | null }>("rf-queue-save-error", (ev) => {
+      setQueueSaveError(ev.payload.ok ? null : (ev.payload.detail ?? "Queue save failed"));
+    }).then((fn) => unsubs.push(fn));
     void listen<InboundHandoffEvent>("rf-inbound-handoff", (ev) => {
       const p = ev.payload;
       if (p.kind === "batch_file" && p.urls.length > 0) {
+        probeGenRef.current += 1;
+        probeBoundUrlRef.current = "";
+        void invoke("cancel_media_probe").catch(() => {});
+        setPreview(null);
+        setPreviewBoundUrl("");
+        setProbeError(null);
+        setProbing(false);
+        setSelectedChapterIds([]);
+        setTrimStartText("");
+        setTrimEndText("");
+        setAudioFormatId("");
+        setPlaylistScope("single");
         setUrlInput(p.urls.join("\n"));
         setView("download");
       } else if (p.url) {
+        probeGenRef.current += 1;
+        probeBoundUrlRef.current = normalizePreviewUrl(p.url);
+        void invoke("cancel_media_probe").catch(() => {});
+        setPreview(null);
+        setPreviewBoundUrl("");
+        setProbeError(null);
+        setProbing(false);
+        setSelectedChapterIds([]);
+        setTrimStartText("");
+        setTrimEndText("");
+        setAudioFormatId("");
+        setPlaylistScope("single");
         setUrlInput(p.url);
         if (p.mode === "audio" || p.mode === "mp3") setFormat("mp3");
         if (p.quality) setSelectedQuality(p.quality);
@@ -575,12 +635,79 @@ export default function App() {
     [urlInput]
   );
   const isBatchInput = parsedUrls.length > 1;
+  const normalizedActiveUrl = useMemo(
+    () => (parsedUrls.length === 1 ? normalizePreviewUrl(parsedUrls[0]) : ""),
+    [parsedUrls]
+  );
+
+  // Immediately invalidate and clear preview-bound media state whenever the normalized URL changes,
+  // while preserving saved global preferences (quality, format, destDir, conflictPolicy, theme, lang).
+  const resetPreviewBinding = useCallback((nextNormalizedUrl: string) => {
+    probeGenRef.current += 1;
+    probeBoundUrlRef.current = nextNormalizedUrl;
+    probeStartedAtRef.current = null;
+    void invoke("cancel_media_probe").catch(() => {});
+    setPreview(null);
+    setPreviewBoundUrl("");
+    setProbeError(null);
+    setProbing(false);
+    setProbeElapsedSecs(0);
+    setSelectedChapterIds([]);
+    setTrimStartText("");
+    setTrimEndText("");
+    setAudioFormatId("");
+    setPlaylistScope("single");
+  }, []);
+
+  const updateUrlInput = useCallback(
+    (nextRaw: string) => {
+      const lines = nextRaw
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter((l) => l.length > 0);
+      const nextNorm = lines.length === 1 ? normalizePreviewUrl(lines[0]) : "";
+      if (nextNorm !== probeBoundUrlRef.current) {
+        resetPreviewBinding(nextNorm);
+      }
+      setUrlInput(nextRaw);
+    },
+    [resetPreviewBinding]
+  );
+
+  // Safety net: clear stale preview if urlInput changed from any indirect source.
+  useEffect(() => {
+    if (normalizedActiveUrl !== probeBoundUrlRef.current) {
+      resetPreviewBinding(normalizedActiveUrl);
+    }
+  }, [normalizedActiveUrl, resetPreviewBinding]);
+
+  // Live elapsed counter while probing
+  useEffect(() => {
+    if (!probing) return undefined;
+    const t0 = probeStartedAtRef.current ?? Date.now();
+    const timer = window.setInterval(() => {
+      setProbeElapsedSecs(Math.max(0, (Date.now() - t0) / 1000));
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [probing]);
+
+  const handleCancelProbe = useCallback(() => {
+    probeGenRef.current += 1;
+    probeStartedAtRef.current = null;
+    void invoke("cancel_media_probe").catch(() => {});
+    setProbing(false);
+    setProbeElapsedSecs(0);
+  }, []);
 
   const handleInspectUrl = useCallback(
     async (explicitUrl?: string) => {
       const target = (explicitUrl ?? parsedUrls[0] ?? "").trim();
-      if (!target || isBatchInput) return;
-      setProbeError(null);
+      if (!target || (!explicitUrl && isBatchInput)) return;
+      const norm = normalizePreviewUrl(target);
+      resetPreviewBinding(norm);
+      const myGen = probeGenRef.current;
+      probeStartedAtRef.current = Date.now();
+      setProbeElapsedSecs(0);
       setProbing(true);
       try {
         const res = await invoke<MediaPreview>("probe_media_url", {
@@ -589,7 +716,12 @@ export default function App() {
           preferredAudioLang: settings?.preferred_audio_lang ?? "",
           preferredSubLangs: settings?.preferred_sub_langs ?? "",
         });
+        // Discard stale/superseded responses unconditionally.
+        if (myGen !== probeGenRef.current || norm !== probeBoundUrlRef.current) {
+          return;
+        }
         setPreview(res);
+        setPreviewBoundUrl(norm);
         setSelectedChapterIds([]);
         setTrimStartText("");
         setTrimEndText("");
@@ -600,7 +732,6 @@ export default function App() {
         } else if (res.effective_quality) {
           setSelectedQuality(res.effective_quality);
         }
-        // Auto-select matching preferred audio track when present
         const wantAud = (settings?.preferred_audio_lang ?? "").trim().toLowerCase();
         if (wantAud) {
           const hit = res.audio_tracks.find(
@@ -609,27 +740,39 @@ export default function App() {
           if (hit) setAudioFormatId(hit.format_id);
         }
       } catch (err) {
-        const msg = extractError(err);
-        if (!msg.toLowerCase().includes("superseded")) {
-          setProbeError(msg);
-          setPreview(null);
+        if (myGen !== probeGenRef.current || norm !== probeBoundUrlRef.current) {
+          return;
         }
+        const payload = err && typeof err === "object" ? (err as AppErrorPayload) : null;
+        const msg = extractError(err);
+        if (payload?.code === "probe_cancelled" || msg.toLowerCase().includes("superseded")) {
+          return;
+        }
+        setProbeError(msg);
+        setPreview(null);
+        setPreviewBoundUrl("");
       } finally {
-        setProbing(false);
+        if (myGen === probeGenRef.current) {
+          probeStartedAtRef.current = null;
+          setProbing(false);
+        }
       }
     },
-    [format, isBatchInput, parsedUrls, selectedQuality, settings?.preferred_audio_lang, settings?.preferred_sub_langs]
+    [
+      format,
+      isBatchInput,
+      parsedUrls,
+      resetPreviewBinding,
+      selectedQuality,
+      settings?.preferred_audio_lang,
+      settings?.preferred_sub_langs,
+    ]
   );
 
-  // Cancel stale probe when input clears or switches to batch
-  useEffect(() => {
-    if (parsedUrls.length !== 1) {
-      void invoke("cancel_media_probe").catch(() => {});
-      setPreview(null);
-      setProbeError(null);
-      setProbing(false);
-    }
-  }, [parsedUrls.length]);
+  const previewMatchesCurrent = Boolean(
+    preview && normalizedActiveUrl && previewBoundUrl === normalizedActiveUrl
+  );
+  const activePreview = previewMatchesCurrent ? preview : null;
 
   const buildCurrentOptions = useCallback((): DownloadOptions => {
     const startSecs = trimStartText.trim() ? parseHms(trimStartText) : null;
@@ -638,11 +781,12 @@ export default function App() {
       .split(",")
       .map((x) => x.trim().toLowerCase())
       .filter(Boolean);
-    const chosenAud = audioFormatId.trim()
-      ? preview?.audio_tracks.find((t) => t.format_id === audioFormatId)
+    const safeAudioId = previewMatchesCurrent ? audioFormatId.trim() : "";
+    const chosenAud = safeAudioId
+      ? activePreview?.audio_tracks.find((t) => t.format_id === safeAudioId)
       : undefined;
     return {
-      audio_format_id: audioFormatId.trim() || null,
+      audio_format_id: safeAudioId || null,
       audio_lang: chosenAud?.language ?? (settings?.preferred_audio_lang || null),
       subs_mode: subsMode,
       subs_langs: parsedSubs,
@@ -656,11 +800,12 @@ export default function App() {
       embed_thumbnail: embedThumbnail,
     };
   }, [
+    activePreview?.audio_tracks,
     audioFormatId,
     embedChapters,
     embedMetadata,
     embedThumbnail,
-    preview?.audio_tracks,
+    previewMatchesCurrent,
     settings?.preferred_audio_lang,
     sponsorCats,
     sponsorMode,
@@ -702,15 +847,15 @@ export default function App() {
       const st = parseHms(trimStartText);
       const en = parseHms(trimEndText);
       if (
-        preview?.is_live ||
+        activePreview?.is_live ||
         st === null ||
         en === null ||
         st < 0 ||
         st >= en ||
-        (preview?.duration_secs && en > preview.duration_secs + 0.5)
+        (activePreview?.duration_secs && en > activePreview.duration_secs + 0.5)
       ) {
         setToolTab("trim");
-        pushToast("err", preview?.is_live ? s.trimLiveDisabled : s.trimInvalidRange);
+        pushToast("err", activePreview?.is_live ? s.trimLiveDisabled : s.trimInvalidRange);
         return;
       }
     }
@@ -721,7 +866,7 @@ export default function App() {
       const qualOverride = format === "mp4" ? selectedQuality : null;
       const opts = buildCurrentOptions();
       if (parsedUrls.length === 1) {
-        if (preview?.is_video_in_playlist && playlistScope === "playlist") {
+        if (activePreview?.is_video_in_playlist && playlistScope === "playlist") {
           await handleOpenPlaylistPicker(parsedUrls[0]);
           setBusyEnqueue(false);
           return;
@@ -750,12 +895,8 @@ export default function App() {
       }
       const updated = await invoke<AppSettings>("record_recent_folder", { dir: effDir });
       applySettings(updated);
+      resetPreviewBinding("");
       setUrlInput("");
-      setPreview(null);
-      setProbeError(null);
-      setTrimStartText("");
-      setTrimEndText("");
-      setSelectedChapterIds([]);
       setToolTab("none");
       setDuplicatePrompt(null);
       setView("queue");
@@ -775,6 +916,7 @@ export default function App() {
       setBusyEnqueue(false);
     }
   }, [
+    activePreview,
     applySettings,
     buildCurrentOptions,
     conflictPolicy,
@@ -783,8 +925,8 @@ export default function App() {
     handleOpenPlaylistPicker,
     parsedUrls,
     playlistScope,
-    preview,
     pushToast,
+    resetPreviewBinding,
     s.batchGroupLabel,
     s.trimInvalidRange,
     s.trimLiveDisabled,
@@ -796,7 +938,11 @@ export default function App() {
 
   const handleEnqueueChapters = useCallback(
     async (chosen: ChapterInfo[]) => {
-      if (!preview || chosen.length === 0) return;
+      if (!activePreview || chosen.length === 0) return;
+      if (normalizePreviewUrl(activePreview.url) !== normalizedActiveUrl) {
+        pushToast("err", s.previewMismatchBlocked);
+        return;
+      }
       setBusyEnqueue(true);
       try {
         const effDir = destDir.trim();
@@ -804,21 +950,20 @@ export default function App() {
         opts.trim_start_secs = null;
         opts.trim_end_secs = null;
         await invoke<TaskRecord>("enqueue_chapters", {
-          url: preview.url,
-          title: preview.title,
+          url: parsedUrls[0],
+          title: activePreview.title,
           format,
           destDir: effDir,
           chapters: chosen,
-          totalChapters: preview.chapters.length,
+          totalChapters: activePreview.chapters.length,
           conflictPolicy,
           qualityOverride: format === "mp4" ? selectedQuality : null,
           options: opts,
         });
         const updated = await invoke<AppSettings>("record_recent_folder", { dir: effDir });
         applySettings(updated);
-        setSelectedChapterIds([]);
+        resetPreviewBinding("");
         setUrlInput("");
-        setPreview(null);
         setView("queue");
       } catch (err) {
         pushToast("err", extractError(err));
@@ -826,7 +971,20 @@ export default function App() {
         setBusyEnqueue(false);
       }
     },
-    [applySettings, buildCurrentOptions, conflictPolicy, destDir, format, preview, pushToast, selectedQuality]
+    [
+      activePreview,
+      applySettings,
+      buildCurrentOptions,
+      conflictPolicy,
+      destDir,
+      format,
+      normalizedActiveUrl,
+      parsedUrls,
+      pushToast,
+      resetPreviewBinding,
+      s.previewMismatchBlocked,
+      selectedQuality,
+    ]
   );
 
   // Global keyboard shortcuts (Ctrl+1..6, Ctrl+L, Ctrl+Enter, Escape)
@@ -936,6 +1094,8 @@ export default function App() {
         create_playlist_subfolder: createSubfolderDraft,
         number_playlist_files: numberFilesDraft,
         minimize_to_tray: minimizeToTrayDraft,
+        auto_check_app_updates: autoCheckUpdatesDraft,
+        skip_update_download_on_metered: skipMeteredUpdatesDraft,
       };
       if (proxyDraft.trim()) patch.proxy_url = proxyDraft.trim();
       const st = await invoke<AppSettings>("update_settings", { patch });
@@ -1052,6 +1212,9 @@ export default function App() {
                 {key === "queue" && sum.active + sum.queued > 0 && (
                   <span className="nav-badge">{sum.active + sum.queued}</span>
                 )}
+                {key === "settings" && appUpdate?.update_available && (
+                  <span className="nav-badge" id="nav-update-badge" aria-label={s.appUpdaterStatusAvailable}>1</span>
+                )}
               </button>
             ))}
           </nav>
@@ -1124,6 +1287,42 @@ export default function App() {
       </aside>
 
       <main className="main-area">
+        {/* Persistent Queue Save Error Warning Banner (never swallow save failures) */}
+        {queueSaveError && (
+          <div className="notice warn" id="queue-save-error-banner" role="alert" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+              <IconAlert />
+              <span>
+                <strong>{s.queueSaveErrorTitle}:</strong>{" "}
+                <bdi dir="auto">{queueSaveError}</bdi>
+              </span>
+            </span>
+            <button
+              type="button"
+              id="btn-retry-queue-save"
+              className="btn btn-warning"
+              disabled={retryingQueueSave}
+              onClick={() => {
+                setRetryingQueueSave(true);
+                void invoke("retry_save_queue")
+                  .then(() => {
+                    setQueueSaveError(null);
+                    pushToast("ok", s.queueSaveRetriedOk);
+                  })
+                  .catch((err) => {
+                    const msg = extractError(err);
+                    setQueueSaveError(msg);
+                    pushToast("err", msg);
+                  })
+                  .finally(() => setRetryingQueueSave(false));
+              }}
+            >
+              <IconRefresh size={15} />
+              <span>{s.queueSaveRetryBtn}</span>
+            </button>
+          </div>
+        )}
+
         {/* Global Missed Schedules quick-jump banner when missed items exist after explicit Full Exit */}
         {missedSchedules.length > 0 && view !== "automation" && (
           <div className="notice warn" id="global-missed-banner" style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
@@ -1164,10 +1363,12 @@ export default function App() {
                     ref={urlInputRef}
                     className="mono"
                     value={urlInput}
-                    onChange={(e) => setUrlInput(e.target.value)}
+                    onChange={(e) => updateUrlInput(e.target.value)}
                     onPaste={(e) => {
                       const pasted = e.clipboardData.getData("text").trim();
                       if (pasted && !pasted.includes("\n") && /^https?:\/\//i.test(pasted)) {
+                        const norm = normalizePreviewUrl(pasted);
+                        resetPreviewBinding(norm);
                         window.setTimeout(() => void handleInspectUrl(pasted), 60);
                       }
                     }}
@@ -1209,6 +1410,23 @@ export default function App() {
                 <div className="preview-card" id="preview-skeleton" aria-busy="true" aria-label={s.previewLoading}>
                   <div className="preview-thumb skeleton-block" />
                   <div className="preview-meta">
+                    <div className="meta-row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13, fontWeight: 600 }}>
+                        <span>{s.previewLoading}</span>
+                        <span className="mono num" id="preview-elapsed" style={{ color: "var(--text-secondary)" }}>
+                          {probeElapsedSecs.toFixed(1)}{s.previewElapsedSuffix}
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        id="btn-cancel-probe"
+                        className="btn"
+                        onClick={handleCancelProbe}
+                      >
+                        <IconStop size={14} />
+                        <span>{s.previewCancelBtn}</span>
+                      </button>
+                    </div>
                     <div className="skeleton-block" style={{ height: 20, width: "75%" }} />
                     <div className="skeleton-block" style={{ height: 14, width: "45%" }} />
                     <div className="skeleton-block" style={{ height: 32, width: "60%" }} />
@@ -1220,54 +1438,69 @@ export default function App() {
                     <FinchError size={120} />
                   </div>
                   <div className="preview-meta">
-                    <div className="notice err">
-                      <IconAlert />
-                      <span>{probeError}</span>
+                    <div className="notice warn" style={{ flexDirection: "column", alignItems: "flex-start", gap: 6 }}>
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 8, fontWeight: 700 }}>
+                        <IconAlert />
+                        <span>{s.previewErrorTitle}</span>
+                      </span>
+                      <span style={{ fontSize: 13 }}>{s.previewErrorHint}</span>
+                      <span className="mono" style={{ fontSize: 12, opacity: 0.85 }}><bdi dir="auto">{probeError}</bdi></span>
+                    </div>
+                    <div className="actions-row">
+                      <button
+                        type="button"
+                        id="btn-retry-probe"
+                        className="btn"
+                        onClick={() => void handleInspectUrl()}
+                      >
+                        <IconRefresh size={15} />
+                        <span>{s.previewRetryBtn}</span>
+                      </button>
                     </div>
                   </div>
                 </div>
-              ) : preview ? (
+              ) : activePreview ? (
                 <div className="preview-card" id="preview-card">
                   <div className="preview-thumb">
-                    {preview.thumbnail_url ? (
-                      <img src={preview.thumbnail_url} alt={preview.title} />
+                    {activePreview.thumbnail_url ? (
+                      <img src={activePreview.thumbnail_url} alt={activePreview.title} />
                     ) : (
                       <FinchPreview size={128} />
                     )}
                   </div>
                   <div className="preview-meta">
-                    <h2 className="preview-title">{renderFilename(preview.title)}</h2>
+                    <h2 className="preview-title">{renderFilename(activePreview.title)}</h2>
                     <div className="meta-row">
-                      {preview.uploader && <span>{preview.uploader}</span>}
+                      {activePreview.uploader && <span>{activePreview.uploader}</span>}
                       <span className="num">
                         <IconClock size={13} style={{ verticalAlign: "-2px", marginInlineEnd: 4 }} />
-                        {formatDuration(preview.duration_secs, s.previewUnknownDuration)}
+                        {formatDuration(activePreview.duration_secs, s.previewUnknownDuration)}
                       </span>
-                      {preview.is_live && (
+                      {activePreview.is_live && (
                         <span className="badge error">{s.previewLiveBadge}</span>
                       )}
-                      {preview.is_playlist && preview.playlist_count !== null && (
-                        <span className="badge queued num">{preview.playlist_count} {s.previewItemsLabel}</span>
+                      {activePreview.is_playlist && activePreview.playlist_count !== null && (
+                        <span className="badge queued num">{activePreview.playlist_count} {s.previewItemsLabel}</span>
                       )}
                       {settings?.smart_download_enabled && (
                         <span className="badge present">{s.smartPresetActiveLabel}</span>
                       )}
                     </div>
-                    {(preview.is_playlist || preview.is_video_in_playlist) && (
+                    {(activePreview.is_playlist || activePreview.is_video_in_playlist) && (
                       <div className="actions-row">
                         <button
                           type="button"
                           id="btn-open-playlist-picker"
                           className="chip-btn"
                           disabled={loadingPlaylist}
-                          onClick={() => void handleOpenPlaylistPicker(preview.url)}
+                          onClick={() => void handleOpenPlaylistPicker(activePreview.url)}
                         >
                           <IconChapters size={14} />
                           <span>{s.btnOpenPlaylistPicker}</span>
                         </button>
                       </div>
                     )}
-                    {preview.is_video_in_playlist && (
+                    {activePreview.is_video_in_playlist && (
                       <div className="stack-sm">
                         <span className="hint" style={{ fontSize: 12, color: "var(--text-secondary)" }}>
                           {s.previewPlaylistChoice}
@@ -1292,28 +1525,28 @@ export default function App() {
                         </div>
                       </div>
                     )}
-                    {!preview.preferred_quality_available && preview.fallback_notice && (
+                    {!activePreview.preferred_quality_available && activePreview.fallback_notice && (
                       <div className="notice warn notice-compact" id="quality-fallback-notice">
                         <IconAlert size={14} />
                         <span>
-                          {s.previewFallbackPrefix} <strong className="mono">{preview.effective_quality}p</strong>
+                          {s.previewFallbackPrefix} <strong className="mono">{activePreview.effective_quality}p</strong>
                         </span>
                       </div>
                     )}
-                    {!preview.preferred_audio_available && preview.preferred_audio_fallback_notice && (
+                    {!activePreview.preferred_audio_available && activePreview.preferred_audio_fallback_notice && (
                       <div className="notice warn notice-compact" id="preview-audio-fallback">
                         <IconAlert size={14} />
                         <span>{s.previewAudioFallbackPrefix}</span>
                       </div>
                     )}
-                    {preview.preferred_subs_missing.length > 0 && (
+                    {activePreview.preferred_subs_missing.length > 0 && (
                       <div className="notice warn notice-compact" id="preview-subs-missing">
                         <IconAlert size={14} />
-                        <span>{s.previewSubsMissingPrefix} <strong className="mono">{preview.preferred_subs_missing.join(", ")}</strong></span>
+                        <span>{s.previewSubsMissingPrefix} <strong className="mono">{activePreview.preferred_subs_missing.join(", ")}</strong></span>
                       </div>
                     )}
                     <div className="qual-chips" role="group" aria-label={s.previewQualitiesLabel}>
-                      {preview.available_qualities.map((q) => {
+                      {activePreview.available_qualities.map((q) => {
                         const isSelected = (q.is_audio_only && format === "mp3") || (!q.is_audio_only && format === "mp4" && selectedQuality === q.id);
                         return (
                           <button
@@ -1454,7 +1687,7 @@ export default function App() {
               {/* RF04 Contextual Media Tools (Trim, Chapters, Audio/Subs, Advanced + SponsorBlock + Metadata) */}
               <MediaTools
                 s={s}
-                preview={preview}
+                preview={activePreview}
                 activeTab={toolTab}
                 onTabChange={setToolTab}
                 trimEnabled={Boolean(trimStartText.trim() && trimEndText.trim())}
@@ -1473,7 +1706,7 @@ export default function App() {
                   )
                 }
                 onSelectAllChapters={() =>
-                  setSelectedChapterIds((preview?.chapters ?? []).map((c) => c.index))
+                  setSelectedChapterIds((activePreview?.chapters ?? []).map((c) => c.index))
                 }
                 onClearChapters={() => setSelectedChapterIds([])}
                 onEnqueueChapters={(chList) => void handleEnqueueChapters(chList)}
@@ -1518,6 +1751,8 @@ export default function App() {
             s={s}
             lang={lang}
             onPreviewResult={(u) => {
+              const norm = normalizePreviewUrl(u);
+              resetPreviewBinding(norm);
               setUrlInput(u);
               setView("download");
               window.setTimeout(() => void handleInspectUrl(u), 80);
@@ -2399,31 +2634,58 @@ export default function App() {
                   <IconShield />
                   <span>{s.appUpdaterTitle}</span>
                 </h2>
-                <span
-                  id="app-update-status-badge"
-                  className={`badge ${
-                    appUpdate?.status === "up_to_date" || appUpdate?.status === "verified_staged"
-                      ? "finished"
-                      : appUpdate?.status === "available" || appUpdate?.status === "unconfigured"
-                      ? "paused"
+                <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                  {appUpdate?.metered_connection && (
+                    <span className="badge paused" id="app-update-metered-badge">
+                      {s.appUpdaterMeteredBadge}
+                    </span>
+                  )}
+                  <span
+                    id="app-update-status-badge"
+                    className={`badge ${
+                      appUpdate?.status === "up_to_date" || appUpdate?.status === "verified_staged"
+                        ? "finished"
+                        : appUpdate?.status === "available" ||
+                          appUpdate?.status === "unconfigured" ||
+                          appUpdate?.status === "deferred" ||
+                          appUpdate?.status === "downloading" ||
+                          appUpdate?.status === "applying"
+                        ? "paused"
+                        : appUpdate?.status === "error"
+                        ? "error"
+                        : ""
+                    }`}
+                  >
+                    {appUpdate?.status === "unconfigured"
+                      ? s.appUpdaterStatusUnconfigured
+                      : appUpdate?.status === "available"
+                      ? s.appUpdaterStatusAvailable
+                      : appUpdate?.status === "up_to_date"
+                      ? s.appUpdaterStatusUpToDate
+                      : appUpdate?.status === "verified_staged"
+                      ? s.appUpdaterStatusStaged
+                      : appUpdate?.status === "downloading"
+                      ? s.appUpdaterStatusDownloading
+                      : appUpdate?.status === "deferred"
+                      ? s.appUpdaterStatusDeferred
+                      : appUpdate?.status === "applying"
+                      ? s.appUpdaterStatusApplying
                       : appUpdate?.status === "error"
-                      ? "error"
-                      : ""
-                  }`}
-                >
-                  {appUpdate?.status === "unconfigured"
-                    ? s.appUpdaterStatusUnconfigured
-                    : appUpdate?.status === "available"
-                    ? s.appUpdaterStatusAvailable
-                    : appUpdate?.status === "up_to_date"
-                    ? s.appUpdaterStatusUpToDate
-                    : appUpdate?.status === "verified_staged"
-                    ? s.appUpdaterStatusStaged
-                    : appUpdate?.status === "error"
-                    ? s.appUpdaterStatusError
-                    : s.appUpdaterStatusIdle}
-                </span>
+                      ? s.appUpdaterStatusError
+                      : s.appUpdaterStatusIdle}
+                  </span>
+                </div>
               </div>
+
+              {appUpdate?.just_updated_to && (
+                <div className="notice ok" id="app-update-post-restart-ok" role="status">
+                  <IconCheck />
+                  <span>
+                    {s.appUpdaterUpdatedBanner} <strong className="mono num">v{appUpdate.just_updated_to}</strong>
+                  </span>
+                </div>
+              )}
+
               <div className="engine-grid">
                 <div className="engine-tile">
                   <span>{s.appUpdaterPackageLabel}</span>
@@ -2437,8 +2699,102 @@ export default function App() {
                     v{appUpdate?.current_version ?? runtimeMode?.app_version ?? "1.0.0"}
                   </span>
                 </div>
+                {appUpdate?.latest_version && (
+                  <div className="engine-tile">
+                    <span>{s.appUpdaterNewVersionLabel}</span>
+                    <span className="mono num" id="app-update-latest-version">
+                      v{appUpdate.latest_version}
+                    </span>
+                  </div>
+                )}
+                {appUpdate?.artifact_size_bytes && (
+                  <div className="engine-tile">
+                    <span>{s.appUpdaterSizeLabel}</span>
+                    <span className="mono num" id="app-update-artifact-size">
+                      {formatBytes(appUpdate.artifact_size_bytes, "--")}
+                    </span>
+                  </div>
+                )}
               </div>
+
+              <div className="stack-sm">
+                <label className="check-row" htmlFor="chk-auto-app-update">
+                  <input
+                    id="chk-auto-app-update"
+                    type="checkbox"
+                    checked={autoCheckUpdatesDraft}
+                    onChange={(e) => {
+                      const val = e.target.checked;
+                      setAutoCheckUpdatesDraft(val);
+                      void invoke<AppSettings>("update_settings", {
+                        patch: { auto_check_app_updates: val },
+                      })
+                        .then((st) => applySettings(st))
+                        .catch((err) => pushToast("err", extractError(err)));
+                    }}
+                  />
+                  <span>{s.appUpdaterAutoCheckLabel}</span>
+                </label>
+                <label className="check-row" htmlFor="chk-skip-metered-update">
+                  <input
+                    id="chk-skip-metered-update"
+                    type="checkbox"
+                    checked={skipMeteredUpdatesDraft}
+                    onChange={(e) => {
+                      const val = e.target.checked;
+                      setSkipMeteredUpdatesDraft(val);
+                      void invoke<AppSettings>("update_settings", {
+                        patch: { skip_update_download_on_metered: val },
+                      })
+                        .then((st) => applySettings(st))
+                        .catch((err) => pushToast("err", extractError(err)));
+                    }}
+                  />
+                  <span>{s.appUpdaterSkipMeteredLabel}</span>
+                </label>
+              </div>
+
+              {(appUpdate?.notes_ar || appUpdate?.notes_en || appUpdate?.notes) && (
+                <div className="card-subtle stack-sm" id="app-update-notes">
+                  <strong style={{ fontSize: 13 }}>{s.appUpdaterNotesLabel}</strong>
+                  <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>
+                    <bdi dir="auto">
+                      {lang === "ar"
+                        ? (appUpdate.notes_ar || appUpdate.notes || appUpdate.notes_en)
+                        : (appUpdate.notes_en || appUpdate.notes || appUpdate.notes_ar)}
+                    </bdi>
+                  </p>
+                </div>
+              )}
+
+              {appUpdate?.status === "downloading" && appUpdate.progress && (
+                <div className="stack-sm" id="app-update-progress-wrap">
+                  <div className="progress-track">
+                    <div
+                      className="progress-fill"
+                      style={{ width: `${Math.min(100, Math.max(0, appUpdate.progress.percent))}%` }}
+                    />
+                  </div>
+                  <div className="settings-row-split" style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+                    <span className="mono num">
+                      {formatBytes(appUpdate.progress.bytes_downloaded, "0 B")} /{" "}
+                      {formatBytes(appUpdate.progress.total_bytes ?? appUpdate.artifact_size_bytes ?? null, "--")}
+                    </span>
+                    <strong className="mono num">{Math.round(appUpdate.progress.percent)}%</strong>
+                  </div>
+                </div>
+              )}
+
+              {appUpdate?.status === "verified_staged" && (sum.active > 0 || appUpdate.active_work_deferred) && (
+                <div className="notice warn" id="app-update-active-deferral" role="status">
+                  <IconAlert />
+                  <span>{s.appUpdaterActiveDeferral}</span>
+                </div>
+              )}
+
               <p className="settings-hint">{s.appUpdaterMinisignHint}</p>
+              <p className="settings-hint" id="app-update-authenticode-note">{s.appUpdaterAuthenticodeNote}</p>
+
               {appUpdate?.last_message && (
                 <div
                   id="app-update-message"
@@ -2448,12 +2804,13 @@ export default function App() {
                   <span><bdi dir="auto">{appUpdate.last_message}</bdi></span>
                 </div>
               )}
-              <div className="actions-row">
+
+              <div className="actions-row" style={{ flexWrap: "wrap" }}>
                 <button
                   type="button"
                   id="btn-check-app-update"
                   className="btn"
-                  disabled={appUpdateBusy}
+                  disabled={appUpdateBusy || appUpdate?.status === "downloading" || appUpdate?.status === "applying"}
                   onClick={() => {
                     setAppUpdateBusy(true);
                     void invoke<AppUpdateStatus>("check_app_update")
@@ -2464,9 +2821,9 @@ export default function App() {
                           current_version: prev?.current_version ?? runtimeMode?.app_version ?? "1.0.0",
                           package_kind: prev?.package_kind ?? (runtimeMode?.is_portable ? "portable" : "installer"),
                           status: "error",
-                          latest_version: null,
-                          update_available: false,
-                          staged_path: null,
+                          latest_version: prev?.latest_version ?? null,
+                          update_available: prev?.update_available ?? false,
+                          staged_path: prev?.staged_path ?? null,
                           manifest_url: prev?.manifest_url ?? null,
                           last_message: msg,
                           error_code: "rejected",
@@ -2478,6 +2835,101 @@ export default function App() {
                   <IconRefresh />
                   <span>{s.appUpdaterCheckBtn}</span>
                 </button>
+
+                {appUpdate?.update_available &&
+                  (appUpdate.status === "available" || appUpdate.status === "deferred") && (
+                    <>
+                      <button
+                        type="button"
+                        id="btn-download-app-update"
+                        className="btn btn-cta"
+                        disabled={appUpdateBusy}
+                        onClick={() => {
+                          setAppUpdateBusy(true);
+                          void invoke<AppUpdateStatus>("download_and_verify_app_update", {
+                            manifestUrl: null,
+                            pubkeyOverride: null,
+                          })
+                            .then((res) => setAppUpdate(res))
+                            .catch((err) => {
+                              pushToast("err", extractError(err));
+                            })
+                            .finally(() => setAppUpdateBusy(false));
+                        }}
+                      >
+                        <IconDownload />
+                        <span>{s.appUpdaterDownloadBtn}</span>
+                      </button>
+                      <button
+                        type="button"
+                        id="btn-defer-app-update"
+                        className="btn"
+                        onClick={() => {
+                          void invoke<AppUpdateStatus>("defer_app_update")
+                            .then((res) => setAppUpdate(res))
+                            .catch((err) => pushToast("err", extractError(err)));
+                        }}
+                      >
+                        <IconClock />
+                        <span>{s.appUpdaterDeferBtn}</span>
+                      </button>
+                    </>
+                  )}
+
+                {appUpdate?.status === "downloading" && (
+                  <button
+                    type="button"
+                    id="btn-cancel-app-update"
+                    className="btn"
+                    onClick={() => {
+                      void invoke("cancel_app_update_download").catch(() => {});
+                    }}
+                  >
+                    <IconStop />
+                    <span>{s.appUpdaterCancelDownloadBtn}</span>
+                  </button>
+                )}
+
+                {appUpdate?.status === "error" && appUpdate.update_available && (
+                  <button
+                    type="button"
+                    id="btn-retry-app-update"
+                    className="btn"
+                    disabled={appUpdateBusy}
+                    onClick={() => {
+                      setAppUpdateBusy(true);
+                      void invoke<AppUpdateStatus>("download_and_verify_app_update", {
+                        manifestUrl: null,
+                        pubkeyOverride: null,
+                      })
+                        .then((res) => setAppUpdate(res))
+                        .catch((err) => pushToast("err", extractError(err)))
+                        .finally(() => setAppUpdateBusy(false));
+                    }}
+                  >
+                    <IconRefresh />
+                    <span>{s.appUpdaterRetryBtn}</span>
+                  </button>
+                )}
+
+                {appUpdate?.status === "verified_staged" && (
+                  <button
+                    type="button"
+                    id="btn-apply-app-update"
+                    className="btn btn-cta"
+                    disabled={appUpdateBusy || sum.active > 0}
+                    onClick={() => {
+                      setAppUpdateBusy(true);
+                      void invoke<AppUpdateStatus>("apply_staged_app_update")
+                        .then((res) => setAppUpdate(res))
+                        .catch((err) => pushToast("err", extractError(err)))
+                        .finally(() => setAppUpdateBusy(false));
+                    }}
+                  >
+                    <IconCheck />
+                    <span>{s.appUpdaterApplyRestartBtn}</span>
+                  </button>
+                )}
               </div>
             </section>
 
