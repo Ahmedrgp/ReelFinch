@@ -1,0 +1,30 @@
+ReelFinch
+Copyright (c) 2026 ReelFinch Project
+
+License: GNU General Public License v3.0 only (GPL-3.0-only)
+See the accompanying LICENSE file for the complete license text.
+
+Attribution & Preservation Notice:
+ReelFinch is free and open-source software distributed under the terms of
+the GNU General Public License version 3 (GPL-3.0-only).
+
+In accordance with GNU GPL v3.0 Sections 4, 5, and 7:
+- All copyright notices, license notices, and this NOTICE file must be kept
+  intact when conveying verbatim or modified copies.
+- Any modified version distributed in binary or installer form must prominently
+  state that it was modified and provide the complete Corresponding Source code
+  under the same GPL-3.0-only license.
+- Removing or obscuring original copyright, attribution, or license notices
+  violates GNU GPL v3.0.
+
+Official Community Channel:
+https://t.me/ApkBlitz
+
+Third-Party Notices:
+See THIRD_PARTY_NOTICES.md and docs/LICENSE_AND_PACKAGE_AUDIT.md for bundled
+media tools, Rust crates, npm runtime dependencies, fonts, and prerequisites.
+
+Warranty Disclaimer:
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.

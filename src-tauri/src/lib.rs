@@ -2,6 +2,7 @@ pub mod app_updater;
 pub mod backup;
 pub mod bridge;
 pub mod clipboard;
+pub mod community;
 pub mod dpapi;
 pub mod engine_updater;
 pub mod error;
@@ -36,7 +37,7 @@ use crate::bridge::{
 };
 use crate::error::AppError;
 use crate::models::{
-    AppSettings, ArchiveInfo, BackupExportResult, BackupImportResult, BridgeStatus,
+    AboutInfo, AppSettings, ArchiveInfo, BackupExportResult, BackupImportResult, BridgeStatus,
     ChannelCheckResult, ChannelSubscription, ChapterInfo, ClipboardPromptEvent, ConflictPolicy,
     ConflictPrompt, DownloadFormat, DownloadOptions, DuplicateCheckResult, EngineStatus,
     EngineUpdateState, HistoryEntry, InboundHandoffEvent, Language, LegacyDetection,
@@ -1300,6 +1301,14 @@ impl SchedulerCtx {
         match self.store.add_history_entry(entry) {
             Ok(updated_hist) => {
                 let _ = self.app.emit("rf-history-updated", updated_hist);
+                if let Ok(updated_settings) = self.store.increment_completed_downloads_count() {
+                    let about = community::build_about_info(
+                        &updated_settings,
+                        community::active_repo_url(),
+                        community::effective_prompt_threshold(),
+                    );
+                    let _ = self.app.emit("rf-about-updated", about);
+                }
             }
             Err(e) => {
                 self.mark_error(
@@ -4996,6 +5005,36 @@ fn flush_notifications_now(
 }
 
 #[tauri::command]
+fn get_about_info(state: State<'_, AppState>) -> Result<AboutInfo, AppError> {
+    let settings = state.store.load_settings()?;
+    Ok(community::build_about_info(
+        &settings,
+        community::active_repo_url(),
+        community::effective_prompt_threshold(),
+    ))
+}
+
+#[tauri::command]
+fn dismiss_community_prompt(app: AppHandle, state: State<'_, AppState>) -> Result<AboutInfo, AppError> {
+    let updated = state.store.update_settings(SettingsPatch {
+        community_prompt_dismissed: Some(true),
+        ..SettingsPatch::default()
+    })?;
+    let about = community::build_about_info(
+        &updated,
+        community::active_repo_url(),
+        community::effective_prompt_threshold(),
+    );
+    let _ = app.emit("rf-about-updated", about.clone());
+    Ok(about)
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), AppError> {
+    community::open_allowlisted_external_url(&url)
+}
+
+#[tauri::command]
 fn open_downloads_folder(state: State<'_, AppState>) -> Result<(), AppError> {
     let settings = state.store.load_settings()?;
     open_file_os(Path::new(&settings.default_dir))
@@ -5409,6 +5448,9 @@ pub fn run() {
             set_jump_list_enabled,
             set_notification_privacy_mode,
             flush_notifications_now,
+            get_about_info,
+            dismiss_community_prompt,
+            open_external_url,
             open_downloads_folder,
         ]);
 

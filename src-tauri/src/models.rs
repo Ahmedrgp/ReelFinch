@@ -344,6 +344,10 @@ pub struct PersistedSettings {
     pub jump_list_enabled: bool,
     #[serde(default)]
     pub pinned_taskbar_task_id: Option<u64>,
+    #[serde(default)]
+    pub completed_downloads_count: u32,
+    #[serde(default)]
+    pub community_prompt_dismissed: bool,
 }
 
 fn default_hotkey_chord() -> String {
@@ -404,6 +408,22 @@ pub struct AppSettings {
     pub global_hotkey_chord: String,
     pub jump_list_enabled: bool,
     pub pinned_taskbar_task_id: Option<u64>,
+    pub completed_downloads_count: u32,
+    pub community_prompt_dismissed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AboutInfo {
+    pub app_name: String,
+    pub version: String,
+    pub license: String,
+    pub copyright: String,
+    pub telegram_url: String,
+    pub repo_url: Option<String>,
+    pub completed_downloads_count: u32,
+    pub community_prompt_dismissed: bool,
+    pub show_community_prompt: bool,
+    pub prompt_threshold: u32,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -454,6 +474,8 @@ pub struct SettingsPatch {
     pub global_hotkey_chord: Option<String>,
     pub jump_list_enabled: Option<bool>,
     pub pinned_taskbar_task_id: Option<u64>,
+    pub completed_downloads_count: Option<u32>,
+    pub community_prompt_dismissed: Option<bool>,
 }
 
 fn default_settings_version() -> u32 {

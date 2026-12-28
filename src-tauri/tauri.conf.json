@@ -28,6 +28,7 @@
     "active": true,
     "targets": ["nsis"],
     "createUpdaterArtifacts": false,
+    "copyright": "Copyright (c) 2026 ReelFinch Project (GPL-3.0-only)",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -40,6 +41,7 @@
       "binaries/ffprobe.exe": "binaries/ffprobe.exe",
       "binaries/qjs.exe": "binaries/qjs.exe",
       "../LICENSE": "LICENSE",
+      "../NOTICE": "NOTICE",
       "../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
       "../browser_extension/manifest.json": "browser_extension/manifest.json",
       "../browser_extension/bridge-client.js": "browser_extension/bridge-client.js",

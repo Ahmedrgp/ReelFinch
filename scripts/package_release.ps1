@@ -8,6 +8,7 @@ param(
     [string]$WebView2InstallerPath = "",
     [string]$ProdUpdateBaseUrl = "",
     [string]$ProdUpdatePubkey = "",
+    [string]$RepoUrl = "",
     [switch]$EnableTestOverrides,
     [switch]$SkipSourceArchive,
     [switch]$SkipFrontendBuild,
@@ -41,6 +42,9 @@ if (-not [string]::IsNullOrWhiteSpace($ProdUpdateBaseUrl)) {
 }
 if (-not [string]::IsNullOrWhiteSpace($ProdUpdatePubkey)) {
     $env:REELFINCH_PROD_UPDATE_PUBKEY = $ProdUpdatePubkey
+}
+if (-not [string]::IsNullOrWhiteSpace($RepoUrl)) {
+    $env:REELFINCH_REPO_URL = $RepoUrl
 }
 
 # Stage verified offline WebView2 Evergreen installer strictly for NSIS build ONLY (never committed, never in Portable ZIP)
@@ -115,6 +119,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $relBinDir "rf_portable_updater.exe") -Destination $stageRoot -Force
     Set-Content -Path (Join-Path $stageRoot "portable.marker") -Value "ReelFinch Portable Lite $Version" -Encoding ASCII -NoNewline
     Copy-Item -LiteralPath (Join-Path $RepoRoot "LICENSE") -Destination $stageRoot -Force
+    Copy-Item -LiteralPath (Join-Path $RepoRoot "NOTICE") -Destination $stageRoot -Force
     Copy-Item -LiteralPath (Join-Path $RepoRoot "THIRD_PARTY_NOTICES.md") -Destination $stageRoot -Force
 
     $readmeLines = @(

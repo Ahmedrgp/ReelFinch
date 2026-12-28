@@ -218,6 +218,8 @@ impl AppStore {
             global_hotkey_chord: p.global_hotkey_chord.clone(),
             jump_list_enabled: p.jump_list_enabled,
             pinned_taskbar_task_id: p.pinned_taskbar_task_id,
+            completed_downloads_count: p.completed_downloads_count,
+            community_prompt_dismissed: p.community_prompt_dismissed,
         }
     }
 
@@ -396,6 +398,35 @@ impl AppStore {
         if let Some(v) = patch.pinned_taskbar_task_id {
             current.pinned_taskbar_task_id = if v == 0 { None } else { Some(v) };
         }
+        if let Some(v) = patch.completed_downloads_count {
+            current.completed_downloads_count = v;
+        }
+        if let Some(v) = patch.community_prompt_dismissed {
+            current.community_prompt_dismissed = v;
+        }
+        let fallback_dir = default_download_dir();
+        normalize_persisted_settings(&mut current, &fallback_dir);
+        let mut to_write = current.clone();
+        if let Some(pctx) = crate::portable::resolve_portable_context() {
+            to_write.default_dir =
+                crate::portable::normalize_portable_dir_for_save(&to_write.default_dir, &pctx.exe_dir);
+            current.default_dir =
+                crate::portable::resolve_portable_download_dir(&current.default_dir, &pctx.exe_dir);
+        }
+        let json = serde_json::to_string_pretty(&to_write)
+            .map_err(|e| AppError::internal(format!("serialize settings failed: {e}")))?;
+        atomic_write(&self.settings_path, json.as_bytes())?;
+        Ok(self.to_public_settings(&current))
+    }
+
+    /// Atomically increments the local verified-download counter under io_lock (zero network calls).
+    pub fn increment_completed_downloads_count(&self) -> Result<AppSettings, AppError> {
+        let _guard = self
+            .io_lock
+            .lock()
+            .map_err(|_| AppError::internal("store lock poisoned"))?;
+        let mut current = self.load_persisted_settings_unlocked()?;
+        current.completed_downloads_count = current.completed_downloads_count.saturating_add(1);
         let fallback_dir = default_download_dir();
         normalize_persisted_settings(&mut current, &fallback_dir);
         let mut to_write = current.clone();
@@ -1070,6 +1101,8 @@ pub fn default_persisted_settings() -> PersistedSettings {
         global_hotkey_chord: "Ctrl+Shift+Y".to_string(),
         jump_list_enabled: false,
         pinned_taskbar_task_id: None,
+        completed_downloads_count: 0,
+        community_prompt_dismissed: false,
     }
 }
 

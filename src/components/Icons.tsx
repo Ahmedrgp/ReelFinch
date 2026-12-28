@@ -430,3 +430,20 @@ export function IconEdit({ size = 15, ...props }: IconProps) {
     </svg>
   );
 }
+
+export function IconStar({ size = 16, ...props }: IconProps) {
+  return (
+    <svg {...baseProps(size, props)}>
+      <polygon points="12,3.5 14.8,9.1 21,10 16.5,14.4 17.6,20.5 12,17.6 6.4,20.5 7.5,14.4 3,10 9.2,9.1" />
+    </svg>
+  );
+}
+
+export function IconSend({ size = 16, ...props }: IconProps) {
+  return (
+    <svg {...baseProps(size, props)}>
+      <path d="M21 3.5 10 14.5" />
+      <polygon points="21,3.5 14.5,21 10,14.5 3.5,10" />
+    </svg>
+  );
+}

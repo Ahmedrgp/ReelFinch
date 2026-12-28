@@ -468,6 +468,18 @@ export interface LocaleStrings {
   queueSaveErrorTitle: string;
   queueSaveRetryBtn: string;
   queueSaveRetriedOk: string;
+  aboutTitle: string;
+  aboutLicenseLabel: string;
+  aboutCopyrightText: string;
+  aboutAttributionNote: string;
+  aboutVerifiedCountLabel: string;
+  aboutTelegramBtn: string;
+  aboutGitHubBtn: string;
+  supportPromptTitle: string;
+  supportPromptBody: string;
+  supportStarBtn: string;
+  supportTelegramBtn: string;
+  supportDismissBtn: string;
 }
 
 const AR: LocaleStrings = {
@@ -937,6 +949,18 @@ const AR: LocaleStrings = {
   queueSaveErrorTitle: "تعذّر حفظ الطابور على القرص",
   queueSaveRetryBtn: "إعادة محاولة الحفظ",
   queueSaveRetriedOk: "تم حفظ الطابور بنجاح.",
+  aboutTitle: "عن ReelFinch",
+  aboutLicenseLabel: "الترخيص",
+  aboutCopyrightText: "حقوق النشر (c) 2026 مشروع ReelFinch",
+  aboutAttributionNote: "برنامج حر ومفتوح المصدر مرخص تحت GNU GPL-3.0-only. يجب الاحتفاظ بإشعارات حقوق النشر وملفي LICENSE وNOTICE وتوفير الشيفرة المصدرية الكاملة عند إعادة التوزيع أو التعديل.",
+  aboutVerifiedCountLabel: "التنزيلات الموثقة محليا",
+  aboutTelegramBtn: "قناة تيليجرام (ApkBlitz)",
+  aboutGitHubBtn: "مستودع GitHub",
+  supportPromptTitle: "هل أعجبك ReelFinch؟",
+  supportPromptBody: "بعد إتمام تنزيلاتك الموثقة بنجاح، يمكنك دعم المشروع بنجمة على GitHub أو الانضمام إلى قناة المجتمع الرسمية ApkBlitz.",
+  supportStarBtn: "نجمة على GitHub",
+  supportTelegramBtn: "انضم إلى تيليجرام (ApkBlitz)",
+  supportDismissBtn: "لا تظهر مجددا",
 };
 
 const EN: LocaleStrings = {
@@ -1406,6 +1430,18 @@ const EN: LocaleStrings = {
   queueSaveErrorTitle: "Could not save queue to disk",
   queueSaveRetryBtn: "Retry save",
   queueSaveRetriedOk: "Queue saved successfully.",
+  aboutTitle: "About ReelFinch",
+  aboutLicenseLabel: "License",
+  aboutCopyrightText: "Copyright (c) 2026 ReelFinch Project",
+  aboutAttributionNote: "Free and open-source software licensed under GNU GPL-3.0-only. Keep copyright notices, LICENSE, and NOTICE intact and provide Corresponding Source when conveying modified copies.",
+  aboutVerifiedCountLabel: "Verified local downloads",
+  aboutTelegramBtn: "Telegram (ApkBlitz)",
+  aboutGitHubBtn: "GitHub Repository",
+  supportPromptTitle: "Enjoying ReelFinch?",
+  supportPromptBody: "If ReelFinch helps your workflow, consider starring the repository or joining the official ApkBlitz Telegram channel.",
+  supportStarBtn: "Star on GitHub",
+  supportTelegramBtn: "Join Telegram (ApkBlitz)",
+  supportDismissBtn: "Don't show again",
 };
 
 export const LOCALES: Record<Language, LocaleStrings> = { ar: AR, en: EN };

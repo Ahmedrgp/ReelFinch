@@ -35,8 +35,10 @@ import {
   IconRefresh,
   IconRemoveList,
   IconSearch,
+  IconSend,
   IconSettings,
   IconShield,
+  IconStar,
   IconStop,
   IconSun,
   IconTrash,
@@ -56,6 +58,7 @@ import {
 } from "./components/Illustrations";
 import { LOCALES, formatSummaryInline, isRtl, statusLabel } from "./i18n";
 import type {
+  AboutInfo,
   AppErrorPayload,
   AppSettings,
   AppUpdateStatus,
@@ -332,6 +335,7 @@ export default function App() {
   const [hotkeyError, setHotkeyError] = useState<string | null>(null);
   const [hotkeyErrorCode, setHotkeyErrorCode] = useState<string | null>(null);
   const [dismissedBannerKey, setDismissedBannerKey] = useState<string>("");
+  const [aboutInfo, setAboutInfo] = useState<AboutInfo | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
 
   const refreshPairingState = useCallback(async () => {
@@ -478,7 +482,7 @@ export default function App() {
     let mounted = true;
     void (async () => {
       try {
-        const [st, ts, qSnap, arc, canRb, subs, schs, missed, winInt, brStat, pwrCd, handoffs, rtMode, appUpd, qSaveErr] = await Promise.all([
+        const [st, ts, qSnap, arc, canRb, subs, schs, missed, winInt, brStat, pwrCd, handoffs, rtMode, appUpd, qSaveErr, about] = await Promise.all([
           invoke<AppSettings>("get_settings"),
           invoke<ThemeState>("get_theme_state"),
           invoke<QueueSnapshot>("get_queue_snapshot"),
@@ -494,6 +498,7 @@ export default function App() {
           invoke<RuntimeModeInfo>("get_runtime_mode"),
           invoke<AppUpdateStatus>("get_app_update_status"),
           invoke<string | null>("get_queue_save_error").catch(() => null),
+          invoke<AboutInfo>("get_about_info").catch(() => null),
         ]);
         if (!mounted) return;
         applySettings(st);
@@ -509,6 +514,7 @@ export default function App() {
         setRuntimeMode(rtMode);
         setAppUpdate(appUpd);
         setQueueSaveError(qSaveErr);
+        if (about) setAboutInfo(about);
         if (pwrCd && pwrCd.active) setPowerCountdown(pwrCd);
         if (handoffs.length > 0) {
           const last = handoffs[handoffs.length - 1];
@@ -559,6 +565,9 @@ export default function App() {
     }).then((fn) => unsubs.push(fn));
     void listen<{ ok: boolean; detail: string | null }>("rf-queue-save-error", (ev) => {
       setQueueSaveError(ev.payload.ok ? null : (ev.payload.detail ?? "Queue save failed"));
+    }).then((fn) => unsubs.push(fn));
+    void listen<AboutInfo>("rf-about-updated", (ev) => {
+      setAboutInfo(ev.payload);
     }).then((fn) => unsubs.push(fn));
     void listen<PairingChallengeInfo>("rf-pairing-requested", (ev) => {
       setPendingPairings((prev) => {
@@ -1454,6 +1463,51 @@ export default function App() {
               </div>
             </header>
 
+            {aboutInfo?.show_community_prompt && sum.failed === 0 && !queueSaveError && (
+              <section className="card card-subtle" id="community-support-banner" role="region" aria-label={s.supportPromptTitle}>
+                <div className="settings-row-split">
+                  <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0, flex: "1 1 260px" }}>
+                    <FinchMark size={34} />
+                    <div className="stack-sm" style={{ minWidth: 0 }}>
+                      <strong style={{ fontSize: 14 }}>{s.supportPromptTitle}</strong>
+                      <span className="settings-hint">{s.supportPromptBody}</span>
+                    </div>
+                  </div>
+                  <div className="actions-row" style={{ gap: 8 }}>
+                    {aboutInfo.repo_url && (
+                      <button
+                        type="button"
+                        id="btn-support-star"
+                        className="btn btn-cta"
+                        onClick={() => void runAction(() => invoke("open_external_url", { url: aboutInfo.repo_url }))}
+                      >
+                        <IconStar size={15} /><span>{s.supportStarBtn}</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      id="btn-support-telegram"
+                      className={aboutInfo.repo_url ? "btn" : "btn btn-cta"}
+                      onClick={() => void runAction(() => invoke("open_external_url", { url: aboutInfo.telegram_url }))}
+                    >
+                      <IconSend size={15} /><span>{s.supportTelegramBtn}</span>
+                    </button>
+                    <button
+                      type="button"
+                      id="btn-support-dismiss"
+                      className="btn"
+                      onClick={() => void runAction(async () => {
+                        const updated = await invoke<AboutInfo>("dismiss_community_prompt");
+                        setAboutInfo(updated);
+                      })}
+                    >
+                      <span>{s.supportDismissBtn}</span>
+                    </button>
+                  </div>
+                </div>
+              </section>
+            )}
+
             <section className="card stack">
               <div className="field">
                 <label htmlFor="url-input">{s.urlLabel}</label>
@@ -2226,6 +2280,48 @@ export default function App() {
               </div>
               <span className="badge num">{libraryItems.length}</span>
             </header>
+
+            {aboutInfo?.show_community_prompt && sum.failed === 0 && !queueSaveError && (
+              <section className="card card-subtle" id="community-support-banner-library" role="region" aria-label={s.supportPromptTitle}>
+                <div className="settings-row-split">
+                  <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0, flex: "1 1 260px" }}>
+                    <FinchMark size={34} />
+                    <div className="stack-sm" style={{ minWidth: 0 }}>
+                      <strong style={{ fontSize: 14 }}>{s.supportPromptTitle}</strong>
+                      <span className="settings-hint">{s.supportPromptBody}</span>
+                    </div>
+                  </div>
+                  <div className="actions-row" style={{ gap: 8 }}>
+                    {aboutInfo.repo_url && (
+                      <button
+                        type="button"
+                        className="btn btn-cta"
+                        onClick={() => void runAction(() => invoke("open_external_url", { url: aboutInfo.repo_url }))}
+                      >
+                        <IconStar size={15} /><span>{s.supportStarBtn}</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className={aboutInfo.repo_url ? "btn" : "btn btn-cta"}
+                      onClick={() => void runAction(() => invoke("open_external_url", { url: aboutInfo.telegram_url }))}
+                    >
+                      <IconSend size={15} /><span>{s.supportTelegramBtn}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => void runAction(async () => {
+                        const updated = await invoke<AboutInfo>("dismiss_community_prompt");
+                        setAboutInfo(updated);
+                      })}
+                    >
+                      <span>{s.supportDismissBtn}</span>
+                    </button>
+                  </div>
+                </div>
+              </section>
+            )}
 
             <div className="card stack">
               <div className="input-row">
@@ -3554,6 +3650,54 @@ export default function App() {
                   </div>
                 </div>
               )}
+            </section>
+
+            {/* Permanent About ReelFinch Card */}
+            <section className="card stack" id="about-reelfinch-card" aria-label={s.aboutTitle}>
+              <div className="settings-row-split">
+                <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+                  <FinchMark size={44} />
+                  <div className="stack-sm">
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                      <h2 className="card-title" style={{ margin: 0 }}>{s.aboutTitle}</h2>
+                      <span className="badge num mono">v{aboutInfo?.version ?? "1.0.0"}</span>
+                      <span className="badge ok mono">{aboutInfo?.license ?? "GPL-3.0-only"}</span>
+                    </div>
+                    <span className="settings-hint">{s.aboutCopyrightText}</span>
+                  </div>
+                </div>
+                <div className="actions-row" style={{ gap: 8 }}>
+                  <button
+                    type="button"
+                    id="btn-about-telegram"
+                    className="btn"
+                    onClick={() => void runAction(() => invoke("open_external_url", { url: aboutInfo?.telegram_url ?? "https://t.me/ApkBlitz" }))}
+                  >
+                    <IconSend size={15} /><span>{s.aboutTelegramBtn}</span><IconExternal size={13} />
+                  </button>
+                  {aboutInfo?.repo_url && (
+                    <button
+                      type="button"
+                      id="btn-about-github"
+                      className="btn"
+                      onClick={() => void runAction(() => invoke("open_external_url", { url: aboutInfo.repo_url }))}
+                    >
+                      <IconStar size={15} /><span>{s.aboutGitHubBtn}</span><IconExternal size={13} />
+                    </button>
+                  )}
+                </div>
+              </div>
+              <p className="settings-hint" style={{ margin: 0 }}>{s.aboutAttributionNote}</p>
+              <div className="engine-grid">
+                <div className="engine-tile">
+                  <span>{s.aboutLicenseLabel}</span>
+                  <span className="mono">{aboutInfo?.license ?? "GPL-3.0-only"}</span>
+                </div>
+                <div className="engine-tile">
+                  <span>{s.aboutVerifiedCountLabel}</span>
+                  <span className="mono num">{aboutInfo?.completed_downloads_count ?? 0}</span>
+                </div>
+              </div>
             </section>
           </>
         )}

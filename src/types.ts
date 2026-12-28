@@ -181,6 +181,21 @@ export interface AppSettings {
   global_hotkey_chord?: string;
   jump_list_enabled?: boolean;
   pinned_taskbar_task_id?: number | null;
+  completed_downloads_count?: number;
+  community_prompt_dismissed?: boolean;
+}
+
+export interface AboutInfo {
+  app_name: string;
+  version: string;
+  license: string;
+  copyright: string;
+  telegram_url: string;
+  repo_url: string | null;
+  completed_downloads_count: number;
+  community_prompt_dismissed: boolean;
+  show_community_prompt: boolean;
+  prompt_threshold: number;
 }
 
 export interface ThemeState {
