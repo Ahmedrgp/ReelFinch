@@ -1992,7 +1992,7 @@ export default function App() {
                 </div>
               </div>
             )}
-            {verifiedBanner && !isActivelySaving && (
+            {verifiedBanner && !isActivelySaving && queue.notification_banner?.kind !== "success" && (
               <div className="tray-banner saved" id="tray-saved">
                 <FinchSaved size={104} />
                 <div className="tray-banner-text">

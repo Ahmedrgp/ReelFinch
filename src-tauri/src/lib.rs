@@ -68,10 +68,117 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::thread;
 use std::time::{Duration, SystemTime};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
+
+#[derive(Default)]
+struct QueueSaveSignal {
+    requested_gen: u64,
+    completed_gen: u64,
+    shutdown: bool,
+}
+
+pub struct QueueSaveWorker {
+    sync: Arc<(Mutex<QueueSaveSignal>, Condvar)>,
+    handle: Mutex<Option<thread::JoinHandle<()>>>,
+}
+
+impl QueueSaveWorker {
+    pub fn new() -> Self {
+        Self {
+            sync: Arc::new((Mutex::new(QueueSaveSignal::default()), Condvar::new())),
+            handle: Mutex::new(None),
+        }
+    }
+
+    pub fn start(&self, app: AppHandle) {
+        let Ok(mut slot) = self.handle.lock() else {
+            return;
+        };
+        if slot.is_some() {
+            return;
+        }
+        let sync = Arc::clone(&self.sync);
+        if let Ok(jh) = thread::Builder::new()
+            .name("rf-queue-saver".to_string())
+            .spawn(move || {
+                let (lock, cvar) = &*sync;
+                loop {
+                    let target_gen = {
+                        let Ok(mut sig) = lock.lock() else {
+                            break;
+                        };
+                        while sig.requested_gen <= sig.completed_gen && !sig.shutdown {
+                            sig = match cvar.wait(sig) {
+                                Ok(g) => g,
+                                Err(_) => return,
+                            };
+                        }
+                        if sig.requested_gen <= sig.completed_gen && sig.shutdown {
+                            break;
+                        }
+                        sig.requested_gen
+                    };
+
+                    // Persist outside the signal lock so UI IPC never blocks on disk IO.
+                    let st = app.state::<AppState>();
+                    let _ = st.persist_queue_with_notify(&app);
+
+                    if let Ok(mut sig) = lock.lock() {
+                        if sig.completed_gen < target_gen {
+                            sig.completed_gen = target_gen;
+                        }
+                        cvar.notify_all();
+                    }
+                }
+            })
+        {
+            *slot = Some(jh);
+        }
+    }
+
+    pub fn schedule(&self) {
+        let (lock, cvar) = &*self.sync;
+        if let Ok(mut sig) = lock.lock() {
+            sig.requested_gen = sig.requested_gen.saturating_add(1);
+            cvar.notify_all();
+        }
+    }
+
+    pub fn flush_pending(&self, timeout: Duration) {
+        let (lock, cvar) = &*self.sync;
+        let Ok(mut sig) = lock.lock() else {
+            return;
+        };
+        let target = sig.requested_gen;
+        let deadline = std::time::Instant::now() + timeout;
+        while sig.completed_gen < target {
+            let now = std::time::Instant::now();
+            if now >= deadline {
+                break;
+            }
+            let wait = deadline.saturating_duration_since(now);
+            match cvar.wait_timeout(sig, wait) {
+                Ok((g, _)) => sig = g,
+                Err(_) => break,
+            }
+        }
+    }
+
+    pub fn shutdown_and_join(&self) {
+        let (lock, cvar) = &*self.sync;
+        if let Ok(mut sig) = lock.lock() {
+            sig.shutdown = true;
+            cvar.notify_all();
+        }
+        let jh = self.handle.lock().ok().and_then(|mut g| g.take());
+        if let Some(h) = jh {
+            let _ = h.join();
+        }
+    }
+}
 
 pub struct AppState {
     pub store: Arc<AppStore>,
@@ -94,6 +201,7 @@ pub struct AppState {
     pub power_countdown_seq: Arc<AtomicU64>,
     pub pending_handoffs: Arc<Mutex<Vec<InboundHandoffEvent>>>,
     pub queue_save_error: Arc<Mutex<Option<String>>>,
+    pub queue_saver: Arc<QueueSaveWorker>,
     pub app_update_state: Arc<Mutex<app_updater::AppUpdateStatus>>,
     pub app_update_cancel: Arc<AtomicBool>,
     pub clipboard_watcher: Arc<clipboard::ClipboardWatcher>,
@@ -526,6 +634,7 @@ struct SchedulerCtx {
     power_countdown: Arc<Mutex<Option<PowerCountdownState>>>,
     power_countdown_seq: Arc<AtomicU64>,
     queue_save_error: Arc<Mutex<Option<String>>>,
+    queue_saver: Arc<QueueSaveWorker>,
     notification_grouper: Arc<Mutex<notifications::NotificationGrouper>>,
     last_tray_refresh_ms: Arc<AtomicU64>,
     last_taskbar_state: Arc<Mutex<Option<taskbar::TaskbarState>>>,
@@ -545,6 +654,7 @@ impl SchedulerCtx {
             power_countdown: Arc::clone(&state.power_countdown),
             power_countdown_seq: Arc::clone(&state.power_countdown_seq),
             queue_save_error: Arc::clone(&state.queue_save_error),
+            queue_saver: Arc::clone(&state.queue_saver),
             notification_grouper: Arc::clone(&state.notification_grouper),
             last_tray_refresh_ms: Arc::clone(&state.last_tray_refresh_ms),
             last_taskbar_state: Arc::clone(&state.last_taskbar_state),
@@ -2000,7 +2110,7 @@ async fn pause_task(
             }
             r
         };
-        ctx.persist_queue();
+        ctx.queue_saver.schedule();
         ctx.emit_queue();
         Ok::<TaskRecord, AppError>(rec)
     })
@@ -2090,7 +2200,7 @@ fn resume_task(
         rec
     };
 
-    state.persist_queue()?;
+    state.queue_saver.schedule();
     state.emit_queue(&app);
     SchedulerCtx::from_state(&app, &state).pump();
     Ok(updated)
@@ -3829,6 +3939,7 @@ fn get_runtime_mode(state: tauri::State<'_, AppState>) -> Result<RuntimeModeInfo
 
 #[tauri::command]
 fn retry_save_queue(app: AppHandle, state: State<'_, AppState>) -> Result<(), AppError> {
+    state.queue_saver.flush_pending(Duration::from_secs(5));
     state.persist_queue_with_notify(&app)
 }
 
@@ -4267,6 +4378,7 @@ fn perform_clean_shutdown(app: &AppHandle, record_full_exit_timestamp: bool) {
             });
         }
     }
+    st.queue_saver.shutdown_and_join();
     if let Err(e) = st.persist_queue_with_notify(app) {
         let _ = st
             .store
@@ -4947,6 +5059,7 @@ pub fn run() {
         power_countdown_seq: Arc::new(AtomicU64::new(0)),
         pending_handoffs: Arc::new(Mutex::new(Vec::new())),
         queue_save_error: Arc::new(Mutex::new(None)),
+        queue_saver: Arc::new(QueueSaveWorker::new()),
         app_update_state: Arc::new(Mutex::new(app_updater::get_app_update_status())),
         app_update_cancel: Arc::new(AtomicBool::new(false)),
         clipboard_watcher: Arc::new(clipboard::ClipboardWatcher::new()),
@@ -4980,6 +5093,7 @@ pub fn run() {
 
             let _ = tray::setup_system_tray(&handle, initial_lang, handle_tray_menu_action);
             let _ = taskbar::install_taskbar_rebind_listener(main_hwnd_isize(&handle));
+            handle.state::<AppState>().queue_saver.start(handle.clone());
 
             if let Some(ref cfg) = initial_settings {
                 let st_init = handle.state::<AppState>();
@@ -5347,6 +5461,7 @@ pub fn run() {
                         st.probe_controller.cancel_active();
                         st.search_controller.cancel_active();
                         st.terminate_all_jobs();
+                        st.queue_saver.shutdown_and_join();
                         if let Err(e) = st.persist_queue_with_notify(app_handle) {
                             let _ = st.store.append_error_log(
                                 "exit",

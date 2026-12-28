@@ -208,6 +208,7 @@ html[lang="en"] body {
   gap: var(--sp-4);
   height: 100vh;
   overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .brand {
@@ -1765,14 +1766,20 @@ select:hover {
 /* Responsive collapse for small windows (680x540) and 200% zoom */
 @media (max-width: 880px) {
   .shell {
-    grid-template-columns: 72px minmax(0, 1fr);
+    grid-template-columns: 76px minmax(0, 1fr);
   }
 
   .sidebar {
-    padding: var(--sp-2) var(--sp-2);
+    padding: var(--sp-2) var(--sp-1);
     gap: var(--sp-2);
     align-items: center;
     overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-width: thin;
+  }
+
+  .sidebar::-webkit-scrollbar {
+    width: 6px;
   }
 
   .brand {
@@ -1784,6 +1791,8 @@ select:hover {
   .sidebar-footer {
     gap: var(--sp-1);
     padding-block-start: var(--sp-2);
+    width: 100%;
+    align-items: center;
   }
 
   .brand-text,
@@ -1795,7 +1804,8 @@ select:hover {
   .nav-btn {
     justify-content: center;
     padding-inline: 0;
-    width: 48px;
+    width: 44px;
+    min-width: 44px;
   }
 
   .nav-badge {
@@ -1811,7 +1821,8 @@ select:hover {
   .seg-control {
     grid-auto-flow: row;
     grid-template-columns: 1fr;
-    width: 48px;
+    width: 44px;
+    min-width: 44px;
     padding: 2px;
   }
 
