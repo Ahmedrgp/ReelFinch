@@ -758,7 +758,7 @@ impl SchedulerCtx {
         };
 
         if !to_launch.is_empty() {
-            self.persist_queue();
+            self.queue_saver.schedule();
             self.emit_queue();
             for (task, ctrl) in to_launch {
                 let ctx = self.clone();
