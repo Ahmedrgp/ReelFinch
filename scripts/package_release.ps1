@@ -214,8 +214,8 @@ try {
         sha256                      = $instHash
         signature                   = $instSig
         notes                       = "ReelFinch $Version Windows x64 NSIS Installer"
-        notes_en                    = "ReelFinch v$Version: URL-bound preview, crash-safe persistence, offline WebView2 setup check, and verified HTTPS updates."
-        notes_ar                    = "إصدار ReelFinch v$Version: ربط المعاينة بالرابط الحالي، حفظ آمن للطابور، فحص WebView2 دون إنترنت، وتحديثات HTTPS موقعة."
+        notes_en                    = "ReelFinch v${Version}: URL-bound preview, crash-safe persistence, offline WebView2 setup check, and verified HTTPS updates."
+        notes_ar                    = "إصدار ReelFinch v${Version}: ربط المعاينة بالرابط الحالي، حفظ آمن للطابور، فحص WebView2 دون إنترنت، وتحديثات HTTPS موقعة."
     }
     $portManifest = [ordered]@{
         version                     = $Version
