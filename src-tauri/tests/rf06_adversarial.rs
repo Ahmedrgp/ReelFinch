@@ -90,34 +90,54 @@ fn rf06_app_updater_cross_package_and_loopback_guards() {
     let inst_m = AppUpdateManifest {
         version: "1.0.1".into(),
         package_kind: "installer".into(),
+        arch: "x86_64".into(),
+        size_bytes: 1024,
         url: "http://127.0.0.1:9999/ReelFinch_1.0.1_x64-setup.exe".into(),
-        sha256: None,
+        sha256: Some("a".repeat(64)),
         signature: Some("sig".into()),
+        min_compatible_data_version: Some(1),
         notes: None,
+        notes_ar: None,
+        notes_en: None,
     };
     let port_m = AppUpdateManifest {
         version: "1.0.1".into(),
         package_kind: "portable".into(),
+        arch: "x86_64".into(),
+        size_bytes: 1024,
         url: "http://127.0.0.1:9999/ReelFinch_1.0.1_x64-portable.zip".into(),
-        sha256: None,
+        sha256: Some("a".repeat(64)),
         signature: Some("sig".into()),
+        min_compatible_data_version: Some(1),
         notes: None,
+        notes_ar: None,
+        notes_en: None,
     };
     let disguised_exe = AppUpdateManifest {
         version: "1.0.1".into(),
         package_kind: "portable".into(),
+        arch: "x86_64".into(),
+        size_bytes: 1024,
         url: "http://127.0.0.1:9999/setup.exe".into(),
-        sha256: None,
+        sha256: Some("a".repeat(64)),
         signature: Some("sig".into()),
+        min_compatible_data_version: Some(1),
         notes: None,
+        notes_ar: None,
+        notes_en: None,
     };
     let disguised_zip = AppUpdateManifest {
         version: "1.0.1".into(),
         package_kind: "installer".into(),
+        arch: "x86_64".into(),
+        size_bytes: 1024,
         url: "http://127.0.0.1:9999/portable.zip".into(),
-        sha256: None,
+        sha256: Some("a".repeat(64)),
         signature: Some("sig".into()),
+        min_compatible_data_version: Some(1),
         notes: None,
+        notes_ar: None,
+        notes_en: None,
     };
 
     assert!(validate_manifest_package_kind(&inst_m, "installer").is_ok());
@@ -127,9 +147,14 @@ fn rf06_app_updater_cross_package_and_loopback_guards() {
     assert!(validate_manifest_package_kind(&disguised_exe, "portable").is_err());
     assert!(validate_manifest_package_kind(&disguised_zip, "installer").is_err());
 
-    // Non-loopback override URL is rejected
+    // Feature-aware REELFINCH_APP_UPDATE_URL check:
+    // - Production builds ignore REELFINCH_APP_UPDATE_URL cleanly and return Ok(None) (no env override).
+    // - test-updater-overrides builds parse the override and reject non-loopback HTTP.
     std::env::set_var("REELFINCH_APP_UPDATE_URL", "http://evil.example/latest.json");
+    #[cfg(feature = "test-updater-overrides")]
     assert!(resolve_app_update_url("installer").is_err());
+    #[cfg(not(feature = "test-updater-overrides"))]
+    assert_eq!(resolve_app_update_url("installer").unwrap(), None);
     std::env::remove_var("REELFINCH_APP_UPDATE_URL");
 
     let tmp_stage = std::env::temp_dir().join(format!("rf06_stg_{}", uuid::Uuid::new_v4().simple()));

@@ -3778,9 +3778,10 @@ fn apply_staged_app_update(
             .spawn()
             .map_err(|e| AppError::process(format!("Failed to launch portable updater: {e}")))?;
     } else {
+        // /D=<dir> MUST be the final argument per NSIS spec; /RF_RELAUNCH triggers post-install relaunch.
         std::process::Command::new(&staged_path)
             .arg("/S")
-            .arg("/R")
+            .arg("/RF_RELAUNCH")
             .arg(format!("/D={}", exe_dir.to_string_lossy()))
             .spawn()
             .map_err(|e| AppError::process(format!("Failed to launch verified installer: {e}")))?;

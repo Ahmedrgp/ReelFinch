@@ -120,10 +120,10 @@ Var RfRunMigGuide
     MessageBox MB_OK|MB_ICONINFORMATION "ReelFinch setup complete.$\r$\n$\r$\n- User downloads and settings are preserved across upgrades and uninstall.$\r$\n- Companion browser extension files are in $INSTDIR\browser_extension (load manually in Chrome/Edge if desired; ReelFinch never installs browser extensions silently).$\r$\n- Windows Authenticode status: local release candidate (check website for verified releases)."
   ${EndIf}
 
-  ; Support /R relaunch after silent app-updater upgrades (in addition to Tauri's /R hook).
+  ; Support /RF_RELAUNCH after silent app-updater upgrades (Exec preserves current-user env vars like REELFINCH_DATA_DIR).
   ${GetOptions} $InstallerArgs "/RF_RELAUNCH" $RfRelaunchFlag
   ${IfNot} ${Errors}
-    nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" ""
+    Exec '"$INSTDIR\${MAINBINARYNAME}.exe"'
   ${EndIf}
 !macroend
 
@@ -132,7 +132,7 @@ Var RfRunMigGuide
   ${If} $UpdateMode <> 1
     ${IfNot} ${Silent}
     ${AndIf} ${FileExists} "$LOCALAPPDATA\ReelFinch\*.*"
-      MessageBox MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION "ReelFinch has been uninstalled.$\r$\n$\r$\nKeep your ReelFinch settings, queue, and history in %LOCALAPPDATA%\ReelFinch?$\r$\n$\r$\nClick Yes (recommended) to preserve your app data, or No to delete app settings only. Downloaded videos are never deleted." IDYES rf_keep_data
+      MessageBox MB_YESNO|MB_DEFBUTTON1|MB_ICONQUESTION "ReelFinch has been uninstalled.$\r$\n$\r$\nKeep your ReelFinch settings, queue, and history in %LOCALAPPDATA%\ReelFinch?$\r$\n$\r$\nClick Yes (recommended) to preserve your app data, or No to delete app settings only. Downloaded videos are never deleted." IDYES rf_keep_data
         RMDir /r "$LOCALAPPDATA\ReelFinch"
         DetailPrint "Removed %LOCALAPPDATA%\ReelFinch at user request."
       rf_keep_data:
