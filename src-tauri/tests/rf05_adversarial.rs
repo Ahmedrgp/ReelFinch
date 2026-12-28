@@ -242,7 +242,12 @@ impl BridgeHandler for StubBridge {
     }
     fn on_enqueue(&self, _payload: BridgeEnqueuePayload) -> Result<BridgeEnqueueOutcome, AppError> {
         let id = self.0.fetch_add(1, Ordering::SeqCst) + 1;
-        Ok(BridgeEnqueueOutcome { status: "enqueued".into(), task_id: Some(id) })
+        Ok(BridgeEnqueueOutcome {
+            status: "enqueued".into(),
+            task_id: Some(id),
+            existing_task_id: None,
+            message: None,
+        })
     }
 }
 

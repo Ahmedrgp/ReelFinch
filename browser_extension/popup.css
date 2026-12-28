@@ -392,3 +392,78 @@ summary:focus-visible {
     transition-duration: 0.01ms !important;
   }
 }
+
+.toggle-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.pair-card {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pair-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+}
+
+.pair-badge {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 129, 45, 0.16);
+  color: #ff9e57;
+}
+
+.pair-badge.paired {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+.pair-code-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  font-size: 11px;
+}
+
+.pair-code {
+  font-size: 22px;
+  letter-spacing: 0.2em;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+}
+
+.pair-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.pair-actions > button {
+  flex: 1;
+}
+
+.hidden {
+  display: none !important;
+}
+
+.status-card.unpaired .status-dot {
+  background: var(--accent);
+}
+

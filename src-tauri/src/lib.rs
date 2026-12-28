@@ -1,20 +1,26 @@
 pub mod app_updater;
 pub mod backup;
 pub mod bridge;
+pub mod clipboard;
 pub mod dpapi;
 pub mod engine_updater;
 pub mod error;
+pub mod hotkeys;
+pub mod intake;
 pub mod job;
+pub mod jumplist;
 pub mod media_ops;
 pub mod migration;
 pub mod models;
 pub mod monitor;
+pub mod notifications;
 pub mod portable;
 pub mod probe;
 pub mod queue;
 pub mod scheduler;
 pub mod search;
 pub mod store;
+pub mod taskbar;
 pub mod theme;
 pub mod tools;
 pub mod tray;
@@ -25,16 +31,18 @@ pub mod win_integration;
 pub mod ytdlp;
 
 use crate::bridge::{
-    BridgeEnqueueOutcome, BridgeEnqueuePayload, BridgeHandler, BridgePingInfo, LocalBridgeServer,
+    BridgeEnqueueOutcome, BridgeEnqueuePayload, BridgeFolderItem, BridgeHandler, BridgePingInfo,
+    LocalBridgeServer,
 };
 use crate::error::AppError;
 use crate::models::{
     AppSettings, ArchiveInfo, BackupExportResult, BackupImportResult, BridgeStatus,
-    ChannelCheckResult, ChannelSubscription, ChapterInfo, ConflictPolicy, ConflictPrompt,
-    DownloadFormat, DownloadOptions, DuplicateCheckResult, EngineStatus, EngineUpdateState,
-    HistoryEntry, InboundHandoffEvent, Language, LegacyDetection, LegacyMigrationPreview,
-    LegacyMigrationResult, LibraryItem, MediaPreview, MigrationRollbackResult, MissedScheduleItem,
-    NotificationBanner, PlaylistInfo, PostQueueAction, PowerActionStatus, PowerCountdownState,
+    ChannelCheckResult, ChannelSubscription, ChapterInfo, ClipboardPromptEvent, ConflictPolicy,
+    ConflictPrompt, DownloadFormat, DownloadOptions, DuplicateCheckResult, EngineStatus,
+    EngineUpdateState, HistoryEntry, InboundHandoffEvent, Language, LegacyDetection,
+    LegacyMigrationPreview, LegacyMigrationResult, LibraryItem, MediaPreview,
+    MigrationRollbackResult, MissedScheduleItem, NotificationBanner, PairedClientInfo,
+    PairingChallengeInfo, PlaylistInfo, PostQueueAction, PowerActionStatus, PowerCountdownState,
     QueueSnapshot, ScheduleRecurrence, ScheduledDownload, SearchResponse, SettingsPatch, SubsMode,
     TaskRecord, TaskStatus, ThemeState, TrayLifecycleStatus, WindowsIntegrationStatus,
 };
@@ -88,6 +96,188 @@ pub struct AppState {
     pub queue_save_error: Arc<Mutex<Option<String>>>,
     pub app_update_state: Arc<Mutex<app_updater::AppUpdateStatus>>,
     pub app_update_cancel: Arc<AtomicBool>,
+    pub clipboard_watcher: Arc<clipboard::ClipboardWatcher>,
+    pub clipboard_suppression: Arc<Mutex<clipboard::ClipboardSuppression>>,
+    pub pending_clipboard_offer: Arc<Mutex<Option<ClipboardPromptEvent>>>,
+    pub hotkey_manager: Arc<hotkeys::GlobalHotkeyManager>,
+    pub notification_grouper: Arc<Mutex<notifications::NotificationGrouper>>,
+    pub last_tray_refresh_ms: Arc<AtomicU64>,
+    pub last_taskbar_state: Arc<Mutex<Option<taskbar::TaskbarState>>>,
+}
+
+fn main_hwnd_isize(app: &AppHandle) -> isize {
+    #[cfg(windows)]
+    {
+        if let Some(win) = app.get_webview_window("main") {
+            if let Ok(hwnd) = win.hwnd() {
+                return hwnd.0 as isize;
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+    }
+    0
+}
+
+fn sync_taskbar_and_tray(
+    app: &AppHandle,
+    store: &AppStore,
+    tasks: &[TaskRecord],
+    last_tray_ms: &AtomicU64,
+    last_tb_slot: &Mutex<Option<taskbar::TaskbarState>>,
+    force_tray: bool,
+) {
+    let settings = store.load_settings().ok();
+    let lang = settings.as_ref().map(|s| s.language).unwrap_or(Language::Ar);
+    let privacy = settings
+        .as_ref()
+        .map(|s| s.notification_privacy_mode)
+        .unwrap_or(false);
+    let overlay_on = settings
+        .as_ref()
+        .map(|s| s.taskbar_numeric_overlay_enabled)
+        .unwrap_or(true);
+    let pinned_id = settings.as_ref().and_then(|s| s.pinned_taskbar_task_id);
+
+    let tb_state = taskbar::compute_taskbar_state(tasks, pinned_id, privacy, lang, overlay_on);
+    let changed = last_tb_slot
+        .lock()
+        .ok()
+        .map(|mut g| {
+            let diff = g.as_ref() != Some(&tb_state);
+            if diff {
+                *g = Some(tb_state.clone());
+            }
+            diff
+        })
+        .unwrap_or(true);
+
+    if changed {
+        if let Some(win) = app.get_webview_window("main") {
+            let _ = win.set_title(&tb_state.title);
+        }
+        let hwnd = main_hwnd_isize(app);
+        if hwnd != 0 {
+            let _ = taskbar::apply_taskbar_state_to_hwnd(hwnd, &tb_state);
+        }
+        let _ = app.emit("rf-taskbar-updated", tb_state);
+    }
+
+    let now = now_ms();
+    let prev = last_tray_ms.load(Ordering::Acquire);
+    if force_tray || now.saturating_sub(prev) >= 1000 {
+        last_tray_ms.store(now, Ordering::Release);
+        tray::refresh_tray_progress(app, lang, tasks, privacy);
+    }
+}
+
+fn show_clipboard_prompt_window(app: &AppHandle, offer: &ClipboardPromptEvent) {
+    let _ = app.emit("rf-clipboard-offer", offer.clone());
+    if let Some(win) = app.get_webview_window("clipboard-prompt") {
+        let _ = win.show();
+        return;
+    }
+    let url = tauri::WebviewUrl::App("index.html?view=clipboard-prompt".into());
+    let built = tauri::WebviewWindowBuilder::new(app, "clipboard-prompt", url)
+        .title("ReelFinch")
+        .inner_size(380.0, 156.0)
+        .resizable(false)
+        .decorations(false)
+        .always_on_top(true)
+        .focused(false)
+        .skip_taskbar(true)
+        .build();
+    if let Ok(win) = built {
+        #[cfg(windows)]
+        {
+            if let Ok(hwnd) = win.hwnd() {
+                unsafe {
+                    use windows_sys::Win32::UI::WindowsAndMessaging::{
+                        GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_NOACTIVATE,
+                        WS_EX_TOOLWINDOW,
+                    };
+                    let raw = hwnd.0 as windows_sys::Win32::Foundation::HWND;
+                    let ex = GetWindowLongPtrW(raw, GWL_EXSTYLE);
+                    let _ = SetWindowLongPtrW(
+                        raw,
+                        GWL_EXSTYLE,
+                        ex | (WS_EX_NOACTIVATE as isize) | (WS_EX_TOOLWINDOW as isize),
+                    );
+                }
+            }
+        }
+        let _ = win.show();
+    }
+}
+
+fn start_clipboard_watcher_for_app(app: &AppHandle, st: &AppState) {
+    let app_c = app.clone();
+    st.clipboard_watcher.start(move |raw_text| {
+        let st_i = app_c.state::<AppState>();
+        let now = now_ms();
+        let fs_busy = clipboard::is_fullscreen_or_busy();
+        let offer_opt = st_i
+            .clipboard_suppression
+            .lock()
+            .ok()
+            .and_then(|mut sup| {
+                sup.evaluate_text(&raw_text, now, fs_busy, |vid| {
+                    let needle = format!("yt:{vid}");
+                    st_i.queue
+                        .lock()
+                        .ok()
+                        .map(|q| {
+                            q.tasks().iter().any(|t| {
+                                !t.is_parent
+                                    && (t.status.is_queued_or_active() || t.status == TaskStatus::Paused)
+                                    && t.duplicate_key
+                                        .as_deref()
+                                        .map(|k| k.contains(&needle) || k.contains(vid))
+                                        .unwrap_or(false)
+                            })
+                        })
+                        .unwrap_or(false)
+                })
+            });
+        if let Some(offer) = offer_opt {
+            let evt = ClipboardPromptEvent {
+                video_id: offer.video_id,
+                canonical_url: offer.canonical_url,
+                detected_at_ms: offer.detected_at_ms,
+            };
+            if let Ok(mut g) = st_i.pending_clipboard_offer.lock() {
+                *g = Some(evt.clone());
+            }
+            show_clipboard_prompt_window(&app_c, &evt);
+        }
+    });
+}
+
+fn trigger_global_hotkey_paste(app: &AppHandle) {
+    let Some(raw) = clipboard::read_clipboard_unicode_text() else {
+        return;
+    };
+    let clean = raw.trim().to_string();
+    if let Ok(valid) = validate_media_url(&clean) {
+        let st = app.state::<AppState>();
+        tray::restore_main_window(app);
+        st.in_tray.store(false, Ordering::Release);
+        st.emit_tray_status(app);
+        let evt = InboundHandoffEvent {
+            kind: "url".to_string(),
+            url: Some(valid),
+            mode: Some("preview".to_string()),
+            quality: None,
+            urls: Vec::new(),
+            source: "hotkey".to_string(),
+        };
+        if let Ok(mut pending) = st.pending_handoffs.lock() {
+            pending.push(evt.clone());
+        }
+        let _ = app.emit("rf-inbound-handoff", evt);
+    }
 }
 
 fn emit_queue_save_error_state(app: &AppHandle, detail: Option<&str>) {
@@ -168,8 +358,23 @@ impl AppState {
     }
 
     pub fn emit_queue(&self, app: &AppHandle) {
-        if let Ok(q) = self.queue.lock() {
-            let _ = app.emit("rf-queue-updated", q.snapshot());
+        let snap_tasks = if let Ok(q) = self.queue.lock() {
+            let snap = q.snapshot();
+            let tasks = snap.tasks.clone();
+            let _ = app.emit("rf-queue-updated", snap);
+            Some(tasks)
+        } else {
+            None
+        };
+        if let Some(tasks) = snap_tasks {
+            sync_taskbar_and_tray(
+                app,
+                &self.store,
+                &tasks,
+                &self.last_tray_refresh_ms,
+                &self.last_taskbar_state,
+                false,
+            );
         }
     }
 
@@ -321,6 +526,9 @@ struct SchedulerCtx {
     power_countdown: Arc<Mutex<Option<PowerCountdownState>>>,
     power_countdown_seq: Arc<AtomicU64>,
     queue_save_error: Arc<Mutex<Option<String>>>,
+    notification_grouper: Arc<Mutex<notifications::NotificationGrouper>>,
+    last_tray_refresh_ms: Arc<AtomicU64>,
+    last_taskbar_state: Arc<Mutex<Option<taskbar::TaskbarState>>>,
 }
 
 impl SchedulerCtx {
@@ -337,6 +545,9 @@ impl SchedulerCtx {
             power_countdown: Arc::clone(&state.power_countdown),
             power_countdown_seq: Arc::clone(&state.power_countdown_seq),
             queue_save_error: Arc::clone(&state.queue_save_error),
+            notification_grouper: Arc::clone(&state.notification_grouper),
+            last_tray_refresh_ms: Arc::clone(&state.last_tray_refresh_ms),
+            last_taskbar_state: Arc::clone(&state.last_taskbar_state),
         }
     }
 
@@ -348,8 +559,23 @@ impl SchedulerCtx {
     }
 
     fn emit_queue(&self) {
-        if let Ok(q) = self.queue.lock() {
-            let _ = self.app.emit("rf-queue-updated", q.snapshot());
+        let snap_tasks = if let Ok(q) = self.queue.lock() {
+            let snap = q.snapshot();
+            let tasks = snap.tasks.clone();
+            let _ = self.app.emit("rf-queue-updated", snap);
+            Some(tasks)
+        } else {
+            None
+        };
+        if let Some(tasks) = snap_tasks {
+            sync_taskbar_and_tray(
+                &self.app,
+                &self.store,
+                &tasks,
+                &self.last_tray_refresh_ms,
+                &self.last_taskbar_state,
+                false,
+            );
         }
     }
 
@@ -978,7 +1204,7 @@ impl SchedulerCtx {
                 t.status = TaskStatus::Finished;
                 t.title = display_title.clone();
                 t.percent = 100.0;
-                t.filepath = Some(final_path_str);
+                t.filepath = Some(final_path_str.clone());
                 t.file_size_bytes = Some(size_bytes);
                 t.speed_bps = None;
                 t.eta_secs = Some(0.0);
@@ -989,10 +1215,13 @@ impl SchedulerCtx {
             q.set_banner(Some(NotificationBanner {
                 kind: "success".to_string(),
                 code: "task_finished".to_string(),
-                detail: display_title,
+                detail: display_title.clone(),
                 summary: Some(sum),
             }));
             q.remove_pending_conflict(task.task_id);
+        }
+        if let Ok(mut g) = self.notification_grouper.lock() {
+            g.push_completed(display_title, final_path_str, task.dest_dir.clone(), now_ms());
         }
         self.persist_queue();
         self.emit_queue();
@@ -2651,7 +2880,28 @@ fn enqueue_task_internal(
     title_override: Option<String>,
     allow_duplicate: bool,
 ) -> Result<TaskRecord, AppError> {
-    let valid_url = validate_media_url(url)?;
+    let norm_req = intake::IntakeRequest {
+        url: url.to_string(),
+        scope: None,
+        format: Some(match format {
+            DownloadFormat::Mp4 => "mp4".to_string(),
+            DownloadFormat::Mp3 => "mp3".to_string(),
+        }),
+        quality_override: quality_override.clone(),
+        audio_format_id: options.audio_format_id.clone(),
+        trim_start_secs: options.trim_start_secs,
+        trim_end_secs: options.trim_end_secs,
+        chapter_index: options.chapter_index,
+        subs_mode: Some(options.subs_mode),
+        subs_langs: Some(options.subs_langs.clone()),
+        dest_dir: Some(dest_dir.to_string()),
+        title: title_override.clone(),
+        source: intake::IntakeSource::Desktop,
+        force_duplicate: allow_duplicate,
+        open_preview_only: false,
+    };
+    let normalized = intake::validate_and_normalize_intake(&norm_req)?;
+    let valid_url = normalized.canonical_url;
     let valid_dest = validate_dest_dir(dest_dir)?;
     let settings = state.store.load_settings()?;
     let cp = conflict_policy.unwrap_or(settings.conflict_policy);
@@ -2662,7 +2912,7 @@ fn enqueue_task_internal(
     if let (Some(st), Some(et)) = (options.trim_start_secs, options.trim_end_secs) {
         media_ops::validate_trim_range(st, et, None, false)?;
     }
-    let dup_key = media_ops::build_canonical_duplicate_key(&valid_url, format, &options);
+    let dup_key = normalized.duplicate_key;
     if !allow_duplicate {
         let dup = find_duplicate_match(state, &dup_key);
         if dup.is_duplicate {
@@ -3392,8 +3642,54 @@ impl BridgeHandler for AppBridgeHandler {
         }
     }
 
+    fn on_list_folders(&self) -> Vec<BridgeFolderItem> {
+        let st = self.app.state::<AppState>();
+        let Ok(settings) = st.store.load_settings() else {
+            return Vec::new();
+        };
+        let mut out = vec![BridgeFolderItem {
+            id: "default".to_string(),
+            label: Path::new(&settings.default_dir)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("Default")
+                .to_string(),
+            path: settings.default_dir.clone(),
+            is_default: true,
+        }];
+        for (idx, pf) in settings.pinned_folders.iter().enumerate() {
+            if pf.eq_ignore_ascii_case(&settings.default_dir) {
+                continue;
+            }
+            let lbl = Path::new(pf)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("Folder")
+                .to_string();
+            out.push(BridgeFolderItem {
+                id: format!("pin_{idx}"),
+                label: lbl,
+                path: pf.clone(),
+                is_default: false,
+            });
+        }
+        out
+    }
+
+    fn on_pairing_requested(&self, challenge: PairingChallengeInfo) {
+        tray::restore_main_window(&self.app);
+        let st = self.app.state::<AppState>();
+        st.in_tray.store(false, Ordering::Release);
+        st.emit_tray_status(&self.app);
+        let _ = self.app.emit("rf-pairing-requested", challenge);
+    }
+
     fn on_enqueue(&self, payload: BridgeEnqueuePayload) -> Result<BridgeEnqueueOutcome, AppError> {
         let st = self.app.state::<AppState>();
+        if let Ok(mut sup) = st.clipboard_suppression.lock() {
+            sup.record_extension_url(&payload.url, now_ms());
+        }
+
         let mode_low = payload
             .mode
             .as_deref()
@@ -3401,13 +3697,41 @@ impl BridgeHandler for AppBridgeHandler {
             .trim()
             .to_ascii_lowercase();
 
+        let norm_res = intake::validate_and_normalize_intake(&intake::IntakeRequest {
+            url: payload.url.clone(),
+            scope: payload.scope.clone().or_else(|| {
+                if mode_low == "playlist" {
+                    Some("playlist".to_string())
+                } else {
+                    None
+                }
+            }),
+            format: Some(if matches!(mode_low.as_str(), "audio" | "mp3") {
+                "mp3".to_string()
+            } else {
+                "mp4".to_string()
+            }),
+            quality_override: payload.quality.clone(),
+            audio_format_id: None,
+            trim_start_secs: None,
+            trim_end_secs: None,
+            chapter_index: None,
+            subs_mode: None,
+            subs_langs: None,
+            dest_dir: payload.dest_dir.clone(),
+            title: payload.title.clone(),
+            source: intake::IntakeSource::ExtensionBridge,
+            force_duplicate: false,
+            open_preview_only: matches!(mode_low.as_str(), "preview" | "playlist" | "thumbnail"),
+        })?;
+
         if matches!(mode_low.as_str(), "preview" | "playlist" | "thumbnail") {
             tray::restore_main_window(&self.app);
             st.in_tray.store(false, Ordering::Release);
             st.emit_tray_status(&self.app);
             let evt = InboundHandoffEvent {
                 kind: "url".to_string(),
-                url: Some(payload.url),
+                url: Some(norm_res.canonical_url),
                 mode: Some(mode_low),
                 quality: payload.quality,
                 urls: Vec::new(),
@@ -3420,14 +3744,12 @@ impl BridgeHandler for AppBridgeHandler {
             return Ok(BridgeEnqueueOutcome {
                 status: "opened_preview".to_string(),
                 task_id: None,
+                existing_task_id: None,
+                message: None,
             });
         }
 
-        let dl_fmt = if matches!(mode_low.as_str(), "audio" | "mp3") {
-            DownloadFormat::Mp3
-        } else {
-            DownloadFormat::Mp4
-        };
+        let dl_fmt = norm_res.format;
         let settings = st.store.load_settings()?;
         let dest_dir = payload
             .dest_dir
@@ -3437,7 +3759,7 @@ impl BridgeHandler for AppBridgeHandler {
         match enqueue_task_internal(
             &self.app,
             &st,
-            &payload.url,
+            &norm_res.canonical_url,
             dl_fmt,
             &dest_dir,
             None,
@@ -3450,22 +3772,21 @@ impl BridgeHandler for AppBridgeHandler {
             Ok(rec) => Ok(BridgeEnqueueOutcome {
                 status: "enqueued".to_string(),
                 task_id: Some(rec.task_id),
+                existing_task_id: None,
+                message: None,
             }),
             Err(e) if e.code == "duplicate_task" => {
-                let dup_key = media_ops::build_canonical_duplicate_key(
-                    &payload.url,
-                    dl_fmt,
-                    &DownloadOptions::default(),
-                );
                 let existing_id = st.queue.lock().ok().and_then(|q| {
                     q.tasks()
                         .iter()
-                        .find(|t| t.duplicate_key.as_deref() == Some(dup_key.as_str()))
+                        .find(|t| t.duplicate_key.as_deref() == Some(norm_res.duplicate_key.as_str()))
                         .map(|t| t.task_id)
                 });
                 Ok(BridgeEnqueueOutcome {
                     status: "duplicate".to_string(),
                     task_id: existing_id,
+                    existing_task_id: existing_id,
+                    message: Some("Already in queue.".to_string()),
                 })
             }
             Err(e) => Err(e),
@@ -3812,8 +4133,28 @@ fn dispatch_inbound_cli_args(app: &AppHandle, args: &[String], restore_window: b
         st.in_tray.store(false, Ordering::Release);
         st.emit_tray_status(app);
     }
-    for raw in args {
-        let arg = raw.trim().trim_matches('"');
+    let mut i = 0usize;
+    while i < args.len() {
+        let arg = args[i].trim().trim_matches('"');
+        if arg.eq_ignore_ascii_case("--action") {
+            if let Some(act_raw) = args.get(i + 1) {
+                let act = act_raw.trim().to_ascii_lowercase();
+                if act == "toggle_pause_all" {
+                    handle_tray_menu_action(app, tray::MENU_PAUSE_RESUME);
+                } else {
+                    let view = match act.as_str() {
+                        "open_queue" => "queue",
+                        "open_library" => "library",
+                        _ => "download",
+                    };
+                    tray::restore_main_window(app);
+                    let _ = app.emit("rf-navigate-view", view);
+                }
+                i += 2;
+                continue;
+            }
+        }
+        i += 1;
         if arg.is_empty() || arg.starts_with("--") {
             continue;
         }
@@ -3867,7 +4208,7 @@ fn dispatch_inbound_cli_args(app: &AppHandle, args: &[String], restore_window: b
                 .map(|s| s.to_ascii_lowercase())
                 .unwrap_or_default();
             if matches!(ext.as_str(), "byload" | "ytdn" | "txt") && p.is_file() {
-                match media_ops::parse_batch_links_file(p) {
+                match intake::parse_batch_file_urls(p) {
                     Ok(urls) => {
                         let evt = InboundHandoffEvent {
                             kind: "batch_file".to_string(),
@@ -3932,6 +4273,8 @@ fn perform_clean_shutdown(app: &AppHandle, record_full_exit_timestamp: bool) {
             .append_error_log("shutdown", &format!("queue save failed on shutdown: {}", e.message));
     }
 
+    st.clipboard_watcher.stop();
+    st.hotkey_manager.unregister();
     if let Ok(mut br) = st.bridge.lock() {
         if let Some(srv) = br.take() {
             srv.stop();
@@ -4031,14 +4374,519 @@ fn handle_tray_menu_action(app: &AppHandle, menu_id: &str) {
                 }
             });
         }
+        tray::MENU_OPEN_DOWNLOADS => {
+            let st = app.state::<AppState>();
+            if let Ok(settings) = st.store.load_settings() {
+                let _ = open_file_os(Path::new(&settings.default_dir));
+            }
+        }
         tray::MENU_FULL_EXIT => {
             let app_c = app.clone();
             thread::spawn(move || {
                 perform_clean_shutdown(&app_c, true);
             });
         }
+        other if other.starts_with(tray::MENU_JOB_PREFIX) => {
+            if let Ok(tid) = other[tray::MENU_JOB_PREFIX.len()..].parse::<u64>() {
+                let app_c = app.clone();
+                thread::spawn(move || {
+                    let st = app_c.state::<AppState>();
+                    let is_paused = st
+                        .queue
+                        .lock()
+                        .ok()
+                        .and_then(|q| q.get(tid).map(|t| t.status == TaskStatus::Paused))
+                        .unwrap_or(false);
+                    let ctx = SchedulerCtx::from_state(&app_c, &st);
+                    if is_paused {
+                        if let Ok(mut q) = st.queue.lock() {
+                            q.update_task(tid, |t| {
+                                t.status = TaskStatus::Queued;
+                                t.error_detail = None;
+                                t.updated_at_ms = now_ms();
+                            });
+                        }
+                        ctx.persist_queue();
+                        ctx.emit_queue();
+                        ctx.pump();
+                    } else {
+                        let ctrl_opt = st.controls.lock().ok().and_then(|m| m.get(&tid).cloned());
+                        if let Some(ctrl) = ctrl_opt {
+                            ctrl.pause_requested.store(true, Ordering::Release);
+                            let _ = ctrl.terminate_job();
+                        }
+                        if let Ok(mut q) = st.queue.lock() {
+                            q.update_task(tid, |t| {
+                                t.status = TaskStatus::Paused;
+                                t.speed_bps = None;
+                                t.eta_secs = None;
+                                t.updated_at_ms = now_ms();
+                            });
+                        }
+                        ctx.persist_queue();
+                        ctx.emit_queue();
+                    }
+                });
+            }
+        }
         _ => {}
     }
+}
+
+// ---------- RF09 Tauri Commands ----------
+
+#[tauri::command]
+fn submit_intake(
+    req: intake::IntakeRequest,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<intake::IntakeReceipt, AppError> {
+    let norm = match intake::validate_and_normalize_intake(&req) {
+        Ok(n) => n,
+        Err(e) => {
+            return Ok(intake::IntakeReceipt::rejected(
+                req.source,
+                &e.code,
+                e.message,
+            ));
+        }
+    };
+    if req.open_preview_only {
+        tray::restore_main_window(&app);
+        let evt = InboundHandoffEvent {
+            kind: "url".to_string(),
+            url: Some(norm.canonical_url.clone()),
+            mode: Some("preview".to_string()),
+            quality: norm.quality_override.clone(),
+            urls: Vec::new(),
+            source: req.source.as_str().to_string(),
+        };
+        if let Ok(mut pending) = state.pending_handoffs.lock() {
+            pending.push(evt.clone());
+        }
+        let _ = app.emit("rf-inbound-handoff", evt);
+        return Ok(intake::IntakeReceipt {
+            status: "opened_preview".to_string(),
+            task_id: None,
+            existing_task_id: None,
+            canonical_url: intake::redact_url_for_log(&norm.canonical_url),
+            effective_scope: norm.effective_scope,
+            duplicate_key: norm.duplicate_key,
+            error_code: None,
+            message: "Opened in preview.".to_string(),
+            source: req.source.as_str().to_string(),
+        });
+    }
+    let settings = state.store.load_settings()?;
+    let dest_dir = req
+        .dest_dir
+        .filter(|d| !d.trim().is_empty())
+        .unwrap_or(settings.default_dir);
+
+    match enqueue_task_internal(
+        &app,
+        &state,
+        &norm.canonical_url,
+        norm.format,
+        &dest_dir,
+        None,
+        None,
+        norm.quality_override.clone(),
+        norm.options.clone(),
+        req.title,
+        req.force_duplicate,
+    ) {
+        Ok(rec) => Ok(intake::IntakeReceipt {
+            status: "enqueued".to_string(),
+            task_id: Some(rec.task_id),
+            existing_task_id: None,
+            canonical_url: intake::redact_url_for_log(&norm.canonical_url),
+            effective_scope: norm.effective_scope,
+            duplicate_key: norm.duplicate_key,
+            error_code: None,
+            message: "Enqueued cleanly.".to_string(),
+            source: req.source.as_str().to_string(),
+        }),
+        Err(e) if e.code == "duplicate_task" => {
+            let existing_id = state.queue.lock().ok().and_then(|q| {
+                q.tasks()
+                    .iter()
+                    .find(|t| t.duplicate_key.as_deref() == Some(norm.duplicate_key.as_str()))
+                    .map(|t| t.task_id)
+            });
+            Ok(intake::IntakeReceipt {
+                status: "duplicate".to_string(),
+                task_id: None,
+                existing_task_id: existing_id,
+                canonical_url: intake::redact_url_for_log(&norm.canonical_url),
+                effective_scope: norm.effective_scope,
+                duplicate_key: norm.duplicate_key,
+                error_code: Some("duplicate_task".to_string()),
+                message: e.message,
+                source: req.source.as_str().to_string(),
+            })
+        }
+        Err(e) => Ok(intake::IntakeReceipt::rejected(req.source, &e.code, e.message)),
+    }
+}
+
+#[tauri::command]
+fn import_dropped_batch_file(path: String) -> Result<Vec<String>, AppError> {
+    intake::parse_batch_file_urls(Path::new(&path))
+}
+
+#[derive(serde::Serialize)]
+struct PairingStatePayload {
+    clients: Vec<PairedClientInfo>,
+    pending: Vec<PairingChallengeInfo>,
+}
+
+#[tauri::command]
+fn get_pairing_state(state: State<'_, AppState>) -> Result<PairingStatePayload, AppError> {
+    let guard = state
+        .bridge
+        .lock()
+        .map_err(|_| AppError::internal("bridge lock poisoned"))?;
+    let Some(ref srv) = *guard else {
+        return Ok(PairingStatePayload {
+            clients: Vec::new(),
+            pending: Vec::new(),
+        });
+    };
+    Ok(PairingStatePayload {
+        clients: srv.list_paired_clients(),
+        pending: srv.list_pending_challenges(),
+    })
+}
+
+#[tauri::command]
+fn approve_pairing_challenge(
+    challenge_id: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<PairedClientInfo, AppError> {
+    let info = {
+        let guard = state
+            .bridge
+            .lock()
+            .map_err(|_| AppError::internal("bridge lock poisoned"))?;
+        let srv = guard
+            .as_ref()
+            .ok_or_else(|| AppError::internal("Local bridge is not running."))?;
+        srv.approve_challenge(&challenge_id)?
+    };
+    let _ = app.emit("rf-pairing-updated", info.clone());
+    Ok(info)
+}
+
+#[tauri::command]
+fn deny_pairing_challenge(challenge_id: String, app: AppHandle, state: State<'_, AppState>) -> bool {
+    let ok = state
+        .bridge
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().map(|s| s.deny_challenge(&challenge_id)))
+        .unwrap_or(false);
+    let _ = app.emit("rf-pairing-updated", serde_json::json!({ "denied": ok }));
+    ok
+}
+
+#[tauri::command]
+fn revoke_paired_client(client_id: String, app: AppHandle, state: State<'_, AppState>) -> bool {
+    let ok = state
+        .bridge
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().map(|s| s.revoke_client(&client_id)))
+        .unwrap_or(false);
+    let _ = app.emit("rf-pairing-updated", serde_json::json!({ "revoked": ok }));
+    ok
+}
+
+#[tauri::command]
+fn revoke_all_paired_clients(app: AppHandle, state: State<'_, AppState>) -> usize {
+    let n = state
+        .bridge
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().map(|s| s.revoke_all_clients()))
+        .unwrap_or(0);
+    let _ = app.emit("rf-pairing-updated", serde_json::json!({ "revoked_all": n }));
+    n
+}
+
+#[tauri::command]
+fn set_clipboard_watch_enabled(
+    enabled: bool,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<AppSettings, AppError> {
+    let updated = state.store.update_settings(SettingsPatch {
+        clipboard_watch_enabled: Some(enabled),
+        ..SettingsPatch::default()
+    })?;
+    if enabled {
+        start_clipboard_watcher_for_app(&app, &state);
+    } else {
+        state.clipboard_watcher.stop();
+        if let Some(w) = app.get_webview_window("clipboard-prompt") {
+            let _ = w.hide();
+        }
+    }
+    Ok(updated)
+}
+
+#[tauri::command]
+fn set_clipboard_quiet_mode(
+    quiet: bool,
+    state: State<'_, AppState>,
+) -> Result<AppSettings, AppError> {
+    let updated = state.store.update_settings(SettingsPatch {
+        clipboard_quiet_mode: Some(quiet),
+        ..SettingsPatch::default()
+    })?;
+    if let Ok(mut sup) = state.clipboard_suppression.lock() {
+        sup.set_quiet_mode(quiet);
+    }
+    Ok(updated)
+}
+
+#[tauri::command]
+fn record_self_copy(text: String, state: State<'_, AppState>) {
+    if let Ok(mut sup) = state.clipboard_suppression.lock() {
+        sup.record_self_copy(&text, now_ms());
+    }
+}
+
+#[tauri::command]
+fn get_pending_clipboard_offer(state: State<'_, AppState>) -> Option<ClipboardPromptEvent> {
+    state.pending_clipboard_offer.lock().ok().and_then(|g| g.clone())
+}
+
+#[tauri::command]
+fn dismiss_clipboard_prompt(
+    video_id: Option<String>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) {
+    if let Some(vid) = video_id {
+        if let Ok(mut sup) = state.clipboard_suppression.lock() {
+            sup.record_dismissed(&vid, now_ms());
+        }
+    }
+    if let Ok(mut g) = state.pending_clipboard_offer.lock() {
+        *g = None;
+    }
+    if let Some(w) = app.get_webview_window("clipboard-prompt") {
+        let _ = w.hide();
+    }
+}
+
+#[tauri::command]
+fn get_global_hotkey_status(state: State<'_, AppState>) -> hotkeys::HotkeyStatus {
+    state.hotkey_manager.status()
+}
+
+#[tauri::command]
+fn set_global_hotkey(
+    enabled: bool,
+    chord: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<hotkeys::HotkeyStatus, AppError> {
+    if !enabled {
+        state.hotkey_manager.unregister();
+        let _ = state.store.update_settings(SettingsPatch {
+            global_hotkey_enabled: Some(false),
+            global_hotkey_chord: Some(chord),
+            ..SettingsPatch::default()
+        });
+        return Ok(state.hotkey_manager.status());
+    }
+    let app_hk = app.clone();
+    match state.hotkey_manager.register(&chord, move || {
+        trigger_global_hotkey_paste(&app_hk);
+    }) {
+        Ok(st) => {
+            let _ = state.store.update_settings(SettingsPatch {
+                global_hotkey_enabled: Some(true),
+                global_hotkey_chord: Some(st.chord.clone()),
+                ..SettingsPatch::default()
+            });
+            Ok(st)
+        }
+        Err(e) => {
+            // Never leave toggle silently enabled on conflict!
+            let _ = state.store.update_settings(SettingsPatch {
+                global_hotkey_enabled: Some(false),
+                global_hotkey_chord: Some(chord),
+                ..SettingsPatch::default()
+            });
+            Err(e)
+        }
+    }
+}
+
+#[tauri::command]
+fn set_taskbar_pin(
+    task_id: Option<u64>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<AppSettings, AppError> {
+    let updated = state.store.update_settings(SettingsPatch {
+        pinned_taskbar_task_id: Some(task_id.unwrap_or(0)),
+        ..SettingsPatch::default()
+    })?;
+    if let Ok(q) = state.queue.lock() {
+        sync_taskbar_and_tray(
+            &app,
+            &state.store,
+            q.tasks(),
+            &state.last_tray_refresh_ms,
+            &state.last_taskbar_state,
+            true,
+        );
+    }
+    Ok(updated)
+}
+
+#[tauri::command]
+fn set_taskbar_overlay_enabled(
+    enabled: bool,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<AppSettings, AppError> {
+    let updated = state.store.update_settings(SettingsPatch {
+        taskbar_numeric_overlay_enabled: Some(enabled),
+        ..SettingsPatch::default()
+    })?;
+    if let Ok(q) = state.queue.lock() {
+        sync_taskbar_and_tray(
+            &app,
+            &state.store,
+            q.tasks(),
+            &state.last_tray_refresh_ms,
+            &state.last_taskbar_state,
+            true,
+        );
+    }
+    Ok(updated)
+}
+
+#[derive(serde::Serialize)]
+struct TaskbarStatusPayload {
+    state: Option<taskbar::TaskbarState>,
+    rebind_count: u64,
+}
+
+#[tauri::command]
+fn get_taskbar_status(state: State<'_, AppState>) -> TaskbarStatusPayload {
+    TaskbarStatusPayload {
+        state: state.last_taskbar_state.lock().ok().and_then(|g| g.clone()),
+        rebind_count: taskbar::get_taskbar_rebind_count(),
+    }
+}
+
+#[tauri::command]
+fn trigger_taskbar_rebind_test(app: AppHandle) -> u64 {
+    #[cfg(windows)]
+    {
+        let hwnd = main_hwnd_isize(&app);
+        if hwnd != 0 {
+            let msg_name: Vec<u16> = "TaskbarButtonCreated"
+                .encode_utf16()
+                .chain(std::iter::once(0))
+                .collect();
+            let msg_id = unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::RegisterWindowMessageW(msg_name.as_ptr())
+            };
+            if msg_id != 0 {
+                unsafe {
+                    let _ = windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW(
+                        hwnd as windows_sys::Win32::Foundation::HWND,
+                        msg_id,
+                        0,
+                        0,
+                    );
+                }
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+    }
+    taskbar::get_taskbar_rebind_count()
+}
+
+#[tauri::command]
+fn set_jump_list_enabled(
+    enabled: bool,
+    state: State<'_, AppState>,
+) -> Result<AppSettings, AppError> {
+    if enabled {
+        let exe = std::env::current_exe()
+            .map_err(|e| AppError::io(format!("Cannot locate executable: {e}")))?;
+        let lang = state.store.load_settings()?.language;
+        jumplist::apply_static_jump_list(&exe, lang)?;
+    } else {
+        jumplist::clear_jump_list()?;
+    }
+    state.store.update_settings(SettingsPatch {
+        jump_list_enabled: Some(enabled),
+        ..SettingsPatch::default()
+    })
+}
+
+#[tauri::command]
+fn set_notification_privacy_mode(
+    privacy_mode: bool,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<AppSettings, AppError> {
+    let updated = state.store.update_settings(SettingsPatch {
+        notification_privacy_mode: Some(privacy_mode),
+        ..SettingsPatch::default()
+    })?;
+    if let Ok(q) = state.queue.lock() {
+        sync_taskbar_and_tray(
+            &app,
+            &state.store,
+            q.tasks(),
+            &state.last_tray_refresh_ms,
+            &state.last_taskbar_state,
+            true,
+        );
+    }
+    Ok(updated)
+}
+
+#[tauri::command]
+fn flush_notifications_now(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Option<notifications::CompletionNotice> {
+    let cfg = state.store.load_settings().ok();
+    let privacy = cfg
+        .as_ref()
+        .map(|c| c.notification_privacy_mode)
+        .unwrap_or(false);
+    let lang = cfg.as_ref().map(|c| c.language).unwrap_or(Language::Ar);
+    let notice = state
+        .notification_grouper
+        .lock()
+        .ok()
+        .and_then(|mut g| g.flush_if_ready(now_ms(), true, lang, privacy));
+    if let Some(ref n) = notice {
+        let _ = app.emit("rf-notification", n.clone());
+    }
+    notice
+}
+
+#[tauri::command]
+fn open_downloads_folder(state: State<'_, AppState>) -> Result<(), AppError> {
+    let settings = state.store.load_settings()?;
+    open_file_os(Path::new(&settings.default_dir))
 }
 
 pub fn run() {
@@ -4101,6 +4949,19 @@ pub fn run() {
         queue_save_error: Arc::new(Mutex::new(None)),
         app_update_state: Arc::new(Mutex::new(app_updater::get_app_update_status())),
         app_update_cancel: Arc::new(AtomicBool::new(false)),
+        clipboard_watcher: Arc::new(clipboard::ClipboardWatcher::new()),
+        clipboard_suppression: Arc::new(Mutex::new({
+            let mut s = clipboard::ClipboardSuppression::default();
+            if let Some(ref cfg) = initial_settings {
+                s.set_quiet_mode(cfg.clipboard_quiet_mode);
+            }
+            s
+        })),
+        pending_clipboard_offer: Arc::new(Mutex::new(None)),
+        hotkey_manager: Arc::new(hotkeys::GlobalHotkeyManager::new()),
+        notification_grouper: Arc::new(Mutex::new(notifications::NotificationGrouper::default())),
+        last_tray_refresh_ms: Arc::new(AtomicU64::new(0)),
+        last_taskbar_state: Arc::new(Mutex::new(None)),
     };
 
     let startup_args = cli_args;
@@ -4118,6 +4979,25 @@ pub fn run() {
             }
 
             let _ = tray::setup_system_tray(&handle, initial_lang, handle_tray_menu_action);
+            let _ = taskbar::install_taskbar_rebind_listener(main_hwnd_isize(&handle));
+
+            if let Some(ref cfg) = initial_settings {
+                let st_init = handle.state::<AppState>();
+                if cfg.clipboard_watch_enabled {
+                    start_clipboard_watcher_for_app(&handle, &st_init);
+                }
+                if cfg.global_hotkey_enabled {
+                    let app_hk = handle.clone();
+                    let _ = st_init.hotkey_manager.register(&cfg.global_hotkey_chord, move || {
+                        trigger_global_hotkey_paste(&app_hk);
+                    });
+                }
+                if cfg.jump_list_enabled {
+                    if let Ok(exe) = std::env::current_exe() {
+                        let _ = jumplist::apply_static_jump_list(&exe, cfg.language);
+                    }
+                }
+            }
 
             // Parse any protocol/batch CLI args passed on initial launch without blocking window show.
             if !startup_args.is_empty() {
@@ -4216,6 +5096,22 @@ pub fn run() {
                         thread::sleep(Duration::from_millis(100));
                     }
                     tick_count = tick_count.saturating_add(1);
+                    let notice_opt = st.notification_grouper.lock().ok().and_then(|mut g| {
+                        let cfg = st.store.load_settings().ok();
+                        let enabled = cfg.as_ref().map(|c| c.notifications_enabled).unwrap_or(true);
+                        let privacy = cfg.as_ref().map(|c| c.notification_privacy_mode).unwrap_or(false);
+                        let lang = cfg.as_ref().map(|c| c.language).unwrap_or(Language::Ar);
+                        if !enabled {
+                            return None;
+                        }
+                        g.flush_if_ready(now_ms(), false, lang, privacy)
+                    });
+                    if let Some(notice) = notice_opt {
+                        if !clipboard::is_fullscreen_or_busy() {
+                            notifications::show_windows_toast(&notice);
+                        }
+                        let _ = handle_bg.emit("rf-notification", notice);
+                    }
                     let woke = st.scheduler.check_wall_clock_drift();
                     if tick_count >= 2 || woke {
                         let _ = evaluate_schedules_internal(&handle_bg, &st, woke);
@@ -4378,6 +5274,28 @@ pub fn run() {
             apply_staged_app_update,
             retry_save_queue,
             get_queue_save_error,
+            submit_intake,
+            import_dropped_batch_file,
+            get_pairing_state,
+            approve_pairing_challenge,
+            deny_pairing_challenge,
+            revoke_paired_client,
+            revoke_all_paired_clients,
+            set_clipboard_watch_enabled,
+            set_clipboard_quiet_mode,
+            record_self_copy,
+            dismiss_clipboard_prompt,
+            get_pending_clipboard_offer,
+            set_global_hotkey,
+            get_global_hotkey_status,
+            set_taskbar_pin,
+            set_taskbar_overlay_enabled,
+            get_taskbar_status,
+            trigger_taskbar_rebind_test,
+            set_jump_list_enabled,
+            set_notification_privacy_mode,
+            flush_notifications_now,
+            open_downloads_folder,
         ]);
 
     let app_result = builder.build(tauri::generate_context!());
@@ -4435,6 +5353,8 @@ pub fn run() {
                                 &format!("queue save failed on exit: {}", e.message),
                             );
                         }
+                        st.clipboard_watcher.stop();
+                        st.hotkey_manager.unregister();
                         if let Ok(mut br) = st.bridge.lock() {
                             if let Some(srv) = br.take() {
                                 srv.stop();

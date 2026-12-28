@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "ReelFinch Companion",
   "version": "1.0.0",
-  "description": "Send videos, playlists, and media previews cleanly to ReelFinch with confirmed local receipt.",
+  "description": "Send YouTube videos, Shorts, playlists, and media previews cleanly to ReelFinch with explicit pairing and confirmed local receipt.",
   "permissions": [
     "contextMenus",
     "tabs",
@@ -11,6 +11,29 @@
   ],
   "host_permissions": [
     "http://127.0.0.1/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.youtube.com/*"
+      ],
+      "js": [
+        "youtube-content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "fonts/cairo-arabic.woff2",
+        "fonts/cairo-latin.woff2",
+        "fonts/plus-jakarta-sans-latin.woff2"
+      ],
+      "matches": [
+        "https://www.youtube.com/*"
+      ]
+    }
   ],
   "action": {
     "default_title": "ReelFinch Companion",

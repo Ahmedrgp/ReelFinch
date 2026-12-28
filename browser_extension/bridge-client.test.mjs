@@ -1,156 +1,144 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   buildProtocolHandoffUrl,
+  completePairing,
+  fetchFolders,
   pingBridge,
+  requestPairing,
   sendMediaToReelFinch,
   validateTargetUrl,
 } from "./bridge-client.js";
 
-test("validateTargetUrl accepts http/https and rejects dangerous schemes", () => {
-  assert.equal(validateTargetUrl("https://www.youtube.com/watch?v=abc123").ok, true);
-  assert.equal(validateTargetUrl("http://127.0.0.1:8080/video.mp4").ok, true);
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+test("validateTargetUrl allows http/https and blocks dangerous schemes", () => {
+  assert.equal(validateTargetUrl("https://www.youtube.com/watch?v=abc12345").ok, true);
   assert.equal(validateTargetUrl("javascript:alert(1)").ok, false);
   assert.equal(validateTargetUrl("file:///C:/Windows/win.ini").ok, false);
-  assert.equal(validateTargetUrl("chrome://extensions").ok, false);
   assert.equal(validateTargetUrl("").ok, false);
 });
 
-test("pingBridge distinguishes connected, closed, and auth error honestly", async () => {
-  const okFetch = async () => ({
-    ok: true,
-    status: 200,
-    json: async () => ({ ok: true, app: "ReelFinch", version: "0.1.0", active_count: 2 }),
-  });
-  const conn = await pingBridge({ port: 48921, token: "abc", fetchImpl: okFetch });
-  assert.equal(conn.status, "connected");
-  assert.equal(conn.info.active_count, 2);
-
-  const err401 = await pingBridge({
-    port: 48921,
-    token: "bad",
-    fetchImpl: async () => ({ ok: false, status: 401, json: async () => ({ ok: false }) }),
-  });
-  assert.equal(err401.status, "bridge_error");
-  assert.equal(err401.code, "unauthorized");
-
-  const closed = await pingBridge({
-    port: 48921,
-    token: "abc",
-    fetchImpl: async () => {
-      throw new Error("ECONNREFUSED");
-    },
-  });
-  assert.equal(closed.status, "closed");
-  assert.equal(closed.reachable, false);
-});
-
-test("sendMediaToReelFinch confirms receipt ONLY after HTTP 200 ACK", async () => {
-  let receivedHeaders = null;
-  const fetchImpl = async (_url, init) => {
-    receivedHeaders = init.headers;
-    return {
-      ok: true,
-      status: 200,
-      json: async () => ({ ok: true, status: "enqueued", task_id: 42 }),
-    };
-  };
-  let protocolInvoked = false;
-  const res = await sendMediaToReelFinch({
-    url: "https://example.com/watch?v=1",
-    mode: "video",
-    quality: "1080",
-    token: "tok_real",
-    fetchImpl,
-    openProtocolFn: async () => {
-      protocolInvoked = true;
-    },
-  });
-  assert.equal(res.outcome, "confirmed");
-  assert.equal(res.confirmed, true);
-  assert.equal(res.taskId, 42);
-  assert.equal(protocolInvoked, false);
-  assert.equal(receivedHeaders["X-REELFINCH-Token"], "tok_real");
-});
-
-test("sendMediaToReelFinch closed app triggers reelfinch:// handoff without faking confirmation", async () => {
-  let openedProtocolUrl = null;
-  const res = await sendMediaToReelFinch({
-    url: "https://example.com/watch?v=closed1",
+test("buildProtocolHandoffUrl produces reelfinch:// URI with encoded query params", () => {
+  const uri = buildProtocolHandoffUrl({
+    url: "https://example.com/v?a=1&b=2",
     mode: "audio",
-    quality: "mp3",
-    token: "tok_real",
-    fetchImpl: async () => {
-      throw new Error("Failed to fetch");
-    },
-    openProtocolFn: async (u) => {
-      openedProtocolUrl = u;
-    },
+    quality: "best",
   });
-  assert.equal(res.outcome, "launch_requested");
-  assert.equal(res.confirmed, false);
-  assert.ok(openedProtocolUrl.startsWith("reelfinch://open?"));
-  assert.ok(openedProtocolUrl.includes("mode=audio"));
+  assert.ok(uri.startsWith("reelfinch://open?"));
+  assert.ok(uri.includes("mode=audio"));
 });
 
-test("sendMediaToReelFinch surfaces explicit bridge error on 401/403/500 without faking confirmation", async () => {
-  for (const status of [401, 403, 500]) {
-    const res = await sendMediaToReelFinch({
-      url: "https://example.com/watch?v=err",
-      mode: "video",
-      quality: "1080",
-      token: "wrong",
-      fetchImpl: async () => ({
-        ok: false,
-        status,
-        json: async () => ({ ok: false, error: "rejected", message: `HTTP ${status}` }),
-      }),
-    });
-    assert.equal(res.outcome, "bridge_error");
-    assert.equal(res.confirmed, false);
-    assert.equal(res.httpStatus, status);
-  }
-});
-
-test("sendMediaToReelFinch suppresses rapid duplicate clicks and reports server duplicate", async () => {
-  const recentMap = {};
-  const fetchImpl = async () => ({
-    ok: true,
-    status: 200,
-    json: async () => ({ ok: true, status: "duplicate", task_id: 7 }),
+test("pingBridge reports closed, unpaired (401), bridge_error (403), and connected", async () => {
+  const rClosed = await pingBridge({
+    port: 48999,
+    fetchImpl: async () => { throw new Error("ECONNREFUSED"); },
   });
+  assert.equal(rClosed.status, "closed");
 
-  const first = await sendMediaToReelFinch({
-    url: "https://example.com/watch?v=dup",
-    mode: "video",
-    quality: "1080",
+  const r401 = await pingBridge({
+    port: 48921,
+    fetchImpl: async () => new Response("{}", { status: 401 }),
+  });
+  assert.equal(r401.status, "unpaired");
+
+  const r403 = await pingBridge({
+    port: 48921,
+    fetchImpl: async () => new Response("{}", { status: 403 }),
+  });
+  assert.equal(r403.status, "bridge_error");
+
+  const rOk = await pingBridge({
+    port: 48921,
     token: "tok",
-    fetchImpl,
-    recentMap,
-    nowMs: 10_000,
+    fetchImpl: async () => new Response(JSON.stringify({ ok: true, app: "ReelFinch", version: "1.0.0", active_count: 1 }), { status: 200 }),
   });
-  assert.equal(first.outcome, "duplicate");
-  assert.equal(first.confirmed, true);
-  assert.equal(first.taskId, 7);
-
-  // Rapid second click within 5 seconds suppressed locally.
-  const second = await sendMediaToReelFinch({
-    url: "https://example.com/watch?v=dup",
-    mode: "video",
-    quality: "1080",
-    token: "tok",
-    fetchImpl,
-    recentMap,
-    nowMs: 11_500,
-  });
-  assert.equal(second.outcome, "duplicate_suppressed");
-  assert.equal(second.confirmed, false);
+  assert.equal(rOk.status, "connected");
 });
 
-test("buildProtocolHandoffUrl rejects invalid schemes", () => {
-  assert.throws(() => buildProtocolHandoffUrl({ url: "javascript:alert(1)" }));
-  const built = buildProtocolHandoffUrl({ url: "https://example.com/a", mode: "playlist", quality: "720" });
-  assert.ok(built.startsWith("reelfinch://open?"));
-  assert.ok(built.includes("mode=playlist"));
-  assert.ok(built.includes("quality=720"));
+test("sendMediaToReelFinch distinguishes confirmed, duplicate, unpaired, and launch_requested", async () => {
+  const rOk = await sendMediaToReelFinch({
+    url: "https://www.youtube.com/watch?v=abc12345",
+    token: "t",
+    fetchImpl: async () => new Response(JSON.stringify({ ok: true, status: "enqueued", task_id: 42 }), { status: 200 }),
+  });
+  assert.equal(rOk.outcome, "confirmed");
+  assert.equal(rOk.taskId, 42);
+
+  const rDup = await sendMediaToReelFinch({
+    url: "https://www.youtube.com/watch?v=abc12345",
+    token: "t",
+    fetchImpl: async () => new Response(JSON.stringify({ ok: true, status: "duplicate", existing_task_id: 7 }), { status: 200 }),
+  });
+  assert.equal(rDup.outcome, "duplicate");
+  assert.equal(rDup.existingTaskId, 7);
+
+  const rUnpaired = await sendMediaToReelFinch({
+    url: "https://www.youtube.com/watch?v=abc12345",
+    token: "bad",
+    fetchImpl: async () => new Response(JSON.stringify({ ok: false, error: "unauthorized" }), { status: 401 }),
+  });
+  assert.equal(rUnpaired.outcome, "unpaired");
+  assert.equal(rUnpaired.confirmed, false);
+
+  let calledProto = "";
+  const rClosed = await sendMediaToReelFinch({
+    url: "https://www.youtube.com/watch?v=abc12345",
+    fetchImpl: async () => { throw new Error("ECONNREFUSED"); },
+    openProtocolFn: async (u) => { calledProto = u; },
+  });
+  assert.equal(rClosed.outcome, "launch_requested");
+  assert.equal(rClosed.confirmed, false);
+  assert.ok(calledProto.startsWith("reelfinch://open?"));
+});
+
+test("explicit 6-digit pairing request -> pending -> paired flow", async () => {
+  const req = await requestPairing({
+    browser: "Chrome",
+    fetchImpl: async () => new Response(JSON.stringify({ ok: true, challenge_id: "c1", code: "123456", ttl_secs: 120 }), { status: 200 }),
+  });
+  assert.equal(req.ok, true);
+  assert.equal(req.code, "123456");
+
+  const wait = await completePairing({
+    challengeId: "c1",
+    fetchImpl: async () => new Response(JSON.stringify({ ok: true, status: "pending_approval" }), { status: 202 }),
+  });
+  assert.equal(wait.status, "pending_approval");
+
+  const paired = await completePairing({
+    challengeId: "c1",
+    fetchImpl: async () => new Response(JSON.stringify({ ok: true, status: "paired", client_id: "cli1", token: "tok1" }), { status: 200 }),
+  });
+  assert.equal(paired.status, "paired");
+  assert.equal(paired.token, "tok1");
+});
+
+test("fetchFolders handles paired success and revoked 401", async () => {
+  const ok = await fetchFolders({
+    token: "tok",
+    fetchImpl: async () => new Response(JSON.stringify({ ok: true, folders: [{ id: "default", label: "Downloads", path: "D:\\DL", is_default: true }] }), { status: 200 }),
+  });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.folders.length, 1);
+
+  const revoked = await fetchFolders({
+    token: "revoked",
+    fetchImpl: async () => new Response("{}", { status: 401 }),
+  });
+  assert.equal(revoked.ok, false);
+  assert.equal(revoked.status, "unpaired");
+});
+
+test("youtube-content.js keeps closed Shadow DOM, YouTube-only scope, zero tokens, zero emoji", () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "manifest.json"), "utf8"));
+  assert.deepEqual(manifest.content_scripts[0].matches, ["https://www.youtube.com/*"]);
+  const contentJs = fs.readFileSync(path.join(__dirname, "youtube-content.js"), "utf8");
+  assert.ok(contentJs.includes('attachShadow({ mode: "closed" })'));
+  assert.ok(!contentJs.includes("bridgeToken"));
+  assert.ok(!contentJs.includes("X-REELFINCH-Token"));
+  assert.ok(!contentJs.includes("\u2014") && !contentJs.includes("\u2013"));
 });

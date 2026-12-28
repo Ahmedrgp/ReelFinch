@@ -7,114 +7,95 @@
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
-    <main class="popup-shell">
-      <header class="popup-header">
-        <div class="brand-row">
-          <svg width="28" height="28" viewBox="0 0 100 100" fill="none" aria-hidden="true">
-            <polygon points="4,77 34,42 43,60 10,79" fill="#DC5610" />
-            <polygon points="4,77 10,79 28,70 34,54" fill="#B03806" />
-            <polygon points="30,62 58,60 29,95 26,90" fill="#DC5610" />
-            <polygon points="29,95 58,60 47,75" fill="#B03806" />
-            <polygon points="40,27 73,30 59,64 24,66 32,41" fill="#FF812D" />
-            <polygon points="73,30 77,46 59,64" fill="#DC5610" />
-            <polygon points="73,30 56,46 59,64" fill="#F46C18" />
-            <polygon points="40,27 61,18 73,30 54,33" fill="#FF9644" />
-            <polygon points="48,11 70,9 83,16 61,20 40,27" fill="#FF9644" />
-            <polygon points="61,20 83,16 95,25 75,28 73,30" fill="#FF812D" />
-            <polygon points="75,28 95,25 77,23" fill="#B03806" />
-            <polygon points="41,39 41,61 60,50" fill="#151515" />
+    <main class="ext-shell">
+      <header class="ext-header">
+        <div class="ext-brand">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none">
+            <path d="M4 17.5L11.5 4.5L14.5 9.5L20 7.5L14.5 14L17 19L11 16L4 17.5Z" fill="#FF812D" stroke="#FF812D" stroke-width="0.9" stroke-linejoin="round"/>
+            <path d="M11.5 4.5L12.7 11.2L14.5 9.5" fill="#151515" opacity="0.35"/>
           </svg>
-          <div class="brand-meta">
-            <strong class="brand-title">ReelFinch</strong>
-            <span class="brand-sub" data-i18n="subtitle">Companion Extension</span>
+          <div>
+            <h1>ReelFinch</h1>
+            <p class="ext-sub" data-i18n="subtitle">Companion Extension</p>
           </div>
         </div>
-
-        <div class="lang-switch" role="group" aria-label="Language">
+        <div class="ext-lang-switch" role="group" aria-label="Language">
           <button type="button" id="ext-lang-ar" class="lang-btn" aria-pressed="false">AR</button>
           <button type="button" id="ext-lang-en" class="lang-btn active" aria-pressed="true">EN</button>
         </div>
       </header>
 
-      <section class="status-card" id="ext-status-card" aria-live="polite">
-        <span class="status-dot" id="ext-status-dot" aria-hidden="true"></span>
+      <section id="ext-status-card" class="status-card" aria-live="polite">
+        <div class="status-dot" aria-hidden="true"></div>
         <div class="status-text">
-          <strong id="ext-status-label">Checking local bridge</strong>
-          <span id="ext-status-detail" class="mono">127.0.0.1:48921</span>
+          <strong id="ext-status-label" data-i18n="statusChecking">Checking local bridge</strong>
+          <span id="ext-status-detail">127.0.0.1:48921</span>
         </div>
         <button type="button" id="ext-btn-refresh" class="icon-btn" aria-label="Refresh connection">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M4.5 11a7.5 7.5 0 0 1 13-4.8L19.5 8" />
-            <path d="M19.5 4v4h-4" />
-            <path d="M19.5 13a7.5 7.5 0 0 1-13 4.8L4.5 16" />
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/>
           </svg>
         </button>
       </section>
 
-      <section class="form-card">
-        <div class="field">
-          <label for="ext-url-input" data-i18n="urlLabel">Target URL</label>
-          <input id="ext-url-input" type="url" class="mono" placeholder="https://www.youtube.com/watch?v=..." />
+      <section class="pair-card" id="ext-pair-card">
+        <div class="pair-head">
+          <strong data-i18n="pairingTitle">Browser Pairing</strong>
+          <span id="ext-pair-badge" class="pair-badge">Unpaired</span>
         </div>
+        <div id="ext-pair-code-box" class="pair-code-box hidden">
+          <span data-i18n="pairingCodeHint">Approve this code inside ReelFinch Settings:</span>
+          <strong id="ext-pair-code" class="pair-code">000000</strong>
+        </div>
+        <div class="pair-actions">
+          <button type="button" id="ext-btn-pair" class="btn-secondary" data-i18n="btnPair">Pair with ReelFinch</button>
+          <button type="button" id="ext-btn-unpair" class="btn-secondary hidden" data-i18n="btnUnpair">Unpair</button>
+        </div>
+      </section>
 
-        <div class="grid-two">
-          <div class="field">
-            <label for="ext-mode-select" data-i18n="modeLabel">Mode</label>
-            <select id="ext-mode-select">
+      <section class="form-stack">
+        <label class="field-label" for="ext-url-input" data-i18n="urlLabel">Target URL</label>
+        <input id="ext-url-input" type="url" class="field-input" placeholder="https://www.youtube.com/watch?v=..." />
+
+        <div class="field-row">
+          <label class="field-col">
+            <span data-i18n="modeLabel">Mode</span>
+            <select id="ext-mode-select" class="field-input">
               <option value="video" data-i18n="modeVideo">Video MP4</option>
               <option value="audio" data-i18n="modeAudio">Audio MP3</option>
               <option value="playlist" data-i18n="modePlaylist">Playlist</option>
               <option value="preview" data-i18n="modePreview">Preview</option>
             </select>
-          </div>
-
-          <div class="field">
-            <label for="ext-quality-select" data-i18n="qualityLabel">Quality</label>
-            <select id="ext-quality-select">
+          </label>
+          <label class="field-col">
+            <span data-i18n="qualityLabel">Quality</span>
+            <select id="ext-quality-select" class="field-input">
               <option value="best">Best</option>
-              <option value="2160">2160p</option>
               <option value="1080" selected>1080p</option>
               <option value="720">720p</option>
               <option value="480">480p</option>
             </select>
-          </div>
+          </label>
         </div>
 
-        <button type="button" id="ext-btn-send" class="btn-cta">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M12 4v11" />
-            <path d="m7.5 10.5 4.5 4.5 4.5-4.5" />
-            <path d="M4 18.5h16" />
-          </svg>
-          <span data-i18n="sendBtn">Send to ReelFinch</span>
-        </button>
-
+        <button type="button" id="ext-btn-send" class="btn-cta" data-i18n="sendBtn">Send to ReelFinch</button>
         <div id="ext-outcome" class="outcome-banner hidden" role="status" aria-live="polite"></div>
       </section>
 
-      <details class="bridge-config">
-        <summary>
-          <span data-i18n="bridgeConfigTitle">Local Bridge Settings</span>
-          <svg class="summary-chevron" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="m6.5 9.5 5.5 5.5 5.5-5.5" />
-          </svg>
-        </summary>
-        <div class="bridge-config-body">
-          <div class="field">
-            <label for="ext-port-input" data-i18n="portLabel">Bridge Port</label>
-            <input id="ext-port-input" type="number" min="1024" max="65535" value="48921" class="mono" />
-          </div>
-          <div class="field">
-            <label for="ext-token-input" data-i18n="tokenLabel">Auth Token (X-REELFINCH-Token)</label>
-            <input id="ext-token-input" type="password" class="mono" placeholder="Paste token from ReelFinch Settings" />
-          </div>
-          <button type="button" id="ext-btn-save-cfg" class="btn-secondary" data-i18n="saveCfgBtn">
-            Save and reconnect
-          </button>
+      <label class="toggle-row">
+        <input type="checkbox" id="ext-yt-toggle" checked />
+        <span data-i18n="ytButtonToggle">Show quiet ReelFinch button on YouTube</span>
+      </label>
+
+      <details class="config-box">
+        <summary data-i18n="bridgeConfigTitle">Local Bridge Port</summary>
+        <div class="config-stack">
+          <label class="field-label" for="ext-port-input" data-i18n="portLabel">Bridge Port</label>
+          <input id="ext-port-input" type="number" class="field-input" value="48921" min="1024" max="65535" />
+          <button type="button" id="ext-btn-save-cfg" class="btn-secondary" data-i18n="saveCfgBtn">Save and reconnect</button>
         </div>
       </details>
     </main>
-
     <script type="module" src="popup.js"></script>
   </body>
 </html>

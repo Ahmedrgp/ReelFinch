@@ -67,6 +67,7 @@ pub struct AppStore {
     pub schedules_path: PathBuf,
     pub lifecycle_path: PathBuf,
     pub bridge_state_path: PathBuf,
+    pub paired_clients_path: PathBuf,
     pub engine_state_path: PathBuf,
     io_lock: Mutex<()>,
 }
@@ -92,6 +93,7 @@ impl AppStore {
             schedules_path: dir.join("schedules.json"),
             lifecycle_path: dir.join("lifecycle.json"),
             bridge_state_path: dir.join("bridge_state.json"),
+            paired_clients_path: dir.join("paired_clients.json"),
             engine_state_path: dir.join("engine_state.json"),
             data_dir: dir,
             io_lock: Mutex::new(()),
@@ -207,6 +209,15 @@ impl AppStore {
             start_with_windows: p.start_with_windows,
             auto_check_app_updates: p.auto_check_app_updates,
             skip_update_download_on_metered: p.skip_update_download_on_metered,
+            clipboard_watch_enabled: p.clipboard_watch_enabled,
+            clipboard_quiet_mode: p.clipboard_quiet_mode,
+            taskbar_numeric_overlay_enabled: p.taskbar_numeric_overlay_enabled,
+            notifications_enabled: p.notifications_enabled,
+            notification_privacy_mode: p.notification_privacy_mode,
+            global_hotkey_enabled: p.global_hotkey_enabled,
+            global_hotkey_chord: p.global_hotkey_chord.clone(),
+            jump_list_enabled: p.jump_list_enabled,
+            pinned_taskbar_task_id: p.pinned_taskbar_task_id,
         }
     }
 
@@ -354,6 +365,36 @@ impl AppStore {
         }
         if let Some(v) = patch.skip_update_download_on_metered {
             current.skip_update_download_on_metered = v;
+        }
+        if let Some(v) = patch.clipboard_watch_enabled {
+            current.clipboard_watch_enabled = v;
+        }
+        if let Some(v) = patch.clipboard_quiet_mode {
+            current.clipboard_quiet_mode = v;
+        }
+        if let Some(v) = patch.taskbar_numeric_overlay_enabled {
+            current.taskbar_numeric_overlay_enabled = v;
+        }
+        if let Some(v) = patch.notifications_enabled {
+            current.notifications_enabled = v;
+        }
+        if let Some(v) = patch.notification_privacy_mode {
+            current.notification_privacy_mode = v;
+        }
+        if let Some(v) = patch.global_hotkey_enabled {
+            current.global_hotkey_enabled = v;
+        }
+        if let Some(v) = patch.global_hotkey_chord {
+            let trimmed = v.trim();
+            if !trimmed.is_empty() {
+                current.global_hotkey_chord = trimmed.to_string();
+            }
+        }
+        if let Some(v) = patch.jump_list_enabled {
+            current.jump_list_enabled = v;
+        }
+        if let Some(v) = patch.pinned_taskbar_task_id {
+            current.pinned_taskbar_task_id = if v == 0 { None } else { Some(v) };
         }
         let fallback_dir = default_download_dir();
         normalize_persisted_settings(&mut current, &fallback_dir);
@@ -1020,6 +1061,15 @@ pub fn default_persisted_settings() -> PersistedSettings {
         start_with_windows: false,
         auto_check_app_updates: true,
         skip_update_download_on_metered: true,
+        clipboard_watch_enabled: false,
+        clipboard_quiet_mode: false,
+        taskbar_numeric_overlay_enabled: true,
+        notifications_enabled: true,
+        notification_privacy_mode: false,
+        global_hotkey_enabled: false,
+        global_hotkey_chord: "Ctrl+Shift+Y".to_string(),
+        jump_list_enabled: false,
+        pinned_taskbar_task_id: None,
     }
 }
 

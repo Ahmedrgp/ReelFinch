@@ -1,5 +1,5 @@
 use crate::error::AppError;
-use crate::models::Language;
+use crate::models::{Language, TaskRecord, TaskStatus};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager};
@@ -7,8 +7,10 @@ use tauri::{AppHandle, Manager};
 pub const MAIN_TRAY_ID: &str = "main-tray";
 pub const MENU_SHOW: &str = "tray_show";
 pub const MENU_PAUSE_RESUME: &str = "tray_pause_resume";
+pub const MENU_OPEN_DOWNLOADS: &str = "tray_open_downloads";
 pub const MENU_CHECK_CHANNELS: &str = "tray_check_channels";
 pub const MENU_FULL_EXIT: &str = "tray_full_exit";
+pub const MENU_JOB_PREFIX: &str = "tray_toggle_job:";
 
 /// Pure close-policy decision: keep alive in System Tray when any background work is active
 /// or when minimize-to-tray is explicitly opted in; otherwise exit cleanly.
@@ -21,17 +23,73 @@ pub fn should_hide_to_tray_on_close(
     has_active_downloads || has_enabled_subscriptions || has_enabled_schedules || minimize_to_tray
 }
 
+pub fn build_tray_tooltip(tasks: &[TaskRecord], lang: Language, privacy_mode: bool) -> String {
+    let active: Vec<&TaskRecord> = tasks
+        .iter()
+        .filter(|t| !t.is_parent && t.status.is_queued_or_active())
+        .collect();
+    if active.is_empty() {
+        return match lang {
+            Language::Ar => "ReelFinch (يعمل في الخلفية)".to_string(),
+            Language::En => "ReelFinch".to_string(),
+        };
+    }
+    let first = active[0];
+    let pct = (first.percent.round() as u32).min(99);
+    let speed = first
+        .speed_bps
+        .filter(|v| *v > 0.0)
+        .map(|bps| format!("{:.1} MB/s", bps / (1024.0 * 1024.0)))
+        .unwrap_or_default();
+    let eta = first
+        .eta_secs
+        .filter(|v| *v >= 0.0 && v.is_finite())
+        .map(|secs| {
+            let s = secs.round() as u64;
+            format!("{}:{:02}", s / 60, s % 60)
+        })
+        .unwrap_or_default();
+    let name = if privacy_mode {
+        match lang {
+            Language::Ar => format!("{} تنزيل نشط", active.len()),
+            Language::En => format!("{} active", active.len()),
+        }
+    } else {
+        first.title.chars().take(28).collect::<String>()
+    };
+    let mut parts = vec![format!("{name} ({pct}%)")];
+    if !speed.is_empty() {
+        parts.push(speed);
+    }
+    if !eta.is_empty() {
+        parts.push(format!("ETA {eta}"));
+    }
+    let joined = parts.join(" · ");
+    joined.chars().take(120).collect()
+}
+
 pub fn build_tray_menu(app: &AppHandle, lang: Language) -> Result<Menu<tauri::Wry>, AppError> {
-    let (lbl_show, lbl_pr, lbl_check, lbl_exit) = match lang {
+    build_tray_menu_with_jobs(app, lang, &[], false)
+}
+
+pub fn build_tray_menu_with_jobs(
+    app: &AppHandle,
+    lang: Language,
+    tasks: &[TaskRecord],
+    privacy_mode: bool,
+) -> Result<Menu<tauri::Wry>, AppError> {
+    let (lbl_show, lbl_pr, lbl_open_dl, lbl_check, lbl_exit) = match lang {
         Language::Ar => (
             "إظهار ReelFinch",
             "إيقاف / استئناف الكل",
+            "فتح مجلد التنزيلات",
             "فحص القنوات الآن",
             "خروج كامل",
         ),
         Language::En => (
             "Show ReelFinch",
             "Pause / Resume All",
+            "Open Downloads Folder",
             "Check Channels Now",
             "Full Exit",
         ),
@@ -41,15 +99,71 @@ pub fn build_tray_menu(app: &AppHandle, lang: Language) -> Result<Menu<tauri::Wr
         .map_err(|e| AppError::internal(format!("tray menu show failed: {e}")))?;
     let pr_item = MenuItem::with_id(app, MENU_PAUSE_RESUME, lbl_pr, true, None::<&str>)
         .map_err(|e| AppError::internal(format!("tray menu pause/resume failed: {e}")))?;
+    let open_dl_item = MenuItem::with_id(app, MENU_OPEN_DOWNLOADS, lbl_open_dl, true, None::<&str>)
+        .map_err(|e| AppError::internal(format!("tray menu open downloads failed: {e}")))?;
     let check_item = MenuItem::with_id(app, MENU_CHECK_CHANNELS, lbl_check, true, None::<&str>)
         .map_err(|e| AppError::internal(format!("tray menu check channels failed: {e}")))?;
-    let sep = PredefinedMenuItem::separator(app)
-        .map_err(|e| AppError::internal(format!("tray menu separator failed: {e}")))?;
     let exit_item = MenuItem::with_id(app, MENU_FULL_EXIT, lbl_exit, true, None::<&str>)
         .map_err(|e| AppError::internal(format!("tray menu exit failed: {e}")))?;
 
-    Menu::with_items(app, &[&show_item, &pr_item, &check_item, &sep, &exit_item])
-        .map_err(|e| AppError::internal(format!("build tray menu failed: {e}")))
+    let menu = Menu::new(app).map_err(|e| AppError::internal(format!("menu new failed: {e}")))?;
+    let _ = menu.append(&show_item);
+
+    // Up to 3 active/paused per-job Pause / Resume items
+    let job_items: Vec<&TaskRecord> = tasks
+        .iter()
+        .filter(|t| !t.is_parent && (t.status.is_queued_or_active() || t.status == TaskStatus::Paused))
+        .take(3)
+        .collect();
+    if !job_items.is_empty() {
+        let sep0 = PredefinedMenuItem::separator(app)
+            .map_err(|e| AppError::internal(format!("tray sep failed: {e}")))?;
+        let _ = menu.append(&sep0);
+        for (idx, job) in job_items.iter().enumerate() {
+            let short_title = if privacy_mode {
+                match lang {
+                    Language::Ar => format!("مهمة #{}", idx + 1),
+                    Language::En => format!("Task #{}", idx + 1),
+                }
+            } else {
+                job.title.chars().take(24).collect()
+            };
+            let action_lbl = match (lang, job.status == TaskStatus::Paused) {
+                (Language::Ar, true) => "استئناف",
+                (Language::Ar, false) => "إيقاف",
+                (Language::En, true) => "Resume",
+                (Language::En, false) => "Pause",
+            };
+            let pct = (job.percent.round() as u32).min(99);
+            let label = format!("{action_lbl}: {short_title} ({pct}%)");
+            let id = format!("{MENU_JOB_PREFIX}{}", job.task_id);
+            if let Ok(item) = MenuItem::with_id(app, id, label, true, None::<&str>) {
+                let _ = menu.append(&item);
+            }
+        }
+    }
+
+    let sep1 = PredefinedMenuItem::separator(app)
+        .map_err(|e| AppError::internal(format!("tray sep failed: {e}")))?;
+    let sep2 = PredefinedMenuItem::separator(app)
+        .map_err(|e| AppError::internal(format!("tray sep failed: {e}")))?;
+    let _ = menu.append(&sep1);
+    let _ = menu.append(&pr_item);
+    let _ = menu.append(&open_dl_item);
+    let _ = menu.append(&check_item);
+    let _ = menu.append(&sep2);
+    let _ = menu.append(&exit_item);
+    Ok(menu)
+}
+
+pub fn refresh_tray_progress(app: &AppHandle, lang: Language, tasks: &[TaskRecord], privacy_mode: bool) {
+    if let Some(tray) = app.tray_by_id(MAIN_TRAY_ID) {
+        if let Ok(menu) = build_tray_menu_with_jobs(app, lang, tasks, privacy_mode) {
+            let _ = tray.set_menu(Some(menu));
+        }
+        let tip = build_tray_tooltip(tasks, lang, privacy_mode);
+        let _ = tray.set_tooltip(Some(&tip));
+    }
 }
 
 pub fn setup_system_tray<F>(

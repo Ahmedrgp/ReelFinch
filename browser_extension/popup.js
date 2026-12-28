@@ -1,7 +1,10 @@
 import {
   DEFAULT_BRIDGE_PORT,
+  completePairing,
   pingBridge,
+  requestPairing,
   sendMediaToReelFinch,
+  unpairClient,
 } from "./bridge-client.js";
 
 const COPY = {
@@ -15,17 +18,26 @@ const COPY = {
     modePreview: "Preview",
     qualityLabel: "Quality",
     sendBtn: "Send to ReelFinch",
-    bridgeConfigTitle: "Local Bridge Settings",
+    bridgeConfigTitle: "Local Bridge Port",
     portLabel: "Bridge Port",
-    tokenLabel: "Auth Token (X-REELFINCH-Token)",
     saveCfgBtn: "Save and reconnect",
+    pairingTitle: "Browser Pairing",
+    pairingCodeHint: "Approve this 6-digit code in ReelFinch Settings:",
+    btnPair: "Pair with ReelFinch",
+    btnUnpair: "Unpair",
+    pairedLabel: "Paired",
+    unpairedLabel: "Unpaired",
+    pendingLabel: "Waiting",
+    ytButtonToggle: "Show quiet ReelFinch button on YouTube",
     statusConnected: "Connected (ReelFinch running)",
+    statusUnpaired: "Not paired (approval required)",
     statusClosed: "App closed (launch handoff)",
     statusError: "Bridge error",
     statusChecking: "Checking local bridge",
     outcomeConfirmed: "Confirmed received by ReelFinch",
     outcomePreview: "Opened in ReelFinch Preview",
     outcomeDuplicate: "Already in queue",
+    outcomeUnpaired: "Pair with ReelFinch first (no raw token copy needed).",
     outcomeLaunchRequested: "Launch requested (app not confirmed yet)",
     outcomeInvalidUrl: "Enter a valid http:// or https:// media URL.",
     outcomeBridgeError: "Bridge error:",
@@ -40,17 +52,26 @@ const COPY = {
     modePreview: "معاينة",
     qualityLabel: "الجودة",
     sendBtn: "إرسال إلى ReelFinch",
-    bridgeConfigTitle: "إعدادات الجسر المحلي",
+    bridgeConfigTitle: "منفذ الجسر المحلي",
     portLabel: "منفذ الجسر",
-    tokenLabel: "رمز المصادقة (X-REELFINCH-Token)",
     saveCfgBtn: "حفظ وإعادة الاتصال",
+    pairingTitle: "اقتران المتصفح",
+    pairingCodeHint: "وافق على هذا الرمز المكون من 6 أرقام في إعدادات ReelFinch:",
+    btnPair: "اقتران مع ReelFinch",
+    btnUnpair: "إلغاء الاقتران",
+    pairedLabel: "مقترن",
+    unpairedLabel: "غير مقترن",
+    pendingLabel: "بانتظار الموافقة",
+    ytButtonToggle: "إظهار زر ReelFinch الهادئ على YouTube",
     statusConnected: "متصل (ReelFinch يعمل الآن)",
+    statusUnpaired: "غير مقترن (يتطلب الموافقة)",
     statusClosed: "التطبيق مغلق (تسليم تشغيل)",
     statusError: "خطأ في الجسر المحلي",
     statusChecking: "جاري فحص الجسر المحلي",
     outcomeConfirmed: "تم تأكيد الاستلام في ReelFinch",
     outcomePreview: "تم الفتح في معاينة ReelFinch",
     outcomeDuplicate: "موجود بالفعل في الطابور",
+    outcomeUnpaired: "اقترن مع ReelFinch أولا (دون نسخ رموز يدويا).",
     outcomeLaunchRequested: "تم طلب التشغيل (لم يؤكد التطبيق الاستلام بعد)",
     outcomeInvalidUrl: "أدخل رابط http:// أو https:// صالحا.",
     outcomeBridgeError: "خطأ في الجسر:",
@@ -60,6 +81,8 @@ const COPY = {
 const hasChromeExt = typeof globalThis.chrome !== "undefined" && Boolean(globalThis.chrome?.runtime?.id);
 
 let currentLang = "en";
+let currentToken = "";
+let pairPollTimer = null;
 const recentMap = {};
 
 const els = {
@@ -69,15 +92,27 @@ const els = {
   statusLabel: document.getElementById("ext-status-label"),
   statusDetail: document.getElementById("ext-status-detail"),
   btnRefresh: document.getElementById("ext-btn-refresh"),
+  pairBadge: document.getElementById("ext-pair-badge"),
+  pairCodeBox: document.getElementById("ext-pair-code-box"),
+  pairCode: document.getElementById("ext-pair-code"),
+  btnPair: document.getElementById("ext-btn-pair"),
+  btnUnpair: document.getElementById("ext-btn-unpair"),
   urlInput: document.getElementById("ext-url-input"),
   modeSelect: document.getElementById("ext-mode-select"),
   qualitySelect: document.getElementById("ext-quality-select"),
   btnSend: document.getElementById("ext-btn-send"),
   outcome: document.getElementById("ext-outcome"),
+  ytToggle: document.getElementById("ext-yt-toggle"),
   portInput: document.getElementById("ext-port-input"),
-  tokenInput: document.getElementById("ext-token-input"),
   btnSaveCfg: document.getElementById("ext-btn-save-cfg"),
 };
+
+function detectBrowserName() {
+  const ua = navigator.userAgent || "";
+  if (ua.includes("Edg/")) return "Edge";
+  if (ua.includes("Chrome/")) return "Chrome";
+  return "Browser";
+}
 
 function applyLanguage(lang) {
   currentLang = lang === "ar" ? "ar" : "en";
@@ -97,12 +132,39 @@ function applyLanguage(lang) {
   }
 }
 
+function setPairUI(state, code = "") {
+  const dict = COPY[currentLang];
+  els.pairBadge.classList.toggle("paired", state === "paired");
+  if (state === "paired") {
+    els.pairBadge.textContent = dict.pairedLabel;
+    els.pairCodeBox.classList.add("hidden");
+    els.btnPair.classList.add("hidden");
+    els.btnUnpair.classList.remove("hidden");
+  } else if (state === "pending") {
+    els.pairBadge.textContent = dict.pendingLabel;
+    els.pairCode.textContent = code;
+    els.pairCodeBox.classList.remove("hidden");
+    els.btnPair.classList.remove("hidden");
+    els.btnUnpair.classList.add("hidden");
+  } else {
+    els.pairBadge.textContent = dict.unpairedLabel;
+    els.pairCodeBox.classList.add("hidden");
+    els.btnPair.classList.remove("hidden");
+    els.btnUnpair.classList.add("hidden");
+  }
+}
+
 function setStatusUI(state, detail) {
   const dict = COPY[currentLang];
-  els.statusCard.classList.remove("connected", "closed", "error");
+  els.statusCard.classList.remove("connected", "closed", "error", "unpaired");
   if (state === "connected") {
     els.statusCard.classList.add("connected");
     els.statusLabel.textContent = dict.statusConnected;
+    setPairUI("paired");
+  } else if (state === "unpaired") {
+    els.statusCard.classList.add("unpaired");
+    els.statusLabel.textContent = dict.statusUnpaired;
+    setPairUI("unpaired");
   } else if (state === "closed") {
     els.statusCard.classList.add("closed");
     els.statusLabel.textContent = dict.statusClosed;
@@ -122,38 +184,89 @@ function showOutcome(kind, text) {
 
 async function loadConfig() {
   if (!hasChromeExt) {
-    return { port: Number(els.portInput.value) || DEFAULT_BRIDGE_PORT, token: els.tokenInput.value.trim(), lang: currentLang };
+    return { port: Number(els.portInput.value) || DEFAULT_BRIDGE_PORT, token: currentToken };
   }
   const stored = await chrome.storage.local.get({
     bridgePort: DEFAULT_BRIDGE_PORT,
     bridgeToken: "",
     uiLang: "en",
     defaultQuality: "1080",
+    ytButtonEnabled: true,
   });
   els.portInput.value = String(stored.bridgePort || DEFAULT_BRIDGE_PORT);
-  els.tokenInput.value = String(stored.bridgeToken || "");
+  currentToken = String(stored.bridgeToken || "");
   els.qualitySelect.value = String(stored.defaultQuality || "1080");
+  els.ytToggle.checked = stored.ytButtonEnabled !== false;
   applyLanguage(stored.uiLang || "en");
-  return {
-    port: Number(stored.bridgePort) || DEFAULT_BRIDGE_PORT,
-    token: String(stored.bridgeToken || ""),
-    lang: stored.uiLang || "en",
-  };
+  return { port: Number(stored.bridgePort) || DEFAULT_BRIDGE_PORT, token: currentToken };
 }
 
 async function refreshConnection() {
   const port = Number(els.portInput.value) || DEFAULT_BRIDGE_PORT;
-  const token = els.tokenInput.value.trim();
   setStatusUI("checking", `127.0.0.1:${port}`);
-  const res = await pingBridge({ port, token });
+  const res = await pingBridge({ port, token: currentToken });
   if (res.status === "connected") {
     const active = res.info?.active_count ?? 0;
-    setStatusUI("connected", `127.0.0.1:${port} · v${res.info?.version || "0.1.0"} · queue ${active}`);
+    setStatusUI("connected", `127.0.0.1:${port} · v${res.info?.version || "1.0.0"} · queue ${active}`);
+  } else if (res.status === "unpaired") {
+    setStatusUI("unpaired", `127.0.0.1:${port}`);
   } else if (res.status === "closed") {
     setStatusUI("closed", `127.0.0.1:${port} · reelfinch://`);
   } else {
     setStatusUI("error", res.detail || `127.0.0.1:${port}`);
   }
+}
+
+async function handlePair() {
+  const port = Number(els.portInput.value) || DEFAULT_BRIDGE_PORT;
+  const browser = detectBrowserName();
+  if (pairPollTimer) {
+    clearInterval(pairPollTimer);
+    pairPollTimer = null;
+  }
+  const reqRes = await requestPairing({ port, browser });
+  if (!reqRes.ok) {
+    showOutcome("err", reqRes.detail || COPY[currentLang].statusError);
+    return;
+  }
+  setPairUI("pending", reqRes.code);
+  const challengeId = reqRes.challengeId;
+  const started = Date.now();
+  pairPollTimer = setInterval(async () => {
+    if (Date.now() - started > 125_000) {
+      clearInterval(pairPollTimer);
+      pairPollTimer = null;
+      setPairUI("unpaired");
+      return;
+    }
+    const comp = await completePairing({ port, challengeId });
+    if (comp.ok && comp.status === "paired" && comp.token) {
+      clearInterval(pairPollTimer);
+      pairPollTimer = null;
+      currentToken = comp.token;
+      if (hasChromeExt) {
+        await chrome.storage.local.set({ bridgeToken: comp.token, pairedClientId: comp.clientId || "" });
+      }
+      setPairUI("paired");
+      await refreshConnection();
+    } else if (!comp.ok) {
+      clearInterval(pairPollTimer);
+      pairPollTimer = null;
+      setPairUI("unpaired");
+      showOutcome("err", comp.detail || COPY[currentLang].statusError);
+    }
+  }, 900);
+}
+
+async function handleUnpair() {
+  const port = Number(els.portInput.value) || DEFAULT_BRIDGE_PORT;
+  await unpairClient({ port, token: currentToken });
+  currentToken = "";
+  if (hasChromeExt) {
+    await chrome.storage.local.set({ bridgeToken: "", pairedClientId: "" });
+  }
+  setPairUI("unpaired");
+  await refreshConnection();
 }
 
 async function handleSend() {
@@ -162,7 +275,6 @@ async function handleSend() {
   const mode = els.modeSelect.value;
   const quality = els.qualitySelect.value;
   const port = Number(els.portInput.value) || DEFAULT_BRIDGE_PORT;
-  const token = els.tokenInput.value.trim();
 
   els.btnSend.disabled = true;
   try {
@@ -171,7 +283,7 @@ async function handleSend() {
       mode,
       quality,
       port,
-      token,
+      token: currentToken,
       recentMap,
       openProtocolFn: async (protocolUrl) => {
         if (hasChromeExt) {
@@ -185,7 +297,10 @@ async function handleSend() {
     } else if (result.outcome === "opened_preview") {
       showOutcome("ok", dict.outcomePreview);
     } else if (result.outcome === "duplicate" || result.outcome === "duplicate_suppressed") {
-      showOutcome("warn", dict.outcomeDuplicate);
+      showOutcome("warn", `${dict.outcomeDuplicate}${result.existingTaskId ? ` (#${result.existingTaskId})` : ""}`);
+    } else if (result.outcome === "unpaired") {
+      showOutcome("err", dict.outcomeUnpaired);
+      setStatusUI("unpaired", `127.0.0.1:${port}`);
     } else if (result.outcome === "launch_requested") {
       showOutcome("warn", dict.outcomeLaunchRequested);
       setStatusUI("closed", `127.0.0.1:${port} · reelfinch://`);
@@ -211,48 +326,24 @@ async function init() {
     if (hasChromeExt) await chrome.storage.local.set({ uiLang: "en" });
     await refreshConnection();
   });
-  els.btnRefresh.addEventListener("click", () => {
-    void refreshConnection();
-  });
-  els.btnSend.addEventListener("click", () => {
-    void handleSend();
+  els.btnRefresh.addEventListener("click", () => void refreshConnection());
+  els.btnPair.addEventListener("click", () => void handlePair());
+  els.btnUnpair.addEventListener("click", () => void handleUnpair());
+  els.btnSend.addEventListener("click", () => void handleSend());
+  els.ytToggle.addEventListener("change", async () => {
+    if (hasChromeExt) {
+      await chrome.storage.local.set({ ytButtonEnabled: els.ytToggle.checked });
+    }
   });
   els.btnSaveCfg.addEventListener("click", async () => {
     if (hasChromeExt) {
       await chrome.storage.local.set({
         bridgePort: Number(els.portInput.value) || DEFAULT_BRIDGE_PORT,
-        bridgeToken: els.tokenInput.value.trim(),
         defaultQuality: els.qualitySelect.value,
       });
     }
     await refreshConnection();
   });
-
-  // Standalone visual preview helper when opened outside Chrome runtime (for screenshot verification).
-  if (!hasChromeExt) {
-    const qp = new URLSearchParams(window.location.search);
-    const demo = qp.get("demo");
-    const langParam = qp.get("lang");
-    if (langParam) applyLanguage(langParam);
-    if (demo === "open") {
-      els.urlInput.value = "https://www.youtube.com/watch?v=rf05_demo_clip";
-      setStatusUI("connected", "127.0.0.1:48921 · v0.1.0 · queue 1");
-      showOutcome("ok", `${COPY[currentLang].outcomeConfirmed} (#4)`);
-      return;
-    }
-    if (demo === "closed") {
-      els.urlInput.value = "https://www.youtube.com/watch?v=rf05_closed_handoff";
-      setStatusUI("closed", "127.0.0.1:48921 · reelfinch://");
-      showOutcome("warn", COPY[currentLang].outcomeLaunchRequested);
-      return;
-    }
-    if (demo === "error") {
-      els.urlInput.value = "https://www.youtube.com/watch?v=rf05_err";
-      setStatusUI("error", "Invalid or missing bridge token.");
-      showOutcome("err", `${COPY[currentLang].outcomeBridgeError} HTTP 401`);
-      return;
-    }
-  }
 
   await loadConfig();
   if (hasChromeExt) {

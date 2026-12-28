@@ -1,5 +1,6 @@
+use crate::dpapi::{protect_secret, unprotect_secret};
 use crate::error::AppError;
-use crate::models::BridgeStatus;
+use crate::models::{BridgeStatus, PairedClientInfo, PairingChallengeInfo};
 use crate::store::{atomic_write, now_ms};
 use crate::verify::validate_media_url;
 use serde::{Deserialize, Serialize};
@@ -17,6 +18,8 @@ use subtle::ConstantTimeEq;
 pub const DEFAULT_BRIDGE_PORT: u16 = 48921;
 pub const MAX_BRIDGE_BODY_BYTES: usize = 8192;
 pub const MAX_BRIDGE_HEADER_BYTES: usize = 8192;
+pub const PAIRING_TTL_MS: u64 = 120_000;
+const MAX_PAIRING_REQ_PER_MIN: usize = 10;
 const MAX_REQUEST_ID_CACHE: usize = 256;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -32,12 +35,18 @@ pub struct BridgeEnqueuePayload {
     pub request_id: Option<String>,
     #[serde(default)]
     pub dest_dir: Option<String>,
+    #[serde(default)]
+    pub scope: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct BridgeEnqueueOutcome {
     pub status: String,
     pub task_id: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub existing_task_id: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -46,9 +55,21 @@ pub struct BridgePingInfo {
     pub in_tray: bool,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct BridgeFolderItem {
+    pub id: String,
+    pub label: String,
+    pub path: String,
+    pub is_default: bool,
+}
+
 pub trait BridgeHandler: Send + Sync {
     fn on_ping(&self) -> BridgePingInfo;
     fn on_enqueue(&self, payload: BridgeEnqueuePayload) -> Result<BridgeEnqueueOutcome, AppError>;
+    fn on_list_folders(&self) -> Vec<BridgeFolderItem> {
+        Vec::new()
+    }
+    fn on_pairing_requested(&self, _challenge: PairingChallengeInfo) {}
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -59,6 +80,107 @@ struct PersistedBridgeState {
     pid: u32,
     version: String,
     started_at_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct StoredPairedClient {
+    client_id: String,
+    browser_label: String,
+    token_dpapi: String,
+    paired_at_ms: u64,
+    #[serde(default)]
+    last_seen_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone)]
+struct PendingChallenge {
+    challenge_id: String,
+    browser_label: String,
+    code: String,
+    expires_at_ms: u64,
+    approved: bool,
+    denied: bool,
+    consumed: bool,
+    issued_token: Option<String>,
+    issued_client_id: Option<String>,
+}
+
+#[derive(Default)]
+struct PairingState {
+    clients: Vec<StoredPairedClient>,
+    challenges: Vec<PendingChallenge>,
+    request_timestamps_ms: VecDeque<u64>,
+}
+
+impl PairingState {
+    fn load(path: &Path) -> Self {
+        let mut st = Self::default();
+        if let Ok(raw) = std::fs::read_to_string(path) {
+            if let Ok(clients) = serde_json::from_str::<Vec<StoredPairedClient>>(&raw) {
+                st.clients = clients;
+            }
+        }
+        st
+    }
+
+    fn persist(&self, path: &Path) {
+        if let Ok(bytes) = serde_json::to_vec_pretty(&self.clients) {
+            let _ = atomic_write(path, &bytes);
+        }
+    }
+
+    fn prune_expired(&mut self, now: u64) {
+        self.challenges
+            .retain(|c| !c.consumed && !c.denied && c.expires_at_ms > now);
+        while let Some(&front) = self.request_timestamps_ms.front() {
+            if now.saturating_sub(front) > 60_000 {
+                self.request_timestamps_ms.pop_front();
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn authenticate_client_token(&mut self, provided: &str, now: u64) -> Option<String> {
+        if provided.trim().is_empty() {
+            return None;
+        }
+        for c in &mut self.clients {
+            if let Ok(plain) = unprotect_secret(&c.token_dpapi) {
+                if constant_time_token_eq(&plain, provided) {
+                    c.last_seen_ms = Some(now);
+                    return Some(c.client_id.clone());
+                }
+            }
+        }
+        None
+    }
+
+    fn list_client_info(&self) -> Vec<PairedClientInfo> {
+        self.clients
+            .iter()
+            .map(|c| PairedClientInfo {
+                client_id: c.client_id.clone(),
+                browser_label: c.browser_label.clone(),
+                paired_at_ms: c.paired_at_ms,
+                last_seen_ms: c.last_seen_ms,
+            })
+            .collect()
+    }
+
+    fn list_pending_info(&mut self, now: u64) -> Vec<PairingChallengeInfo> {
+        self.prune_expired(now);
+        self.challenges
+            .iter()
+            .map(|c| PairingChallengeInfo {
+                challenge_id: c.challenge_id.clone(),
+                browser_label: c.browser_label.clone(),
+                code: c.code.clone(),
+                expires_at_ms: c.expires_at_ms,
+                approved: c.approved,
+            })
+            .collect()
+    }
 }
 
 struct DedupCache {
@@ -96,6 +218,8 @@ pub struct LocalBridgeServer {
     port: u16,
     token: String,
     state_file: PathBuf,
+    paired_file: PathBuf,
+    pairing: Arc<Mutex<PairingState>>,
     shutdown: Arc<AtomicBool>,
     accepted: Arc<AtomicU64>,
     rejected: Arc<AtomicU64>,
@@ -105,6 +229,19 @@ pub struct LocalBridgeServer {
 impl LocalBridgeServer {
     pub fn start(
         state_file: PathBuf,
+        preferred_port: Option<u16>,
+        handler: Arc<dyn BridgeHandler>,
+    ) -> Result<Self, AppError> {
+        let paired_file = state_file
+            .parent()
+            .map(|p| p.join("paired_clients.json"))
+            .unwrap_or_else(|| PathBuf::from("paired_clients.json"));
+        Self::start_with_paired_file(state_file, paired_file, preferred_port, handler)
+    }
+
+    pub fn start_with_paired_file(
+        state_file: PathBuf,
+        paired_file: PathBuf,
         preferred_port: Option<u16>,
         handler: Arc<dyn BridgeHandler>,
     ) -> Result<Self, AppError> {
@@ -138,6 +275,7 @@ impl LocalBridgeServer {
             let _ = atomic_write(&state_file, &json_bytes);
         }
 
+        let pairing = Arc::new(Mutex::new(PairingState::load(&paired_file)));
         let shutdown = Arc::new(AtomicBool::new(false));
         let accepted = Arc::new(AtomicU64::new(0));
         let rejected = Arc::new(AtomicU64::new(0));
@@ -147,6 +285,8 @@ impl LocalBridgeServer {
         let accepted_c = Arc::clone(&accepted);
         let rejected_c = Arc::clone(&rejected);
         let token_c = token.clone();
+        let pairing_c = Arc::clone(&pairing);
+        let paired_file_c = paired_file.clone();
 
         let handle = thread::spawn(move || {
             while !shutdown_c.load(Ordering::Acquire) {
@@ -160,6 +300,8 @@ impl LocalBridgeServer {
                             &token_c,
                             handler.as_ref(),
                             &dedup,
+                            &pairing_c,
+                            &paired_file_c,
                         );
                         if ok {
                             accepted_c.fetch_add(1, Ordering::Relaxed);
@@ -181,6 +323,8 @@ impl LocalBridgeServer {
             port: actual_port,
             token,
             state_file,
+            paired_file,
+            pairing,
             shutdown,
             accepted,
             rejected,
@@ -217,6 +361,93 @@ impl LocalBridgeServer {
         }
     }
 
+    pub fn list_paired_clients(&self) -> Vec<PairedClientInfo> {
+        self.pairing
+            .lock()
+            .map(|p| p.list_client_info())
+            .unwrap_or_default()
+    }
+
+    pub fn list_pending_challenges(&self) -> Vec<PairingChallengeInfo> {
+        self.pairing
+            .lock()
+            .map(|mut p| p.list_pending_info(now_ms()))
+            .unwrap_or_default()
+    }
+
+    /// Explicitly approve a pending short-lived pairing challenge so the next `/v1/pair/complete`
+    /// call receives a scoped per-client token (single-use).
+    pub fn approve_challenge(&self, challenge_id: &str) -> Result<PairedClientInfo, AppError> {
+        let now = now_ms();
+        let mut p = self
+            .pairing
+            .lock()
+            .map_err(|_| AppError::internal("pairing lock poisoned"))?;
+        p.prune_expired(now);
+        let Some(pos) = p.challenges.iter().position(|c| c.challenge_id == challenge_id) else {
+            return Err(AppError::invalid_input("Pairing challenge expired or not found."));
+        };
+        let label = p.challenges[pos].browser_label.clone();
+        let client_id = format!("client_{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
+        let plain_token = generate_csprng_hex_32();
+        let token_dpapi = protect_secret(&plain_token)?;
+
+        p.challenges[pos].approved = true;
+        p.challenges[pos].issued_token = Some(plain_token);
+        p.challenges[pos].issued_client_id = Some(client_id.clone());
+
+        let record = StoredPairedClient {
+            client_id: client_id.clone(),
+            browser_label: label.clone(),
+            token_dpapi,
+            paired_at_ms: now,
+            last_seen_ms: None,
+        };
+        p.clients.push(record);
+        p.persist(&self.paired_file);
+
+        Ok(PairedClientInfo {
+            client_id,
+            browser_label: label,
+            paired_at_ms: now,
+            last_seen_ms: None,
+        })
+    }
+
+    pub fn deny_challenge(&self, challenge_id: &str) -> bool {
+        if let Ok(mut p) = self.pairing.lock() {
+            if let Some(ch) = p.challenges.iter_mut().find(|c| c.challenge_id == challenge_id) {
+                ch.denied = true;
+                ch.issued_token = None;
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn revoke_client(&self, client_id: &str) -> bool {
+        if let Ok(mut p) = self.pairing.lock() {
+            let before = p.clients.len();
+            p.clients.retain(|c| c.client_id != client_id);
+            if p.clients.len() != before {
+                p.persist(&self.paired_file);
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn revoke_all_clients(&self) -> usize {
+        if let Ok(mut p) = self.pairing.lock() {
+            let removed = p.clients.len();
+            p.clients.clear();
+            p.challenges.clear();
+            p.persist(&self.paired_file);
+            return removed;
+        }
+        0
+    }
+
     pub fn stop(&self) {
         self.shutdown.store(true, Ordering::Release);
         if let Ok(mut guard) = self.worker.lock() {
@@ -241,7 +472,6 @@ fn cleanup_bridge_state_file(path: &Path) {
 pub fn generate_csprng_hex_32() -> String {
     let mut bytes = [0u8; 32];
     if !fill_os_random(&mut bytes) {
-        // Fallback mixing two v4 UUIDs (already OS-backed via getrandom).
         let u1 = uuid::Uuid::new_v4();
         let u2 = uuid::Uuid::new_v4();
         bytes[..16].copy_from_slice(u1.as_bytes());
@@ -253,6 +483,16 @@ pub fn generate_csprng_hex_32() -> String {
         let _ = write!(&mut hex, "{b:02x}");
     }
     hex
+}
+
+fn generate_pairing_code_6() -> String {
+    let mut bytes = [0u8; 4];
+    if !fill_os_random(&mut bytes) {
+        let u = uuid::Uuid::new_v4();
+        bytes.copy_from_slice(&u.as_bytes()[..4]);
+    }
+    let n = u32::from_le_bytes(bytes) % 1_000_000;
+    format!("{n:06}")
 }
 
 #[cfg(windows)]
@@ -295,11 +535,27 @@ pub fn constant_time_token_eq(expected: &str, provided: &str) -> bool {
     bool::from(a.ct_eq(b))
 }
 
+fn sanitize_browser_label(raw: &str) -> String {
+    let clean: String = raw
+        .trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.'))
+        .take(32)
+        .collect();
+    if clean.trim().is_empty() {
+        "Browser".to_string()
+    } else {
+        clean.trim().to_string()
+    }
+}
+
 fn handle_http_request(
     stream: &mut TcpStream,
-    expected_token: &str,
+    session_token: &str,
     handler: &dyn BridgeHandler,
     dedup: &Arc<Mutex<DedupCache>>,
+    pairing: &Arc<Mutex<PairingState>>,
+    paired_file: &Path,
 ) -> bool {
     let mut raw = Vec::with_capacity(2048);
     let mut chunk = [0u8; 1024];
@@ -307,9 +563,7 @@ fn handle_http_request(
 
     loop {
         match stream.read(&mut chunk) {
-            Ok(0) => {
-                return false;
-            }
+            Ok(0) => return false,
             Ok(n) => {
                 raw.extend_from_slice(&chunk[..n]);
                 if let Some(pos) = find_header_end(&raw) {
@@ -358,23 +612,7 @@ fn handle_http_request(
         return true;
     }
 
-    // Constant-time token verification accepting X-REELFINCH-Token + legacy X-BYLOAD-Token & X-YTDN-Token.
-    let provided_token = headers
-        .get("x-reelfinch-token")
-        .or_else(|| headers.get("x-byload-token"))
-        .or_else(|| headers.get("x-ytdn-token"))
-        .map(String::as_str)
-        .unwrap_or("");
-    if !constant_time_token_eq(expected_token, provided_token) {
-        send_json(stream, 401, "Unauthorized", cors_origin, &json!({
-            "ok": false,
-            "error": "unauthorized",
-            "message": "Missing or invalid bridge authentication token."
-        }));
-        return false;
-    }
-
-    // Enforce strict 8192-byte body cap before allocating or reading full body.
+    // Read body up to MAX_BRIDGE_BODY_BYTES before routing.
     let content_length: usize = match headers.get("content-length") {
         Some(raw_len) => match raw_len.parse::<usize>() {
             Ok(v) if v <= MAX_BRIDGE_BODY_BYTES => v,
@@ -406,8 +644,7 @@ fn handle_http_request(
     if body.len() > MAX_BRIDGE_BODY_BYTES {
         send_json(stream, 413, "Payload Too Large", cors_origin, &json!({
             "ok": false,
-            "error": "payload_too_large",
-            "message": "Request body exceeds 8192 byte limit."
+            "error": "payload_too_large"
         }));
         return false;
     }
@@ -430,6 +667,169 @@ fn handle_http_request(
         }
     }
 
+    // Unauthenticated explicit pairing endpoints (loopback + extension-Origin filtered + rate-limited).
+    if method == "POST" && target_path == "/v1/pair/request" {
+        let browser_label = serde_json::from_slice::<serde_json::Value>(&body)
+            .ok()
+            .and_then(|v| v.get("browser").and_then(|b| b.as_str()).map(sanitize_browser_label))
+            .unwrap_or_else(|| "Browser".to_string());
+        let now = now_ms();
+        let challenge_info = {
+            let Ok(mut p) = pairing.lock() else {
+                send_json(stream, 500, "Internal Server Error", cors_origin, &json!({"ok": false}));
+                return false;
+            };
+            p.prune_expired(now);
+            if p.request_timestamps_ms.len() >= MAX_PAIRING_REQ_PER_MIN {
+                send_json(stream, 429, "Too Many Requests", cors_origin, &json!({
+                    "ok": false,
+                    "error": "rate_limited",
+                    "message": "Too many pairing requests. Wait a moment and retry."
+                }));
+                return false;
+            }
+            p.request_timestamps_ms.push_back(now);
+            let challenge_id = format!("pair_{}", &uuid::Uuid::new_v4().simple().to_string()[..16]);
+            let code = generate_pairing_code_6();
+            let expires_at_ms = now.saturating_add(PAIRING_TTL_MS);
+            p.challenges.push(PendingChallenge {
+                challenge_id: challenge_id.clone(),
+                browser_label: browser_label.clone(),
+                code: code.clone(),
+                expires_at_ms,
+                approved: false,
+                denied: false,
+                consumed: false,
+                issued_token: None,
+                issued_client_id: None,
+            });
+            PairingChallengeInfo {
+                challenge_id,
+                browser_label,
+                code,
+                expires_at_ms,
+                approved: false,
+            }
+        };
+        handler.on_pairing_requested(challenge_info.clone());
+        send_json(stream, 200, "OK", cors_origin, &json!({
+            "ok": true,
+            "challenge_id": challenge_info.challenge_id,
+            "code": challenge_info.code,
+            "expires_at_ms": challenge_info.expires_at_ms,
+            "ttl_secs": PAIRING_TTL_MS / 1000
+        }));
+        return true;
+    }
+
+    if method == "POST" && target_path == "/v1/pair/complete" {
+        let challenge_id = serde_json::from_slice::<serde_json::Value>(&body)
+            .ok()
+            .and_then(|v| v.get("challenge_id").and_then(|s| s.as_str()).map(str::to_string))
+            .unwrap_or_default();
+        if challenge_id.is_empty() {
+            send_json(stream, 400, "Bad Request", cors_origin, &json!({
+                "ok": false,
+                "error": "missing_challenge_id"
+            }));
+            return false;
+        }
+        let now = now_ms();
+        let Ok(mut p) = pairing.lock() else {
+            send_json(stream, 500, "Internal Server Error", cors_origin, &json!({"ok": false}));
+            return false;
+        };
+        let Some(pos) = p.challenges.iter().position(|c| c.challenge_id == challenge_id) else {
+            send_json(stream, 404, "Not Found", cors_origin, &json!({
+                "ok": false,
+                "error": "challenge_not_found",
+                "message": "Pairing challenge not found or expired."
+            }));
+            return false;
+        };
+        let ch = &mut p.challenges[pos];
+        if ch.expires_at_ms <= now {
+            ch.consumed = true;
+            ch.issued_token = None;
+            send_json(stream, 410, "Gone", cors_origin, &json!({
+                "ok": false,
+                "error": "challenge_expired",
+                "message": "Pairing code expired. Request a new code."
+            }));
+            return false;
+        }
+        if ch.denied {
+            ch.consumed = true;
+            send_json(stream, 403, "Forbidden", cors_origin, &json!({
+                "ok": false,
+                "error": "pairing_denied",
+                "message": "Pairing was denied in ReelFinch."
+            }));
+            return false;
+        }
+        if ch.consumed {
+            send_json(stream, 409, "Conflict", cors_origin, &json!({
+                "ok": false,
+                "error": "challenge_used",
+                "message": "Pairing challenge was already used."
+            }));
+            return false;
+        }
+        if !ch.approved {
+            send_json(stream, 202, "Accepted", cors_origin, &json!({
+                "ok": true,
+                "status": "pending_approval",
+                "message": "Waiting for explicit approval in ReelFinch."
+            }));
+            return true;
+        }
+        let token_opt = ch.issued_token.take();
+        let client_id_opt = ch.issued_client_id.take();
+        ch.consumed = true;
+        match (token_opt, client_id_opt) {
+            (Some(tok), Some(cid)) => {
+                send_json(stream, 200, "OK", cors_origin, &json!({
+                    "ok": true,
+                    "status": "paired",
+                    "client_id": cid,
+                    "token": tok
+                }));
+                return true;
+            }
+            _ => {
+                send_json(stream, 409, "Conflict", cors_origin, &json!({
+                    "ok": false,
+                    "error": "challenge_used"
+                }));
+                return false;
+            }
+        }
+    }
+
+    // Authenticated endpoints: accept active paired client tokens OR session bridge token.
+    // Supports X-REELFINCH-Token + legacy X-BYLOAD-Token & X-YTDN-Token.
+    let provided_token = headers
+        .get("x-reelfinch-token")
+        .or_else(|| headers.get("x-byload-token"))
+        .or_else(|| headers.get("x-ytdn-token"))
+        .map(String::as_str)
+        .unwrap_or("");
+
+    let paired_client_id = pairing
+        .lock()
+        .ok()
+        .and_then(|mut p| p.authenticate_client_token(provided_token, now_ms()));
+    let session_ok = constant_time_token_eq(session_token, provided_token);
+
+    if paired_client_id.is_none() && !session_ok {
+        send_json(stream, 401, "Unauthorized", cors_origin, &json!({
+            "ok": false,
+            "error": "unauthorized",
+            "message": "Missing, invalid, or revoked bridge pairing token."
+        }));
+        return false;
+    }
+
     match (method, target_path) {
         ("GET", "/v1/ping") => {
             let info = handler.on_ping();
@@ -439,7 +839,29 @@ fn handle_http_request(
                 "version": env!("CARGO_PKG_VERSION"),
                 "pid": std::process::id(),
                 "active_count": info.active_count,
-                "in_tray": info.in_tray
+                "in_tray": info.in_tray,
+                "paired": paired_client_id.is_some()
+            }));
+            true
+        }
+        ("GET", "/v1/folders") => {
+            let folders = handler.on_list_folders();
+            send_json(stream, 200, "OK", cors_origin, &json!({
+                "ok": true,
+                "folders": folders
+            }));
+            true
+        }
+        ("POST", "/v1/pair/unpair") => {
+            if let Some(cid) = paired_client_id {
+                if let Ok(mut p) = pairing.lock() {
+                    p.clients.retain(|c| c.client_id != cid);
+                    p.persist(paired_file);
+                }
+            }
+            send_json(stream, 200, "OK", cors_origin, &json!({
+                "ok": true,
+                "status": "unpaired"
             }));
             true
         }
@@ -471,7 +893,8 @@ fn handle_http_request(
                             send_json(stream, 200, "OK", cors_origin, &json!({
                                 "ok": true,
                                 "status": "duplicate",
-                                "task_id": existing_tid
+                                "task_id": existing_tid,
+                                "existing_task_id": existing_tid
                             }));
                             return true;
                         }
@@ -490,13 +913,15 @@ fn handle_http_request(
                 Ok(out) => {
                     if let Some(rid) = req_id_opt {
                         if let Ok(mut cache) = dedup.lock() {
-                            cache.insert(rid, out.task_id);
+                            cache.insert(rid, out.task_id.or(out.existing_task_id));
                         }
                     }
                     send_json(stream, 200, "OK", cors_origin, &json!({
                         "ok": true,
                         "status": out.status,
-                        "task_id": out.task_id
+                        "task_id": out.task_id,
+                        "existing_task_id": out.existing_task_id,
+                        "message": out.message
                     }));
                     true
                 }
@@ -558,8 +983,6 @@ fn send_json(
     let _ = stream.write_all(head.as_bytes());
     let _ = stream.write_all(&body);
     let _ = stream.flush();
-    // Graceful half-close with short bounded drain prevents TCP RST on HTTP clients
-    // (such as Node fetch/undici) when rejecting oversized 413 payloads early.
     let _ = stream.shutdown(std::net::Shutdown::Write);
     let _ = stream.set_read_timeout(Some(Duration::from_millis(80)));
     let mut sink = [0u8; 2048];
@@ -593,7 +1016,17 @@ mod tests {
             Ok(BridgeEnqueueOutcome {
                 status: "enqueued".to_string(),
                 task_id: Some(tid),
+                existing_task_id: None,
+                message: None,
             })
+        }
+        fn on_list_folders(&self) -> Vec<BridgeFolderItem> {
+            vec![BridgeFolderItem {
+                id: "default".to_string(),
+                label: "Default".to_string(),
+                path: r"D:\Downloads".to_string(),
+                is_default: true,
+            }]
         }
     }
 
@@ -625,20 +1058,17 @@ mod tests {
         let token = server.token().to_string();
         assert_eq!(token.len(), 64);
 
-        // 1. Missing / wrong token -> 401
         let (c1, _) = raw_http(port, "GET /v1/ping HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
         assert_eq!(c1, 401);
         let (c2, _) = raw_http(port, "GET /v1/ping HTTP/1.1\r\nHost: 127.0.0.1\r\nX-REELFINCH-Token: deadbeef\r\nConnection: close\r\n\r\n");
         assert_eq!(c2, 401);
 
-        // 2. Foreign web origin -> 403
         let (c3, _) = raw_http(
             port,
             &format!("GET /v1/ping HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: https://evil.example\r\nX-REELFINCH-Token: {token}\r\nConnection: close\r\n\r\n"),
         );
         assert_eq!(c3, 403);
 
-        // 3. Valid X-REELFINCH-Token, legacy X-BYLOAD-Token, and legacy X-YTDN-Token + chrome-extension Origin -> 200
         for hdr in ["X-REELFINCH-Token", "X-BYLOAD-Token", "X-YTDN-Token"] {
             let (code, body) = raw_http(
                 port,
@@ -648,7 +1078,6 @@ mod tests {
             assert!(body.contains("\"ReelFinch\""));
         }
 
-        // 4. Oversized body (> 8192 bytes) -> 413
         let huge = "a".repeat(9000);
         let (c4, _) = raw_http(
             port,
@@ -656,7 +1085,6 @@ mod tests {
         );
         assert_eq!(c4, 413);
 
-        // 5. Forbidden URL schemes -> 400
         for bad_url in ["javascript:alert(1)", "file:///C:/Windows/win.ini"] {
             let payload = format!(r#"{{"url":"{bad_url}"}}"#);
             let (code, _) = raw_http(
@@ -666,7 +1094,6 @@ mod tests {
             assert_eq!(code, 400);
         }
 
-        // 6. Enqueue + request_id deduplication
         let good = r#"{"url":"https://example.com/watch?v=123","mode":"video","quality":"1080","request_id":"req-abc"}"#;
         let req = format!(
             "POST /v1/enqueue HTTP/1.1\r\nHost: 127.0.0.1\r\nX-REELFINCH-Token: {token}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{good}",
@@ -681,6 +1108,66 @@ mod tests {
 
         server.stop();
         assert!(!state_file.exists());
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn pairing_requires_approval_is_single_use_and_revokes_immediately() {
+        let tmp = std::env::temp_dir().join(format!("rf_pair_{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let state_file = tmp.join("bridge_state.json");
+        let handler = Arc::new(TestBridgeHandler { seq: AtomicU64::new(0) });
+        let server = LocalBridgeServer::start(state_file, Some(0), handler).unwrap();
+        let port = server.port();
+
+        // Request pairing
+        let body = r#"{"browser":"Chrome"}"#;
+        let (c1, b1) = raw_http(
+            port,
+            &format!("POST /v1/pair/request HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: chrome-extension://abcdef\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()),
+        );
+        assert_eq!(c1, 200);
+        let v1: serde_json::Value = serde_json::from_str(&b1).unwrap();
+        let cid = v1["challenge_id"].as_str().unwrap();
+
+        // Complete BEFORE approval -> 202 pending_approval (no token issued!)
+        let comp = format!(r#"{{"challenge_id":"{cid}"}}"#);
+        let comp_req = format!("POST /v1/pair/complete HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: chrome-extension://abcdef\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{comp}", comp.len());
+        let (c2, b2) = raw_http(port, &comp_req);
+        assert_eq!(c2, 202);
+        assert!(!b2.contains("\"token\""));
+
+        // Approve explicitly in app
+        let info = server.approve_challenge(cid).unwrap();
+        assert_eq!(info.browser_label, "Chrome");
+
+        // Complete succeeds ONCE and issues token
+        let (c3, b3) = raw_http(port, &comp_req);
+        assert_eq!(c3, 200);
+        let v3: serde_json::Value = serde_json::from_str(&b3).unwrap();
+        let client_tok = v3["token"].as_str().unwrap().to_string();
+
+        // Replay of consumed challenge rejected!
+        let (c4, _) = raw_http(port, &comp_req);
+        assert_eq!(c4, 409);
+
+        // Paired token accesses /v1/folders
+        let (c5, b5) = raw_http(
+            port,
+            &format!("GET /v1/folders HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: chrome-extension://abcdef\r\nX-REELFINCH-Token: {client_tok}\r\nConnection: close\r\n\r\n"),
+        );
+        assert_eq!(c5, 200);
+        assert!(b5.contains("Default"));
+
+        // Revoke immediately -> 401
+        assert!(server.revoke_client(&info.client_id));
+        let (c6, _) = raw_http(
+            port,
+            &format!("GET /v1/ping HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: chrome-extension://abcdef\r\nX-REELFINCH-Token: {client_tok}\r\nConnection: close\r\n\r\n"),
+        );
+        assert_eq!(c6, 401);
+
+        server.stop();
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

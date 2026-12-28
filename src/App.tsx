@@ -70,7 +70,9 @@ import type {
   DownloadOptions,
   EngineStatus,
   EngineUpdateState,
+  HotkeyStatus,
   InboundHandoffEvent,
+  IntakeReceipt,
   Language,
   LegacyDetection,
   LegacyMigrationPreview,
@@ -80,6 +82,9 @@ import type {
   MigrationRollbackResult,
   MissedScheduleItem,
   NotificationBanner,
+  PairedClientInfo,
+  PairingChallengeInfo,
+  PairingStatePayload,
   PlaylistInfo,
   PostQueueAction,
   PowerCountdownState,
@@ -314,6 +319,29 @@ export default function App() {
   const [queueSaveError, setQueueSaveError] = useState<string | null>(null);
   const [retryingQueueSave, setRetryingQueueSave] = useState(false);
 
+  // RF09 Pairing, Clipboard, Hotkey, Taskbar, Privacy, Jump List & Drag-Drop state
+  const [pairedClients, setPairedClients] = useState<PairedClientInfo[]>([]);
+  const [pendingPairings, setPendingPairings] = useState<PairingChallengeInfo[]>([]);
+  const [hotkeyStatus, setHotkeyStatus] = useState<HotkeyStatus>({
+    enabled: false,
+    registered: false,
+    chord: "Ctrl+Shift+Y",
+    conflict_error: null,
+  });
+  const [hotkeyChordDraft, setHotkeyChordDraft] = useState("Ctrl+Shift+Y");
+  const [hotkeyError, setHotkeyError] = useState<string | null>(null);
+  const [isDragOver, setIsDragOver] = useState(false);
+
+  const refreshPairingState = useCallback(async () => {
+    try {
+      const ps = await invoke<PairingStatePayload>("get_pairing_state");
+      setPairedClients(ps.clients);
+      setPendingPairings(ps.pending);
+    } catch {
+      // ignore if bridge not ready
+    }
+  }, []);
+
   // Toasts (pause on hover/focus)
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [toastPaused, setToastPaused] = useState(false);
@@ -530,6 +558,27 @@ export default function App() {
     void listen<{ ok: boolean; detail: string | null }>("rf-queue-save-error", (ev) => {
       setQueueSaveError(ev.payload.ok ? null : (ev.payload.detail ?? "Queue save failed"));
     }).then((fn) => unsubs.push(fn));
+    void listen<PairingChallengeInfo>("rf-pairing-requested", (ev) => {
+      setPendingPairings((prev) => {
+        if (prev.some((p) => p.challenge_id === ev.payload.challenge_id)) return prev;
+        return [...prev, ev.payload];
+      });
+      setView("settings");
+    }).then((fn) => unsubs.push(fn));
+    void listen("rf-pairing-updated", () => {
+      void refreshPairingState();
+    }).then((fn) => unsubs.push(fn));
+    void listen<string>("rf-navigate-view", (ev) => {
+      const target = ev.payload as ActiveView;
+      if (VIEW_ORDER.includes(target)) setView(target);
+    }).then((fn) => unsubs.push(fn));
+    void invoke<HotkeyStatus>("get_global_hotkey_status")
+      .then((hs) => {
+        setHotkeyStatus(hs);
+        if (hs.chord) setHotkeyChordDraft(hs.chord);
+      })
+      .catch(() => {});
+    void refreshPairingState();
     void listen<InboundHandoffEvent>("rf-inbound-handoff", (ev) => {
       const p = ev.payload;
       if (p.kind === "batch_file" && p.urls.length > 0) {
@@ -572,13 +621,62 @@ export default function App() {
       mounted = false;
       for (const u of unsubs) u();
     };
-  }, [applySettings, pushToast, refreshLibrary]);
+  }, [applySettings, pushToast, refreshLibrary, refreshPairingState]);
+
+  useEffect(() => {
+    const onDragOver = (e: DragEvent) => {
+      e.preventDefault();
+      setIsDragOver(true);
+    };
+    const onDragLeave = (e: DragEvent) => {
+      if (e.relatedTarget === null) setIsDragOver(false);
+    };
+    const onDrop = (e: DragEvent) => {
+      e.preventDefault();
+      setIsDragOver(false);
+      const dt = e.dataTransfer;
+      if (!dt) return;
+      const uriText = dt.getData("text/uri-list") || dt.getData("text/plain") || "";
+      const cleanUrl = uriText
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .find((l) => l.startsWith("http://") || l.startsWith("https://"));
+      if (cleanUrl) {
+        probeGenRef.current += 1;
+        probeBoundUrlRef.current = normalizePreviewUrl(cleanUrl);
+        void invoke("cancel_media_probe").catch(() => {});
+        setPreview(null);
+        setPreviewBoundUrl("");
+        setProbeError(null);
+        setProbing(false);
+        setSelectedChapterIds([]);
+        setTrimStartText("");
+        setTrimEndText("");
+        setAudioFormatId("");
+        setPlaylistScope("single");
+        setUrlInput(cleanUrl);
+        setView("download");
+        void invoke<IntakeReceipt>("submit_intake", {
+          req: { url: cleanUrl, source: "drag_drop", open_preview_only: true },
+        }).catch(() => {});
+      }
+    };
+    window.addEventListener("dragover", onDragOver);
+    window.addEventListener("dragleave", onDragLeave);
+    window.addEventListener("drop", onDrop);
+    return () => {
+      window.removeEventListener("dragover", onDragOver);
+      window.removeEventListener("dragleave", onDragLeave);
+      window.removeEventListener("drop", onDrop);
+    };
+  }, []);
 
   useEffect(() => {
     if (view === "library") {
       void refreshLibrary(libSearch, libFilter);
     } else if (view === "settings") {
       void refreshDataPanel();
+      void refreshPairingState();
     } else if (view === "automation") {
       void refreshAutomation();
     }
@@ -2020,6 +2118,37 @@ export default function App() {
                             <button type="button" className="btn btn-icon" aria-label={s.btnMoveDown} onClick={() => void runAction(() => invoke("move_task", { taskId: task.task_id, delta: 1 }))}>
                               <IconArrowDown />
                             </button>
+                            {!task.is_parent && (canPause || canResume) && (
+                              <button
+                                type="button"
+                                className="btn btn-icon"
+                                aria-label={
+                                  settings?.pinned_taskbar_task_id === task.task_id
+                                    ? s.rf09UnpinTaskbar
+                                    : s.rf09PinTaskbar
+                                }
+                                aria-pressed={settings?.pinned_taskbar_task_id === task.task_id}
+                                title={
+                                  settings?.pinned_taskbar_task_id === task.task_id
+                                    ? s.rf09UnpinTaskbar
+                                    : s.rf09PinTaskbar
+                                }
+                                onClick={() =>
+                                  void runAction(async () => {
+                                    const nextId =
+                                      settings?.pinned_taskbar_task_id === task.task_id
+                                        ? null
+                                        : task.task_id;
+                                    const st = await invoke<AppSettings>("set_taskbar_pin", {
+                                      taskId: nextId,
+                                    });
+                                    applySettings(st);
+                                  })
+                                }
+                              >
+                                <IconPin filled={settings?.pinned_taskbar_task_id === task.task_id} />
+                              </button>
+                            )}
                             {canRemove && (
                               <button type="button" className="btn" onClick={() => void runAction(() => invoke("remove_task", { taskId: task.task_id }))}>
                                 <IconRemoveList /><span>{s.btnRemove}</span>
@@ -2488,6 +2617,173 @@ export default function App() {
                   <span>{s.btnFullExit}</span>
                 </button>
               </div>
+
+              <div className="divider" />
+              <h3 className="card-title" style={{ fontSize: 14, margin: 0 }}>{s.rf09WinSectionTitle}</h3>
+
+              <label className="check-row" htmlFor="chk-rf09-clipboard">
+                <input
+                  id="chk-rf09-clipboard"
+                  type="checkbox"
+                  checked={Boolean(settings?.clipboard_watch_enabled)}
+                  onChange={(e) =>
+                    void runAction(async () => {
+                      const st = await invoke<AppSettings>("set_clipboard_watch_enabled", {
+                        enabled: e.target.checked,
+                      });
+                      applySettings(st);
+                    })
+                  }
+                />
+                <span>{s.rf09ClipboardToggle}</span>
+              </label>
+              <p className="settings-hint" style={{ margin: 0 }}>{s.rf09ClipboardHint}</p>
+
+              <label className="check-row" htmlFor="chk-rf09-clip-quiet">
+                <input
+                  id="chk-rf09-clip-quiet"
+                  type="checkbox"
+                  checked={Boolean(settings?.clipboard_quiet_mode)}
+                  onChange={(e) =>
+                    void runAction(async () => {
+                      const st = await invoke<AppSettings>("set_clipboard_quiet_mode", {
+                        quiet: e.target.checked,
+                      });
+                      applySettings(st);
+                    })
+                  }
+                />
+                <span>{s.rf09ClipboardQuiet}</span>
+              </label>
+
+              <label className="check-row" htmlFor="chk-rf09-taskbar-overlay">
+                <input
+                  id="chk-rf09-taskbar-overlay"
+                  type="checkbox"
+                  checked={settings?.taskbar_numeric_overlay_enabled !== false}
+                  onChange={(e) =>
+                    void runAction(async () => {
+                      const st = await invoke<AppSettings>("set_taskbar_overlay_enabled", {
+                        enabled: e.target.checked,
+                      });
+                      applySettings(st);
+                    })
+                  }
+                />
+                <span>{s.rf09TaskbarOverlayToggle}</span>
+              </label>
+              <p className="settings-hint" style={{ margin: 0 }}>{s.rf09TaskbarOverlayHint}</p>
+
+              <label className="check-row" htmlFor="chk-rf09-notif-privacy">
+                <input
+                  id="chk-rf09-notif-privacy"
+                  type="checkbox"
+                  checked={Boolean(settings?.notification_privacy_mode)}
+                  onChange={(e) =>
+                    void runAction(async () => {
+                      const st = await invoke<AppSettings>("set_notification_privacy_mode", {
+                        privacyMode: e.target.checked,
+                      });
+                      applySettings(st);
+                    })
+                  }
+                />
+                <span>{s.rf09NotifPrivacyToggle}</span>
+              </label>
+              <p className="settings-hint" style={{ margin: 0 }}>{s.rf09NotifPrivacyHint}</p>
+
+              <div className="settings-row-split" style={{ alignItems: "flex-end", gap: 10 }}>
+                <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 6 }}>
+                  <label className="check-row" htmlFor="chk-rf09-hotkey">
+                    <input
+                      id="chk-rf09-hotkey"
+                      type="checkbox"
+                      checked={Boolean(hotkeyStatus.registered)}
+                      onChange={(e) => {
+                        const want = e.target.checked;
+                        setHotkeyError(null);
+                        void invoke<HotkeyStatus>("set_global_hotkey", {
+                          enabled: want,
+                          chord: hotkeyChordDraft,
+                        })
+                          .then((hs) => {
+                            setHotkeyStatus(hs);
+                            if (want) pushToast("ok", `${s.rf09HotkeyRegistered}: ${hs.chord}`);
+                          })
+                          .catch((err: unknown) => {
+                            const msg =
+                              typeof err === "object" && err && "message" in err
+                                ? String((err as { message: string }).message)
+                                : String(err);
+                            setHotkeyError(msg);
+                            setHotkeyStatus((prev) => ({ ...prev, enabled: false, registered: false, conflict_error: msg }));
+                          });
+                      }}
+                    />
+                    <span>{s.rf09HotkeyToggle}</span>
+                  </label>
+                  <input
+                    id="input-rf09-hotkey-chord"
+                    type="text"
+                    className="mono"
+                    aria-label={s.rf09HotkeyChordLabel}
+                    value={hotkeyChordDraft}
+                    onChange={(e) => setHotkeyChordDraft(e.target.value)}
+                    placeholder="Ctrl+Shift+Y"
+                    style={{ maxWidth: 220 }}
+                  />
+                </div>
+                <button
+                  type="button"
+                  id="btn-rf09-apply-hotkey"
+                  className="btn"
+                  onClick={() => {
+                    setHotkeyError(null);
+                    void invoke<HotkeyStatus>("set_global_hotkey", {
+                      enabled: true,
+                      chord: hotkeyChordDraft,
+                    })
+                      .then((hs) => {
+                        setHotkeyStatus(hs);
+                        pushToast("ok", `${s.rf09HotkeyRegistered}: ${hs.chord}`);
+                      })
+                      .catch((err: unknown) => {
+                        const msg =
+                          typeof err === "object" && err && "message" in err
+                            ? String((err as { message: string }).message)
+                            : String(err);
+                        setHotkeyError(msg);
+                        setHotkeyStatus((prev) => ({ ...prev, enabled: false, registered: false, conflict_error: msg }));
+                      });
+                  }}
+                >
+                  <span>{s.rf09HotkeyApply}</span>
+                </button>
+              </div>
+              {(hotkeyError || hotkeyStatus.conflict_error) && (
+                <div className="notice err" id="rf09-hotkey-error" role="alert">
+                  <IconAlert />
+                  <span>{hotkeyError || hotkeyStatus.conflict_error}</span>
+                </div>
+              )}
+
+              <label className="check-row" htmlFor="chk-rf09-jumplist">
+                <input
+                  id="chk-rf09-jumplist"
+                  type="checkbox"
+                  checked={Boolean(settings?.jump_list_enabled)}
+                  onChange={(e) =>
+                    void runAction(async () => {
+                      const st = await invoke<AppSettings>("set_jump_list_enabled", {
+                        enabled: e.target.checked,
+                      });
+                      applySettings(st);
+                    })
+                  }
+                />
+                <span>{s.rf09JumpListToggle}</span>
+              </label>
+              <p className="settings-hint" style={{ margin: 0 }}>{s.rf09JumpListHint}</p>
             </section>
 
             {/* Group 3C: Browser Extension Local Bridge */}
@@ -2541,6 +2837,95 @@ export default function App() {
                   <span>{tokenCopied ? s.bridgeTokenCopied : s.bridgeCopyTokenBtn}</span>
                 </button>
               </div>
+
+              <div className="divider" />
+              <div className="settings-row-split">
+                <div>
+                  <h3 className="card-title" style={{ fontSize: 14, margin: 0 }}>{s.rf09PairingTitle}</h3>
+                  <p className="settings-hint" style={{ margin: 0 }}>{s.rf09PairingHint}</p>
+                </div>
+                {pairedClients.length > 0 && (
+                  <button
+                    type="button"
+                    id="btn-revoke-all-clients"
+                    className="btn btn-danger"
+                    onClick={() =>
+                      void runAction(async () => {
+                        await invoke("revoke_all_paired_clients");
+                        await refreshPairingState();
+                      })
+                    }
+                  >
+                    <span>{s.rf09RevokeAll}</span>
+                  </button>
+                )}
+              </div>
+
+              {pendingPairings.map((ch) => (
+                <div className="notice warn" id={`rf09-pair-pending-${ch.challenge_id}`} key={ch.challenge_id} style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                    <IconPlug />
+                    <span>
+                      <strong>{ch.browser_label}</strong> ·{" "}
+                      <span className="mono num" style={{ fontSize: 18, letterSpacing: "0.14em" }}>{ch.code}</span>
+                    </span>
+                  </div>
+                  <div className="actions-row">
+                    <button
+                      type="button"
+                      className="btn btn-cta"
+                      data-challenge-id={ch.challenge_id}
+                      onClick={() =>
+                        void runAction(async () => {
+                          await invoke("approve_pairing_challenge", { challengeId: ch.challenge_id });
+                          await refreshPairingState();
+                        })
+                      }
+                    >
+                      <IconCheck /><span>{s.rf09ApprovePair}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() =>
+                        void runAction(async () => {
+                          await invoke("deny_pairing_challenge", { challengeId: ch.challenge_id });
+                          await refreshPairingState();
+                        })
+                      }
+                    >
+                      <span>{s.rf09DenyPair}</span>
+                    </button>
+                  </div>
+                </div>
+              ))}
+
+              {pairedClients.length === 0 ? (
+                <p className="settings-hint" id="rf09-no-paired-clients" style={{ margin: 0 }}>{s.rf09NoPairedClients}</p>
+              ) : (
+                <div className="stack" id="rf09-paired-clients-list" style={{ gap: 8 }}>
+                  {pairedClients.map((c) => (
+                    <div className="settings-row-split" key={c.client_id} style={{ padding: "8px 12px", borderRadius: 10, border: "1px solid var(--border)" }}>
+                      <span>
+                        <strong>{c.browser_label}</strong>{" "}
+                        <span className="mono" style={{ fontSize: 11, opacity: 0.7 }}>{c.client_id}</span>
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn-danger"
+                        onClick={() =>
+                          void runAction(async () => {
+                            await invoke("revoke_paired_client", { clientId: c.client_id });
+                            await refreshPairingState();
+                          })
+                        }
+                      >
+                        <span>{s.rf09RevokeClient}</span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </section>
 
             {/* Group 3D: Safe Deferred yt-dlp Engine Updater */}
@@ -2795,7 +3180,7 @@ export default function App() {
               <p className="settings-hint">{s.appUpdaterMinisignHint}</p>
               <p className="settings-hint" id="app-update-authenticode-note">{s.appUpdaterAuthenticodeNote}</p>
 
-              {appUpdate?.last_message && (
+              {appUpdate?.last_message && !appUpdate.just_updated_to && (
                 <div
                   id="app-update-message"
                   className={`notice ${appUpdate.status === "error" ? "err" : "info"}`}
@@ -3249,6 +3634,29 @@ export default function App() {
             });
           }}
         />
+      )}
+
+      {isDragOver && (
+        <div
+          id="rf09-drop-overlay"
+          style={{
+            position: "fixed",
+            inset: 16,
+            zIndex: 9999,
+            borderRadius: 16,
+            border: "2px dashed #FF812D",
+            background: "rgba(21,21,21,0.88)",
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 8,
+            pointerEvents: "none",
+          }}
+        >
+          <strong style={{ fontSize: 18, color: "#FF812D" }}>{s.rf09DropOverlayTitle}</strong>
+          <span style={{ fontSize: 13, color: "#F3F0EC", opacity: 0.85 }}>{s.rf09DropOverlayHint}</span>
+        </div>
       )}
 
       {/* Power Action Countdown Modal */}

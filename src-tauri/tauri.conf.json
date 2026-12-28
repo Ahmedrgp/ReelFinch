@@ -43,6 +43,7 @@
       "../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
       "../browser_extension/manifest.json": "browser_extension/manifest.json",
       "../browser_extension/bridge-client.js": "browser_extension/bridge-client.js",
+      "../browser_extension/youtube-content.js": "browser_extension/youtube-content.js",
       "../browser_extension/service-worker.js": "browser_extension/service-worker.js",
       "../browser_extension/popup.html": "browser_extension/popup.html",
       "../browser_extension/popup.css": "browser_extension/popup.css",

@@ -172,6 +172,15 @@ export interface AppSettings {
   start_with_windows: boolean;
   auto_check_app_updates: boolean;
   skip_update_download_on_metered: boolean;
+  clipboard_watch_enabled?: boolean;
+  clipboard_quiet_mode?: boolean;
+  taskbar_numeric_overlay_enabled?: boolean;
+  notifications_enabled?: boolean;
+  notification_privacy_mode?: boolean;
+  global_hotkey_enabled?: boolean;
+  global_hotkey_chord?: string;
+  jump_list_enabled?: boolean;
+  pinned_taskbar_task_id?: number | null;
 }
 
 export interface ThemeState {
@@ -525,4 +534,65 @@ export interface AppUpdateStatus {
   test_overrides_active?: boolean;
   last_message: string | null;
   error_code: string | null;
+}
+
+// ---------- RF09 Companion Pairing, Clipboard Prompt, Hotkey & Taskbar Types ----------
+
+export interface PairedClientInfo {
+  client_id: string;
+  browser_label: string;
+  paired_at_ms: number;
+  last_seen_ms: number | null;
+}
+
+export interface PairingChallengeInfo {
+  challenge_id: string;
+  browser_label: string;
+  code: string;
+  expires_at_ms: number;
+  approved: boolean;
+}
+
+export interface PairingStatePayload {
+  clients: PairedClientInfo[];
+  pending: PairingChallengeInfo[];
+}
+
+export interface ClipboardPromptEvent {
+  video_id: string;
+  canonical_url: string;
+  detected_at_ms: number;
+}
+
+export interface HotkeyStatus {
+  enabled: boolean;
+  registered: boolean;
+  chord: string;
+  conflict_error: string | null;
+}
+
+export interface IntakeReceipt {
+  status: "enqueued" | "opened_preview" | "duplicate" | "rejected" | "launch_requested";
+  task_id: number | null;
+  existing_task_id: number | null;
+  canonical_url: string;
+  effective_scope: string;
+  duplicate_key: string;
+  error_code: string | null;
+  message: string;
+  source: string;
+}
+
+export interface TaskbarStatusPayload {
+  state: {
+    mode: string;
+    percent: number | null;
+    overlay_digit: number | null;
+    title: string;
+    description: string;
+    tracked_task_id: number | null;
+    active_count: number;
+    is_pinned: boolean;
+  } | null;
+  rebind_count: number;
 }

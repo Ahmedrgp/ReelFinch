@@ -1,6 +1,10 @@
 import {
   DEFAULT_BRIDGE_PORT,
+  completePairing,
+  fetchFolders,
+  requestPairing,
   sendMediaToReelFinch,
+  unpairClient,
 } from "./bridge-client.js";
 
 const MENU_VIDEO = "rf_send_video";
@@ -53,7 +57,7 @@ async function openProtocolInBrowser(protocolUrl) {
 }
 
 async function notifyOutcome(result) {
-  let title = "ReelFinch Companion";
+  const title = "ReelFinch Companion";
   let message = "";
   let badgeText = "";
   let badgeColor = "#FF812D";
@@ -74,6 +78,11 @@ async function notifyOutcome(result) {
       message = "Already in queue.";
       badgeText = "DUP";
       badgeColor = "#D49B35";
+      break;
+    case "unpaired":
+      message = "Extension is not paired. Open the popup to pair.";
+      badgeText = "PAIR";
+      badgeColor = "#FF812D";
       break;
     case "launch_requested":
       message = "Launch requested (app not confirmed yet).";
@@ -138,5 +147,86 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     })();
     return true;
   }
+
+  if (message?.type === "RF_GET_FOLDERS") {
+    (async () => {
+      const cfg = await getStoredBridgeConfig();
+      const res = await fetchFolders({ port: cfg.port, token: cfg.token });
+      sendResponse(res);
+    })();
+    return true;
+  }
+
+  if (message?.type === "RF_YT_ACTION") {
+    (async () => {
+      const cfg = await getStoredBridgeConfig();
+      const { recentMap = {} } = await chrome.storage.session.get({ recentMap: {} });
+      const result = await sendMediaToReelFinch({
+        url: String(message.url || ""),
+        mode: String(message.mode || "video"),
+        quality: String(message.quality || cfg.quality),
+        title: String(message.title || ""),
+        destDir: String(message.destDir || ""),
+        port: cfg.port,
+        token: cfg.token,
+        openProtocolFn: openProtocolInBrowser,
+        recentMap,
+      });
+      await chrome.storage.session.set({ recentMap });
+      await notifyOutcome(result);
+      // Never return bridge token to content script!
+      sendResponse({
+        outcome: result.outcome,
+        confirmed: result.confirmed,
+        taskId: result.taskId ?? null,
+        existingTaskId: result.existingTaskId ?? null,
+        detail: result.detail ?? "",
+      });
+    })();
+    return true;
+  }
+
+  if (message?.type === "RF_PAIR_REQUEST") {
+    (async () => {
+      const cfg = await getStoredBridgeConfig();
+      const res = await requestPairing({
+        port: Number(message.port) || cfg.port,
+        browser: String(message.browser || "Browser"),
+      });
+      sendResponse(res);
+    })();
+    return true;
+  }
+
+  if (message?.type === "RF_PAIR_COMPLETE") {
+    (async () => {
+      const cfg = await getStoredBridgeConfig();
+      const res = await completePairing({
+        port: Number(message.port) || cfg.port,
+        challengeId: String(message.challengeId || ""),
+      });
+      if (res.ok && res.status === "paired" && res.token) {
+        await chrome.storage.local.set({
+          bridgeToken: res.token,
+          pairedClientId: res.clientId || "",
+        });
+        sendResponse({ ok: true, status: "paired", clientId: res.clientId || "" });
+      } else {
+        sendResponse(res);
+      }
+    })();
+    return true;
+  }
+
+  if (message?.type === "RF_UNPAIR") {
+    (async () => {
+      const cfg = await getStoredBridgeConfig();
+      await unpairClient({ port: cfg.port, token: cfg.token });
+      await chrome.storage.local.set({ bridgeToken: "", pairedClientId: "" });
+      sendResponse({ ok: true });
+    })();
+    return true;
+  }
+
   return false;
 });

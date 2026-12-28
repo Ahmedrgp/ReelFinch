@@ -326,6 +326,28 @@ pub struct PersistedSettings {
     pub auto_check_app_updates: bool,
     #[serde(default = "default_true")]
     pub skip_update_download_on_metered: bool,
+    #[serde(default)]
+    pub clipboard_watch_enabled: bool,
+    #[serde(default)]
+    pub clipboard_quiet_mode: bool,
+    #[serde(default = "default_true")]
+    pub taskbar_numeric_overlay_enabled: bool,
+    #[serde(default = "default_true")]
+    pub notifications_enabled: bool,
+    #[serde(default)]
+    pub notification_privacy_mode: bool,
+    #[serde(default)]
+    pub global_hotkey_enabled: bool,
+    #[serde(default = "default_hotkey_chord")]
+    pub global_hotkey_chord: String,
+    #[serde(default)]
+    pub jump_list_enabled: bool,
+    #[serde(default)]
+    pub pinned_taskbar_task_id: Option<u64>,
+}
+
+fn default_hotkey_chord() -> String {
+    "Ctrl+Shift+Y".to_string()
 }
 
 fn default_sponsorblock_cats() -> Vec<String> {
@@ -373,6 +395,15 @@ pub struct AppSettings {
     pub start_with_windows: bool,
     pub auto_check_app_updates: bool,
     pub skip_update_download_on_metered: bool,
+    pub clipboard_watch_enabled: bool,
+    pub clipboard_quiet_mode: bool,
+    pub taskbar_numeric_overlay_enabled: bool,
+    pub notifications_enabled: bool,
+    pub notification_privacy_mode: bool,
+    pub global_hotkey_enabled: bool,
+    pub global_hotkey_chord: String,
+    pub jump_list_enabled: bool,
+    pub pinned_taskbar_task_id: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -414,6 +445,15 @@ pub struct SettingsPatch {
     pub start_with_windows: Option<bool>,
     pub auto_check_app_updates: Option<bool>,
     pub skip_update_download_on_metered: Option<bool>,
+    pub clipboard_watch_enabled: Option<bool>,
+    pub clipboard_quiet_mode: Option<bool>,
+    pub taskbar_numeric_overlay_enabled: Option<bool>,
+    pub notifications_enabled: Option<bool>,
+    pub notification_privacy_mode: Option<bool>,
+    pub global_hotkey_enabled: Option<bool>,
+    pub global_hotkey_chord: Option<String>,
+    pub jump_list_enabled: Option<bool>,
+    pub pinned_taskbar_task_id: Option<u64>,
 }
 
 fn default_settings_version() -> u32 {
@@ -802,4 +842,30 @@ pub struct EngineUpdateState {
     pub rolled_back_from: Option<String>,
     pub download_url: Option<String>,
     pub checksums_url: Option<String>,
+}
+
+// ---------- RF09 Companion Pairing, Clipboard Prompt & Windows Integration DTOs ----------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PairedClientInfo {
+    pub client_id: String,
+    pub browser_label: String,
+    pub paired_at_ms: u64,
+    pub last_seen_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PairingChallengeInfo {
+    pub challenge_id: String,
+    pub browser_label: String,
+    pub code: String,
+    pub expires_at_ms: u64,
+    pub approved: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClipboardPromptEvent {
+    pub video_id: String,
+    pub canonical_url: String,
+    pub detected_at_ms: u64,
 }

@@ -425,6 +425,35 @@ export interface LocaleStrings {
   appUpdaterStatusDeferred: string;
   appUpdaterStatusApplying: string;
   appUpdaterAuthenticodeNote: string;
+  rf09PairingTitle: string;
+  rf09PairingHint: string;
+  rf09ApprovePair: string;
+  rf09DenyPair: string;
+  rf09RevokeClient: string;
+  rf09RevokeAll: string;
+  rf09NoPairedClients: string;
+  rf09WinSectionTitle: string;
+  rf09ClipboardToggle: string;
+  rf09ClipboardHint: string;
+  rf09ClipboardQuiet: string;
+  rf09TaskbarOverlayToggle: string;
+  rf09TaskbarOverlayHint: string;
+  rf09NotifPrivacyToggle: string;
+  rf09NotifPrivacyHint: string;
+  rf09HotkeyToggle: string;
+  rf09HotkeyChordLabel: string;
+  rf09HotkeyApply: string;
+  rf09HotkeyRegistered: string;
+  rf09JumpListToggle: string;
+  rf09JumpListHint: string;
+  rf09PinTaskbar: string;
+  rf09UnpinTaskbar: string;
+  rf09DropOverlayTitle: string;
+  rf09DropOverlayHint: string;
+  rf09ClipPromptTitle: string;
+  rf09ClipDownload: string;
+  rf09ClipOptions: string;
+  rf09ClipDismiss: string;
   previewCancelBtn: string;
   previewRetryBtn: string;
   previewErrorTitle: string;
@@ -860,6 +889,35 @@ const AR: LocaleStrings = {
   appUpdaterStatusDeferred: "مؤجل",
   appUpdaterStatusApplying: "جارٍ التطبيق وإعادة التشغيل",
   appUpdaterAuthenticodeNote: "توقيع Windows Authenticode منفصل عن Minisign (NotSigned في مرشحات الإصدار المحلية).",
+  rf09PairingTitle: "إدارة اقتران إضافات المتصفح",
+  rf09PairingHint: "اقتران صريح برمز مؤقت من 6 أرقام دون الحاجة لنسخ رموز المصادقة يدويا. يمكنك الإلغاء فورا.",
+  rf09ApprovePair: "الموافقة على الاقتران",
+  rf09DenyPair: "رفض",
+  rf09RevokeClient: "إلغاء الوصول",
+  rf09RevokeAll: "إلغاء جميع الأجهزة",
+  rf09NoPairedClients: "لا توجد إضافات مقترنة حاليا.",
+  rf09WinSectionTitle: "تكامل Windows المتقدم",
+  rf09ClipboardToggle: "مراقبة الحافظة لروابط YouTube (اختياري، متوقف افتراضيا)",
+  rf09ClipboardHint: "فحص محلي فوري فقط: يتجاهل أي نص غير YouTube دون تخزين أو تسجيل، ولا يجلب بيانات عبر الشبكة قبل النقر.",
+  rf09ClipboardQuiet: "الوضع الهادئ (إيقاف تنبيهات الحافظة مؤقتا)",
+  rf09TaskbarOverlayToggle: "شارة النسبة الرقمية على أيقونة شريط المهام",
+  rf09TaskbarOverlayHint: "ملاحظة: قد يخفي Windows الشارة الرقمية عند تفعيل الأزرار الصغيرة أو إيقاف الشارات؛ يبقى عنوان النافذة وشريط التقدم متاحين دائما.",
+  rf09NotifPrivacyToggle: "وضع الخصوصية في الإشعارات وشريط النظام",
+  rf09NotifPrivacyHint: "يخفي عناوين الفيديو وأسماء الملفات من إشعارات Windows وتلميحات شريط النظام.",
+  rf09HotkeyToggle: "اختصار عام للصق الرابط",
+  rf09HotkeyChordLabel: "الاختصار",
+  rf09HotkeyApply: "تطبيق الاختصار",
+  rf09HotkeyRegistered: "مفعل بنجاح",
+  rf09JumpListToggle: "تفعيل مهام Jump List الثابتة في Windows",
+  rf09JumpListHint: "مهام ثابتة فقط (تنزيل جديد، الطابور، المكتبة، إيقاف/استئناف) دون أي روابط أو عناوين حديثة.",
+  rf09PinTaskbar: "تثبيت على شريط المهام",
+  rf09UnpinTaskbar: "إلغاء التثبيت",
+  rf09DropOverlayTitle: "أفلت الرابط أو ملف القوائم هنا",
+  rf09DropOverlayHint: "يدعم روابط الفيديو وملفات .byload و.ytdn و.txt عبر نفس مسار التحقق الموحد.",
+  rf09ClipPromptTitle: "تم رصد رابط YouTube في الحافظة",
+  rf09ClipDownload: "تنزيل",
+  rf09ClipOptions: "خيارات",
+  rf09ClipDismiss: "تجاهل",
   previewCancelBtn: "إلغاء المعاينة",
   previewRetryBtn: "إعادة المحاولة",
   previewErrorTitle: "بيانات المعاينة غير متاحة",
@@ -1295,6 +1353,35 @@ const EN: LocaleStrings = {
   appUpdaterStatusDeferred: "Deferred",
   appUpdaterStatusApplying: "Applying & restarting",
   appUpdaterAuthenticodeNote: "Windows Authenticode signing is separate from Minisign (NotSigned on local release candidates).",
+  rf09PairingTitle: "Paired Browser Extensions",
+  rf09PairingHint: "Explicit 6-digit pairing with no raw token copy needed. Revoking blocks access immediately.",
+  rf09ApprovePair: "Approve Pairing",
+  rf09DenyPair: "Deny",
+  rf09RevokeClient: "Revoke",
+  rf09RevokeAll: "Revoke All",
+  rf09NoPairedClients: "No browser extensions are currently paired.",
+  rf09WinSectionTitle: "Extended Windows Integration",
+  rf09ClipboardToggle: "Watch clipboard for YouTube links (opt-in, off by default)",
+  rf09ClipboardHint: "Strict local filter only: non-YouTube text is discarded without storage or logging, and no network probe runs before you click.",
+  rf09ClipboardQuiet: "Quiet mode (temporarily suppress clipboard prompts)",
+  rf09TaskbarOverlayToggle: "Show numeric progress overlay badge on taskbar icon",
+  rf09TaskbarOverlayHint: "Note: Windows hides overlay icons when small taskbar buttons or badges are disabled; window title and progress bar remain visible.",
+  rf09NotifPrivacyToggle: "Privacy mode for notifications and system tray",
+  rf09NotifPrivacyHint: "Hides video titles and filenames from Windows notifications and tray tooltips.",
+  rf09HotkeyToggle: "Enable global paste shortcut",
+  rf09HotkeyChordLabel: "Shortcut",
+  rf09HotkeyApply: "Apply shortcut",
+  rf09HotkeyRegistered: "Active",
+  rf09JumpListToggle: "Enable static Windows Jump List tasks",
+  rf09JumpListHint: "Static actions only (New Download, Queue, Library, Pause/Resume) with zero recent URLs or titles.",
+  rf09PinTaskbar: "Pin to Taskbar",
+  rf09UnpinTaskbar: "Unpin Taskbar",
+  rf09DropOverlayTitle: "Drop a URL or batch file here",
+  rf09DropOverlayHint: "Supports media links and .byload, .ytdn, or .txt files through unified validated intake.",
+  rf09ClipPromptTitle: "YouTube link detected in clipboard",
+  rf09ClipDownload: "Download",
+  rf09ClipOptions: "Options",
+  rf09ClipDismiss: "Dismiss",
   previewCancelBtn: "Cancel preview",
   previewRetryBtn: "Retry preview",
   previewErrorTitle: "Preview metadata unavailable",
