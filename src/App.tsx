@@ -330,6 +330,8 @@ export default function App() {
   });
   const [hotkeyChordDraft, setHotkeyChordDraft] = useState("Ctrl+Shift+Y");
   const [hotkeyError, setHotkeyError] = useState<string | null>(null);
+  const [hotkeyErrorCode, setHotkeyErrorCode] = useState<string | null>(null);
+  const [dismissedBannerKey, setDismissedBannerKey] = useState<string>("");
   const [isDragOver, setIsDragOver] = useState(false);
 
   const refreshPairingState = useCallback(async () => {
@@ -1910,15 +1912,53 @@ export default function App() {
               )}
             </header>
 
-            {queue.notification_banner && (
+            {queue.notification_banner &&
+              `${queue.notification_banner.code}:${queue.notification_banner.detail}` !== dismissedBannerKey && (
               <div
                 id="status-banner"
                 className={`notice ${queue.notification_banner.kind === "success" ? "ok" : queue.notification_banner.kind === "warning" ? "warn" : queue.notification_banner.kind === "error" ? "err" : "info"}`}
                 role="status"
                 aria-live="polite"
+                style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}
               >
-                {queue.notification_banner.kind === "success" ? <IconCheck /> : queue.notification_banner.kind === "warning" || queue.notification_banner.kind === "error" ? <IconAlert /> : <IconInfo />}
-                <span>{bannerText(queue.notification_banner, lang)}</span>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                  {queue.notification_banner.kind === "success" ? <IconCheck /> : queue.notification_banner.kind === "warning" || queue.notification_banner.kind === "error" ? <IconAlert /> : <IconInfo />}
+                  <span>{bannerText(queue.notification_banner, lang)}</span>
+                </div>
+                <div className="actions-row" style={{ gap: 6 }}>
+                  {queue.notification_banner.kind === "success" && (
+                    <>
+                      <button
+                        type="button"
+                        id="btn-banner-open-library"
+                        className="btn"
+                        onClick={() => setView("library")}
+                      >
+                        <IconLibrary size={14} /><span>{s.rf10OpenLibraryAction}</span>
+                      </button>
+                      <button
+                        type="button"
+                        id="btn-banner-show-folder"
+                        className="btn"
+                        onClick={() => void runAction(() => invoke("open_downloads_folder"))}
+                      >
+                        <IconFolder size={14} /><span>{s.rf10ShowFolderAction}</span>
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    id="btn-dismiss-queue-banner"
+                    className="btn"
+                    onClick={() =>
+                      setDismissedBannerKey(
+                        `${queue.notification_banner?.code ?? ""}:${queue.notification_banner?.detail ?? ""}`
+                      )
+                    }
+                  >
+                    <span>{s.rf10DismissBanner}</span>
+                  </button>
+                </div>
               </div>
             )}
 
@@ -2711,10 +2751,15 @@ export default function App() {
                             if (want) pushToast("ok", `${s.rf09HotkeyRegistered}: ${hs.chord}`);
                           })
                           .catch((err: unknown) => {
+                            const code =
+                              typeof err === "object" && err && "code" in err
+                                ? String((err as { code: string }).code)
+                                : "";
                             const msg =
                               typeof err === "object" && err && "message" in err
                                 ? String((err as { message: string }).message)
                                 : String(err);
+                            setHotkeyErrorCode(code || (msg.toLowerCase().includes("already in use") ? "hotkey_conflict" : null));
                             setHotkeyError(msg);
                             setHotkeyStatus((prev) => ({ ...prev, enabled: false, registered: false, conflict_error: msg }));
                           });
@@ -2739,6 +2784,7 @@ export default function App() {
                   className="btn"
                   onClick={() => {
                     setHotkeyError(null);
+                    setHotkeyErrorCode(null);
                     void invoke<HotkeyStatus>("set_global_hotkey", {
                       enabled: true,
                       chord: hotkeyChordDraft,
@@ -2748,10 +2794,15 @@ export default function App() {
                         pushToast("ok", `${s.rf09HotkeyRegistered}: ${hs.chord}`);
                       })
                       .catch((err: unknown) => {
+                        const code =
+                          typeof err === "object" && err && "code" in err
+                            ? String((err as { code: string }).code)
+                            : "";
                         const msg =
                           typeof err === "object" && err && "message" in err
                             ? String((err as { message: string }).message)
                             : String(err);
+                        setHotkeyErrorCode(code || (msg.toLowerCase().includes("already in use") ? "hotkey_conflict" : null));
                         setHotkeyError(msg);
                         setHotkeyStatus((prev) => ({ ...prev, enabled: false, registered: false, conflict_error: msg }));
                       });
@@ -2761,9 +2812,27 @@ export default function App() {
                 </button>
               </div>
               {(hotkeyError || hotkeyStatus.conflict_error) && (
-                <div className="notice err" id="rf09-hotkey-error" role="alert">
-                  <IconAlert />
-                  <span>{hotkeyError || hotkeyStatus.conflict_error}</span>
+                <div className="notice err" id="rf09-hotkey-error" role="alert" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <IconAlert />
+                    <span>
+                      {hotkeyErrorCode === "hotkey_conflict" || (hotkeyError || hotkeyStatus.conflict_error || "").toLowerCase().includes("already in use")
+                        ? s.rf10HotkeyConflict.replace("{chord}", hotkeyChordDraft || hotkeyStatus.chord)
+                        : (hotkeyError || hotkeyStatus.conflict_error)}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    id="btn-rf10-change-hotkey"
+                    className="btn"
+                    onClick={() => {
+                      const inp = document.getElementById("input-rf09-hotkey-chord");
+                      inp?.focus();
+                      if (inp instanceof HTMLInputElement) inp.select();
+                    }}
+                  >
+                    <span>{s.rf10HotkeyChangeBtn}</span>
+                  </button>
                 </div>
               )}
 

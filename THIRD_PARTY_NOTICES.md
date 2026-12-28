@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-This file documents the third-party components actually fetched or referenced by ReelFinch across all rounds through RF05.
+This file documents the third-party components actually fetched or referenced by ReelFinch across all rounds through RF10.
 
 ## Application Framework and UI Libraries
 

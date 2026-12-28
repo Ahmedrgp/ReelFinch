@@ -454,6 +454,11 @@ export interface LocaleStrings {
   rf09ClipDownload: string;
   rf09ClipOptions: string;
   rf09ClipDismiss: string;
+  rf10HotkeyConflict: string;
+  rf10HotkeyChangeBtn: string;
+  rf10OpenLibraryAction: string;
+  rf10ShowFolderAction: string;
+  rf10DismissBanner: string;
   previewCancelBtn: string;
   previewRetryBtn: string;
   previewErrorTitle: string;
@@ -918,6 +923,11 @@ const AR: LocaleStrings = {
   rf09ClipDownload: "تنزيل",
   rf09ClipOptions: "خيارات",
   rf09ClipDismiss: "تجاهل",
+  rf10HotkeyConflict: "الاختصار {chord} مستخدم بالفعل من تطبيق آخر. اختر اختصارا مختلفا.",
+  rf10HotkeyChangeBtn: "تغيير الاختصار",
+  rf10OpenLibraryAction: "فتح المكتبة",
+  rf10ShowFolderAction: "فتح المجلد",
+  rf10DismissBanner: "إخفاء",
   previewCancelBtn: "إلغاء المعاينة",
   previewRetryBtn: "إعادة المحاولة",
   previewErrorTitle: "بيانات المعاينة غير متاحة",
@@ -1382,6 +1392,11 @@ const EN: LocaleStrings = {
   rf09ClipDownload: "Download",
   rf09ClipOptions: "Options",
   rf09ClipDismiss: "Dismiss",
+  rf10HotkeyConflict: "Shortcut {chord} is already in use by another app. Choose a different chord.",
+  rf10HotkeyChangeBtn: "Change shortcut",
+  rf10OpenLibraryAction: "Open Library",
+  rf10ShowFolderAction: "Show folder",
+  rf10DismissBanner: "Dismiss",
   previewCancelBtn: "Cancel preview",
   previewRetryBtn: "Retry preview",
   previewErrorTitle: "Preview metadata unavailable",

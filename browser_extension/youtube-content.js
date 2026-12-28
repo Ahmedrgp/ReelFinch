@@ -239,7 +239,7 @@
         }
         .rf-pop {
           position: absolute;
-          top: calc(100% + 8px);
+          top: calc(100% + 6px);
           ${rtl ? "left: 0;" : "right: 0;"}
           width: 288px;
           max-width: calc(100vw - 32px);
@@ -247,12 +247,12 @@
           color: ${ink};
           border: 1px solid ${border};
           border-radius: 14px;
-          padding: 14px;
+          padding: 11px 12px;
           box-shadow: 0 16px 38px rgba(0,0,0,0.35);
           backdrop-filter: blur(14px);
           display: ${popoverOpen ? "flex" : "none"};
           flex-direction: column;
-          gap: 10px;
+          gap: 7px;
           animation: rfPopIn 180ms ease-out;
         }
         @keyframes rfPopIn {
@@ -294,7 +294,7 @@
           color: ${muted};
         }
         select {
-          min-height: 44px;
+          min-height: 36px;
           padding: 0 10px;
           border-radius: 10px;
           border: 1px solid ${border};
@@ -306,10 +306,10 @@
         .rf-actions {
           display: flex;
           flex-direction: column;
-          gap: 6px;
+          gap: 5px;
         }
         .rf-cta {
-          min-height: 44px;
+          min-height: 40px;
           border: none;
           border-radius: 10px;
           background: linear-gradient(180deg, #FF9448 0%, #FF812D 100%);
@@ -323,7 +323,7 @@
         }
         .rf-cta:active { transform: scale(0.97); }
         .rf-sec {
-          min-height: 44px;
+          min-height: 36px;
           border: 1px solid ${border};
           border-radius: 10px;
           background: transparent;
@@ -337,9 +337,10 @@
         .rf-quick {
           display: flex;
           flex-wrap: wrap;
-          gap: 6px;
+          justify-content: space-between;
+          gap: 4px;
           border-top: 1px solid ${border};
-          padding-top: 8px;
+          padding-top: 6px;
         }
         .rf-link {
           border: none;
@@ -348,8 +349,8 @@
           font: inherit;
           font-size: 11px;
           cursor: pointer;
-          padding: 6px 4px;
-          min-height: 32px;
+          padding: 3px 4px;
+          min-height: 26px;
           text-decoration: underline;
         }
         .rf-link:hover { color: ${ink}; }
