@@ -57,9 +57,9 @@ ReelFinch is a free Windows app that downloads videos, audio, playlists, and cha
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/assets/queue-en-dark.png" alt="ReelFinch queue with three saved videos and a fourth one in preparation" width="100%" /><br />
-      <strong>Saved means checked</strong><br />
-      <sub>An item shows Saved only after <code>ffprobe</code> has read the file. You can pause, reorder, or retry items.</sub>
+      <img src="docs/assets/queue-en-dark.png" alt="ReelFinch queue with one saved video and two downloads showing percent, speed, and time left" width="100%" /><br />
+      <strong>Queue</strong><br />
+      <sub>Percent, speed, and time left for each download. An item shows Saved only after <code>ffprobe</code> has read the file.</sub>
     </td>
     <td width="50%" valign="top">
       <img src="docs/assets/update-dialog-dark.png" alt="ReelFinch update window with the download size, release notes, Update now, and Remind me later" width="100%" /><br />
@@ -102,7 +102,7 @@ Get the files from the [latest release](../../releases/latest).
 | **Cut and choose** | Trim by time, pick chapters, choose the audio track, and save subtitles inside the video or as `.srt`. SponsorBlock can mark or remove sponsor segments. |
 | **Channels** | Follow a channel and get only new uploads. The old ones are recorded as already seen, not downloaded. |
 | **Schedule** | Run once, daily, or weekly. If the PC was asleep, the job runs once after it wakes up. |
-| **Windows** | Tray menu, grouped notifications, a global paste shortcut, and `.txt` link lists. |
+| **Windows** | Taskbar progress, tray menu, grouped notifications, a global paste shortcut, and `.txt` link lists. |
 | **Privacy** | No account and no telemetry. Proxy settings are encrypted with Windows DPAPI and kept out of the logs. |
 
 ## How It Works
@@ -122,12 +122,10 @@ Get the files from the [latest release](../../releases/latest).
 ## Browser Extension
 
 <p align="center">
-  <img src="docs/assets/extension-youtube-dark.png" alt="A YouTube video page with the ReelFinch button, next to the toolbar popup with quality, format, and folder choices" width="100%" />
+  <img src="docs/assets/extension-youtube-dark.png" alt="A YouTube video page with the ReelFinch button and its panel: quality, format, folder, and a message that the video was added to the queue" width="100%" />
 </p>
 
-Click the ReelFinch icon in the browser toolbar, choose the quality, video or audio, and the folder, then click **Send to ReelFinch**. You can also right-click a page or a link. It works in Chrome, Edge, and Brave.
-
-The extension also adds a ReelFinch button under YouTube videos. The current YouTube layout cuts off the panel that this button opens, so use the toolbar popup for now.
+The extension adds a ReelFinch button under YouTube videos. Choose the quality, video or audio, and the folder, then click **Download**. The toolbar popup and the right-click menu also send links from other sites. It works in Chrome, Edge, and Brave.
 
 It is not on the Chrome Web Store, and setup never installs it for you. To add it:
 

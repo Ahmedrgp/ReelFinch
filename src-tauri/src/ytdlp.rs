@@ -30,11 +30,50 @@ pub enum StructuredSignal {
     FinalFilepath(String),
 }
 
+/// Subtitles download before the video and would push the task to 99% too early.
+fn is_subtitle_file(name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| {
+            matches!(
+                e.to_ascii_lowercase().as_str(),
+                "vtt" | "srt" | "ass" | "ssa" | "ttml" | "lrc" | "json3" | "srv1" | "srv2" | "srv3"
+            )
+        })
+}
+
+/// Title to show while downloading. Separate video and audio streams are staged as
+/// `Name.f137.mp4` and `Name.f140.m4a`; both should read as `Name`.
+pub fn title_from_progress_filename(path: &str) -> Option<String> {
+    let name = Path::new(path).file_name()?.to_string_lossy().to_string();
+    if let Some((stem, format_id)) = name
+        .rsplit_once('.')
+        .and_then(|(without_ext, _)| without_ext.rsplit_once(".f"))
+    {
+        let is_format_id = format_id.chars().any(|c| c.is_ascii_digit())
+            && format_id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        if is_format_id && !stem.is_empty() {
+            return Some(stem.to_string());
+        }
+    }
+    Some(name)
+}
+
 pub fn parse_structured_line(line: &str) -> Option<StructuredSignal> {
     let trimmed = line.trim();
     if let Some(json_str) = trimmed.strip_prefix(PREFIX_DL) {
         let val: Value = serde_json::from_str(json_str.trim()).ok()?;
         let status = val.get("status").and_then(Value::as_str).unwrap_or("");
+        let filename = val
+            .get("filename")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        if filename.as_deref().is_some_and(is_subtitle_file) {
+            return None;
+        }
         if status == "downloading" || status == "finished" {
             let downloaded = val
                 .get("downloaded_bytes")
@@ -43,7 +82,13 @@ pub fn parse_structured_line(line: &str) -> Option<StructuredSignal> {
             let total = val
                 .get("total_bytes")
                 .and_then(Value::as_u64)
-                .or_else(|| val.get("total_bytes_estimate").and_then(Value::as_u64));
+                .or_else(|| {
+                    // Fragmented downloads (HLS/DASH) report the estimate as a float.
+                    val.get("total_bytes_estimate")
+                        .and_then(Value::as_f64)
+                        .filter(|v| v.is_finite() && *v > 0.0)
+                        .map(|v| v as u64)
+                });
             let percent = match (total, status) {
                 (_, "finished") => 99.0,
                 (Some(t), _) if t > 0 => ((downloaded as f64 / t as f64) * 100.0).clamp(0.0, 99.0),
@@ -57,10 +102,6 @@ pub fn parse_structured_line(line: &str) -> Option<StructuredSignal> {
                 .get("eta")
                 .and_then(Value::as_f64)
                 .filter(|v| v.is_finite() && *v >= 0.0);
-            let filename = val
-                .get("filename")
-                .and_then(Value::as_str)
-                .map(str::to_string);
             return Some(StructuredSignal::DownloadProgress {
                 downloaded_bytes: downloaded,
                 total_bytes: total,
@@ -179,6 +220,10 @@ pub fn build_ytdlp_args(opts: &YtdlpRunOptions<'_>) -> Vec<String> {
         "--no-colors".to_string(),
         "--no-playlist".to_string(),
         "--no-simulate".to_string(),
+        // --print implies --quiet, which hides progress lines and the "already in archive" message.
+        "--no-quiet".to_string(),
+        "--progress-delta".to_string(),
+        "0.25".to_string(),
         "--continue".to_string(),
         "--windows-filenames".to_string(),
         "--socket-timeout".to_string(),
@@ -559,6 +604,38 @@ mod tests {
     }
 
     #[test]
+    fn progress_handles_float_estimates_subtitles_and_split_streams() {
+        let hls = parse_structured_line(
+            r#"RF_DL:{"status":"downloading","downloaded_bytes":250,"total_bytes":null,"total_bytes_estimate":1000.0,"filename":"a.mp4"}"#,
+        );
+        match hls {
+            Some(StructuredSignal::DownloadProgress {
+                total_bytes,
+                percent,
+                ..
+            }) => {
+                assert_eq!(total_bytes, Some(1000));
+                assert!((percent - 25.0).abs() < 0.01);
+            }
+            _ => panic!("expected DownloadProgress"),
+        }
+        assert_eq!(
+            parse_structured_line(
+                r#"RF_DL:{"status":"finished","downloaded_bytes":9,"total_bytes":9,"filename":"D:\\s\\a.en.vtt"}"#
+            ),
+            None
+        );
+        for (raw, want) in [
+            (r"D:\stage\My video.f137.mp4", "My video"),
+            (r"D:\stage\My video.f140-drc.m4a", "My video"),
+            (r"D:\stage\My video.mp4", "My video.mp4"),
+            (r"D:\stage\Dr.fun.mp4", "Dr.fun.mp4"),
+        ] {
+            assert_eq!(title_from_progress_filename(raw).as_deref(), Some(want));
+        }
+    }
+
+    #[test]
     fn builds_rf04_args_for_trim_audio_subs_sponsorblock_and_prefix() {
         let tools = ToolPaths {
             tools_dir: None,
@@ -600,6 +677,7 @@ mod tests {
             download_options: &dl_opts,
             filename_template: None,
         });
+        assert!(args.contains(&"--no-quiet".to_string()));
         assert!(args.contains(&"--download-sections".to_string()));
         assert!(args.contains(&"*4.000-9.000".to_string()));
         assert!(args.contains(&"--force-keyframes-at-cuts".to_string()));

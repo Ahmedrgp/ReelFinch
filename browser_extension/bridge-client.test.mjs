@@ -189,4 +189,7 @@ test("manifest has fixed public key, nativeMessaging only, zero 127.0.0.1/token/
   assert.ok(contentJs.includes('attachShadow({ mode: "closed" })'));
   assert.ok(contentJs.includes("ytPrefFolderId"));
   assert.ok(contentJs.includes("min-height: 44px"));
+  // YouTube's button row clips overflow; an absolutely positioned panel is invisible there.
+  assert.ok(contentJs.includes('popover="manual"') && contentJs.includes("showPopover()"));
+  assert.match(contentJs, /\.rf-pop \{\s*position: fixed;/);
 });

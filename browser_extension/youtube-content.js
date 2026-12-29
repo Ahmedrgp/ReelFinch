@@ -201,6 +201,36 @@
     }
   }
 
+  // YouTube's button row hides overflow, so the panel goes in the browser's top layer
+  // and is placed next to the button by hand.
+  function placePopover() {
+    const btn = shadowRoot?.getElementById("rf-btn-toggle");
+    const pop = shadowRoot?.getElementById("rf-popover");
+    if (!btn || !pop) return;
+    if (pop.showPopover && !pop.matches(":popover-open")) pop.showPopover();
+    const b = btn.getBoundingClientRect();
+    const gap = 6;
+    const edge = 12;
+    const width = pop.offsetWidth;
+    const height = pop.offsetHeight;
+    const fitsBelow = b.bottom + gap + height + edge <= window.innerHeight;
+    const top = fitsBelow || b.top - gap - height < edge ? b.bottom + gap : b.top - gap - height;
+    const left = detectRtl() ? b.left : b.right - width;
+    pop.style.top = `${Math.max(edge, Math.min(top, window.innerHeight - height - edge))}px`;
+    pop.style.left = `${Math.max(edge, Math.min(left, window.innerWidth - width - edge))}px`;
+  }
+
+  function followButton() {
+    if (!popoverOpen || !shadowRoot) return;
+    const b = shadowRoot.getElementById("rf-btn-toggle")?.getBoundingClientRect();
+    if (!b || b.bottom < 0 || b.top > window.innerHeight) {
+      popoverOpen = false;
+      renderUI();
+      return;
+    }
+    placePopover();
+  }
+
   function renderUI() {
     if (!shadowRoot) return;
     const dict = I18N[currentLang] || I18N.en;
@@ -285,12 +315,12 @@
           outline-offset: 2px;
         }
         .rf-pop {
-          position: absolute;
-          top: calc(100% + 6px);
-          ${rtl ? "left: 0;" : "right: 0;"}
+          position: fixed;
+          inset: auto;
+          margin: 0;
           width: 304px;
           max-width: calc(100vw - 24px);
-          max-height: calc(100vh - 96px);
+          max-height: calc(100vh - 24px);
           overflow-y: auto;
           background: ${surface};
           color: ${ink};
@@ -428,7 +458,7 @@
           ${finchSvg(19)}
           <span>${escapeHtml(dict.btnLabel)}</span>
         </button>
-        <div class="rf-pop" id="rf-popover" role="dialog" aria-label="ReelFinch">
+        <div class="rf-pop" id="rf-popover" popover="manual" role="dialog" aria-label="ReelFinch">
           <div class="rf-head">
             <span class="rf-brand">${finchSvg(20)} ReelFinch</span>
             <span class="rf-vid">${escapeHtml(currentVideoId)}</span>
@@ -465,6 +495,7 @@
         </div>
       </div>
     `;
+    if (popoverOpen) placePopover();
 
     shadowRoot.getElementById("rf-btn-toggle")?.addEventListener("click", async (e) => {
       e.stopPropagation();
@@ -729,6 +760,8 @@
     }
   }
 
+  window.addEventListener("scroll", followButton, { passive: true });
+  window.addEventListener("resize", followButton, { passive: true });
   document.addEventListener("fullscreenchange", () => syncMount());
   document.addEventListener("yt-navigate-finish", () => {
     pageHidden = false;

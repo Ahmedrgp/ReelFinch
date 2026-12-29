@@ -65,7 +65,7 @@ use crate::win_integration::{
     SingleInstanceOutcome,
 };
 use crate::ytdlp::{
-    build_ytdlp_args, run_ytdlp_attempt, StructuredSignal, TaskControl, YtdlpRunOptions,
+    build_ytdlp_args, run_ytdlp_attempt, title_from_progress_filename, StructuredSignal, TaskControl, YtdlpRunOptions,
 };
 use chrono::Local;
 use std::collections::{HashMap, HashSet};
@@ -1033,6 +1033,8 @@ impl SchedulerCtx {
             };
             let args = build_ytdlp_args(&run_opts);
 
+            // Video and audio streams each count 0 to 100, so keep the bar from jumping back.
+            let mut peak_percent = 0.0_f64;
             let run_res = run_ytdlp_attempt(&ytdlp_exe, &args, &control, |sig| {
                 if control.cancel_requested.load(Ordering::Acquire)
                     || control.pause_requested.load(Ordering::Acquire)
@@ -1049,17 +1051,18 @@ impl SchedulerCtx {
                             eta_secs,
                             filename,
                         } => {
+                            peak_percent = peak_percent.max(percent);
                             q.update_task(task_id, |t| {
                                 t.status = TaskStatus::Downloading;
                                 t.downloaded_bytes = downloaded_bytes;
                                 t.total_bytes = total_bytes;
-                                t.percent = percent;
+                                t.percent = peak_percent;
                                 t.speed_bps = speed_bps;
                                 t.eta_secs = eta_secs;
-                                if let Some(ref f) = filename {
-                                    if let Some(name) = Path::new(f).file_name() {
-                                        t.title = name.to_string_lossy().to_string();
-                                    }
+                                if let Some(title) =
+                                    filename.as_deref().and_then(title_from_progress_filename)
+                                {
+                                    t.title = title;
                                 }
                                 t.updated_at_ms = now_ms();
                             });
