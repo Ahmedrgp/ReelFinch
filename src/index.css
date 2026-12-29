@@ -1471,6 +1471,134 @@ select:hover {
   height: 8px;
 }
 
+/* RF19+RF20 Extension Guide & Portable browser connect panel */
+.rf-ext-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rf-ext-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-sunken, rgba(255, 255, 255, 0.03));
+}
+
+.rf-ext-step-num {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 1px solid var(--accent);
+  background: rgba(255, 129, 45, 0.14);
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.rf-ext-step-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+
+.rf-ext-step-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.rf-browser-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.rf-browser-chip {
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, transform 80ms ease;
+}
+
+.rf-browser-chip:hover {
+  border-color: var(--accent);
+}
+
+.rf-browser-chip:active {
+  transform: scale(0.97);
+}
+
+.rf-browser-chip.active {
+  border-color: var(--accent);
+  background: rgba(255, 129, 45, 0.16);
+}
+
+.rf-browser-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.rf-devmode-diagram {
+  max-width: 260px;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-sunken, rgba(255, 255, 255, 0.04));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.rf-devmode-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.rf-portable-connect-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-sunken, rgba(255, 255, 255, 0.03));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rf-browser-chip {
+    transition: none !important;
+  }
+}
+
 @media (max-width: 720px), (max-height: 540px) {
   .modal-dialog {
     padding: var(--sp-4);

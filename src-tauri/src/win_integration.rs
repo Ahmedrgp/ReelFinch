@@ -97,8 +97,9 @@ pub fn parse_protocol_uri(raw: &str) -> Result<ParsedProtocolAction, AppError> {
 
 // ---------- HKCU Registry Helpers (with REELFINCH_REG_TEST_SUBKEY isolation) ----------
 
-fn test_registry_root() -> Option<String> {
+pub fn test_registry_root() -> Option<String> {
     std::env::var("REELFINCH_REG_TEST_SUBKEY")
+        .or_else(|_| std::env::var("REELFINCH_TEST_REG_BASE"))
         .ok()
         .map(|s| s.trim().trim_matches('\\').to_string())
         .filter(|s| !s.is_empty())
@@ -119,12 +120,12 @@ pub fn protocol_scheme_subkey(scheme: &str) -> String {
 }
 
 #[cfg(windows)]
-fn to_wide_null(s: &str) -> Vec<u16> {
+pub fn to_wide_null(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
 #[cfg(windows)]
-fn hkcu_read_sz(subkey: &str, value_name: &str) -> Option<String> {
+pub fn hkcu_read_sz(subkey: &str, value_name: &str) -> Option<String> {
     use windows_sys::Win32::System::Registry::{
         RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ, REG_SZ,
     };
@@ -159,7 +160,7 @@ fn hkcu_read_sz(subkey: &str, value_name: &str) -> Option<String> {
 }
 
 #[cfg(windows)]
-fn hkcu_write_sz(subkey: &str, value_name: &str, data: &str) -> Result<(), AppError> {
+pub fn hkcu_write_sz(subkey: &str, value_name: &str, data: &str) -> Result<(), AppError> {
     use windows_sys::Win32::System::Registry::{
         RegCloseKey, RegCreateKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_WRITE,
         REG_OPTION_NON_VOLATILE, REG_SZ,
@@ -207,7 +208,7 @@ fn hkcu_write_sz(subkey: &str, value_name: &str, data: &str) -> Result<(), AppEr
 }
 
 #[cfg(windows)]
-fn hkcu_delete_value(subkey: &str, value_name: &str) -> Result<(), AppError> {
+pub fn hkcu_delete_value(subkey: &str, value_name: &str) -> Result<(), AppError> {
     use windows_sys::Win32::Foundation::ERROR_FILE_NOT_FOUND;
     use windows_sys::Win32::System::Registry::{
         RegCloseKey, RegDeleteValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE,
@@ -250,15 +251,15 @@ pub fn hkcu_delete_tree(subkey: &str) -> Result<(), AppError> {
 }
 
 #[cfg(not(windows))]
-fn hkcu_read_sz(_subkey: &str, _value_name: &str) -> Option<String> {
+pub fn hkcu_read_sz(_subkey: &str, _value_name: &str) -> Option<String> {
     None
 }
 #[cfg(not(windows))]
-fn hkcu_write_sz(_subkey: &str, _value_name: &str, _data: &str) -> Result<(), AppError> {
+pub fn hkcu_write_sz(_subkey: &str, _value_name: &str, _data: &str) -> Result<(), AppError> {
     Ok(())
 }
 #[cfg(not(windows))]
-fn hkcu_delete_value(_subkey: &str, _value_name: &str) -> Result<(), AppError> {
+pub fn hkcu_delete_value(_subkey: &str, _value_name: &str) -> Result<(), AppError> {
     Ok(())
 }
 #[cfg(not(windows))]

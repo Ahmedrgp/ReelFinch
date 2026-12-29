@@ -25,7 +25,7 @@
 
 :root {
   --canvas: #151515;
-  --surface: #202020;
+  --surface: rgba(32, 32, 32, 0.94);
   --surface-subtle: rgba(255, 246, 235, 0.05);
   --border: rgba(255, 246, 235, 0.13);
   --border-strong: rgba(255, 246, 235, 0.24);
@@ -43,7 +43,6 @@
   --err-bg: rgba(255, 141, 141, 0.14);
   --font-en: "Plus Jakarta Sans", "Segoe UI", system-ui, sans-serif;
   --font-ar: "Cairo", "Segoe UI", sans-serif;
-  --font-mono: "Cascadia Code", "Consolas", ui-monospace, monospace;
 }
 
 *,
@@ -72,14 +71,8 @@ html[lang="en"] body {
   font-family: var(--font-en);
 }
 
-.mono {
-  font-family: var(--font-mono);
-  direction: ltr;
-  unicode-bidi: isolate;
-}
-
 .popup-shell {
-  padding: 16px;
+  padding: 14px 16px;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -90,7 +83,7 @@ html[lang="en"] body {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding-bottom: 12px;
+  padding-bottom: 10px;
   border-bottom: 1px solid var(--border);
 }
 
@@ -150,30 +143,30 @@ html[lang="en"] body {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 12px;
+  padding: 8px 10px 8px 12px;
   border-radius: 12px;
   border: 1px solid var(--border);
   background: var(--surface);
 }
 
 .status-card.connected {
-  border-color: var(--ok);
+  border-color: rgba(99, 212, 155, 0.55);
   background: var(--ok-bg);
 }
 
 .status-card.closed {
-  border-color: var(--warn);
+  border-color: rgba(245, 190, 88, 0.55);
   background: var(--warn-bg);
 }
 
 .status-card.error {
-  border-color: var(--err);
+  border-color: rgba(255, 141, 141, 0.55);
   background: var(--err-bg);
 }
 
 .status-dot {
-  width: 10px;
-  height: 10px;
+  width: 9px;
+  height: 9px;
   border-radius: 50%;
   background: var(--ink-muted);
   flex-shrink: 0;
@@ -207,6 +200,7 @@ html[lang="en"] body {
 .status-text span {
   font-size: 11px;
   color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -219,7 +213,7 @@ html[lang="en"] body {
   flex-shrink: 0;
   border-radius: 10px;
   border: 1px solid var(--border-strong);
-  background: var(--surface);
+  background: rgba(21, 21, 21, 0.5);
   color: var(--ink);
   display: inline-flex;
   align-items: center;
@@ -227,10 +221,18 @@ html[lang="en"] body {
   cursor: pointer;
 }
 
+.icon-btn:hover {
+  border-color: var(--accent);
+}
+
+.icon-btn:active {
+  transform: scale(0.97);
+}
+
 .form-card {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   padding: 14px;
   border-radius: 14px;
   background: var(--surface);
@@ -240,7 +242,7 @@ html[lang="en"] body {
 .field {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
 }
 
 .field label {
@@ -249,7 +251,7 @@ html[lang="en"] body {
   color: var(--ink-muted);
 }
 
-input,
+input[type="url"],
 select {
   min-height: 44px;
   width: 100%;
@@ -282,31 +284,18 @@ select {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
   cursor: pointer;
-  transition: transform 80ms ease-out;
+  transition: transform 80ms ease-out, box-shadow 80ms ease-out;
 }
 
 .btn-cta:active:not(:disabled) {
   transform: scale(0.97);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.35) inset;
 }
 
 .btn-cta:disabled {
-  opacity: 0.5;
+  opacity: 0.55;
   cursor: not-allowed;
-}
-
-.btn-secondary {
-  min-height: 44px;
-  padding: 8px 12px;
-  border-radius: 10px;
-  border: 1px solid var(--border-strong);
-  background: linear-gradient(180deg, #2D2D2D 0%, #242424 100%);
-  color: var(--ink);
-  font-family: inherit;
-  font-size: 12.5px;
-  font-weight: 600;
-  cursor: pointer;
 }
 
 .outcome-banner {
@@ -318,71 +307,45 @@ select {
   word-break: break-word;
 }
 
-.outcome-banner.hidden {
-  display: none;
-}
-
 .outcome-banner.ok {
   border-color: var(--ok);
   background: var(--ok-bg);
-  color: var(--ink);
 }
 
 .outcome-banner.warn {
   border-color: var(--warn);
   background: var(--warn-bg);
-  color: var(--ink);
 }
 
 .outcome-banner.err {
   border-color: var(--err);
   background: var(--err-bg);
-  color: var(--ink);
 }
 
-.bridge-config {
-  border-radius: 12px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  padding: 10px 12px;
-}
-
-.bridge-config summary {
-  cursor: pointer;
-  list-style: none;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ink-muted);
-  min-height: 44px;
+.toggle-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.bridge-config summary::-webkit-details-marker {
-  display: none;
-}
-
-.summary-chevron {
-  transition: transform 200ms ease-out;
-}
-
-.bridge-config[open] .summary-chevron {
-  transform: rotate(180deg);
-}
-
-.bridge-config-body {
-  margin-top: 10px;
-  display: flex;
-  flex-direction: column;
   gap: 10px;
+  min-height: 44px;
+  padding: 0 4px;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.toggle-row input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.hidden {
+  display: none !important;
 }
 
 button:focus-visible,
 input:focus-visible,
-select:focus-visible,
-summary:focus-visible {
+select:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -392,78 +355,3 @@ summary:focus-visible {
     transition-duration: 0.01ms !important;
   }
 }
-
-.toggle-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 44px;
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.pair-card {
-  border: 1px solid var(--border);
-  background: var(--surface);
-  border-radius: 12px;
-  padding: 10px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.pair-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 12px;
-}
-
-.pair-badge {
-  font-size: 11px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: rgba(255, 129, 45, 0.16);
-  color: #ff9e57;
-}
-
-.pair-badge.paired {
-  background: var(--ok-bg);
-  color: var(--ok);
-}
-
-.pair-code-box {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  padding: 8px;
-  border-radius: 8px;
-  background: var(--surface-subtle);
-  font-size: 11px;
-}
-
-.pair-code {
-  font-size: 22px;
-  letter-spacing: 0.2em;
-  font-variant-numeric: tabular-nums;
-  color: var(--accent);
-}
-
-.pair-actions {
-  display: flex;
-  gap: 8px;
-}
-
-.pair-actions > button {
-  flex: 1;
-}
-
-.hidden {
-  display: none !important;
-}
-
-.status-card.unpaired .status-dot {
-  background: var(--accent);
-}
-

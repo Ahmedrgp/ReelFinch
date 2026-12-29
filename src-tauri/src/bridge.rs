@@ -5,6 +5,7 @@ use crate::store::{atomic_write, now_ms};
 use crate::verify::validate_media_url;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -19,7 +20,6 @@ pub const DEFAULT_BRIDGE_PORT: u16 = 48921;
 pub const MAX_BRIDGE_BODY_BYTES: usize = 8192;
 pub const MAX_BRIDGE_HEADER_BYTES: usize = 8192;
 pub const PAIRING_TTL_MS: u64 = 120_000;
-const MAX_PAIRING_REQ_PER_MIN: usize = 10;
 const MAX_REQUEST_ID_CACHE: usize = 256;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -36,7 +36,13 @@ pub struct BridgeEnqueuePayload {
     #[serde(default)]
     pub dest_dir: Option<String>,
     #[serde(default)]
+    pub folder_id: Option<String>,
+    #[serde(default)]
     pub scope: Option<String>,
+    #[serde(default)]
+    pub browser: Option<String>,
+    #[serde(default)]
+    pub open_preview_only: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -63,12 +69,187 @@ pub struct BridgeFolderItem {
     pub is_default: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PublicFolderItem {
+    pub folder_id: String,
+    pub label: String,
+    pub kind: String,
+}
+
+/// Stable opaque folder identifier derived from case-folded normalized absolute path.
+/// `"default"` is reserved for the user's default download folder.
+pub fn compute_folder_id(abs_path: &str) -> String {
+    let norm = normalize_folder_key(abs_path);
+    let digest = Sha256::digest(norm.as_bytes());
+    let mut hex = String::with_capacity(16);
+    hex.push_str("fld_");
+    for b in &digest[..6] {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    hex
+}
+
+pub fn normalize_folder_key(raw: &str) -> String {
+    let trimmed = raw.trim().replace('/', "\\");
+    let stripped = trimmed.strip_prefix(r"\\?\").unwrap_or(&trimmed);
+    let no_trail = stripped.trim_end_matches('\\');
+    if no_trail.len() == 2 && no_trail.as_bytes()[1] == b':' {
+        format!("{no_trail}\\").to_ascii_lowercase()
+    } else {
+        no_trail.to_ascii_lowercase()
+    }
+}
+
+fn folder_leaf_and_parent(abs_path: &str) -> (String, Option<String>) {
+    let p = Path::new(abs_path);
+    let leaf = p
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            let trimmed = abs_path.trim().trim_end_matches(['\\', '/']);
+            if trimmed.is_empty() {
+                "Folder".to_string()
+            } else {
+                trimmed.to_string()
+            }
+        });
+    let parent = p
+        .parent()
+        .and_then(|par| par.file_name())
+        .and_then(|n| n.to_str())
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            p.parent().map(|par| {
+                let s = par.to_string_lossy().trim_end_matches(['\\', '/']).to_string();
+                s
+            }).filter(|s| !s.is_empty())
+        });
+    (leaf, parent)
+}
+
+/// Build deduplicated ordered folder entries for the browser extension:
+/// default -> last used by extension -> pinned (up to 6) -> recent (up to 6).
+/// Duplicate leaf names are disambiguated with parent folder name (`Videos (Work)`).
+pub fn build_extension_folders(
+    default_dir: &str,
+    last_ext_dir: Option<&str>,
+    pinned: &[String],
+    recent: &[String],
+) -> Vec<(PublicFolderItem, String)> {
+    let mut entries: Vec<(String, String, String)> = Vec::new();
+    let mut seen_keys = std::collections::HashSet::new();
+
+    let mut push_unique = |raw: &str, kind: &str, force_default_id: bool| {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let key = normalize_folder_key(trimmed);
+        if !seen_keys.insert(key) {
+            return;
+        }
+        let fid = if force_default_id {
+            "default".to_string()
+        } else {
+            compute_folder_id(trimmed)
+        };
+        entries.push((fid, trimmed.to_string(), kind.to_string()));
+    };
+
+    push_unique(default_dir, "default", true);
+    if let Some(last) = last_ext_dir {
+        push_unique(last, "last", false);
+    }
+    for pf in pinned.iter().take(6) {
+        push_unique(pf, "pinned", false);
+    }
+    for rf in recent.iter().take(6) {
+        push_unique(rf, "recent", false);
+    }
+
+    let mut leaf_counts: HashMap<String, usize> = HashMap::new();
+    for (_fid, path, _kind) in &entries {
+        let (leaf, _) = folder_leaf_and_parent(path);
+        *leaf_counts.entry(leaf.to_ascii_lowercase()).or_insert(0) += 1;
+    }
+
+    entries
+        .into_iter()
+        .map(|(fid, path, kind)| {
+            let (leaf, parent) = folder_leaf_and_parent(&path);
+            let label = if leaf_counts.get(&leaf.to_ascii_lowercase()).copied().unwrap_or(0) > 1 {
+                match parent {
+                    Some(par) if !par.is_empty() => format!("{leaf} ({par})"),
+                    _ => leaf,
+                }
+            } else {
+                leaf
+            };
+            (
+                PublicFolderItem {
+                    folder_id: fid,
+                    label,
+                    kind,
+                },
+                path,
+            )
+        })
+        .collect()
+}
+
+pub fn is_allowed_host_header(host_header: Option<&str>, port: u16) -> bool {
+    let Some(raw) = host_header.map(str::trim).filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    let low = raw.to_ascii_lowercase();
+    let p_str = port.to_string();
+    low == "127.0.0.1"
+        || low == "localhost"
+        || low == format!("127.0.0.1:{p_str}")
+        || low == format!("localhost:{p_str}")
+}
+
 pub trait BridgeHandler: Send + Sync {
     fn on_ping(&self) -> BridgePingInfo;
     fn on_enqueue(&self, payload: BridgeEnqueuePayload) -> Result<BridgeEnqueueOutcome, AppError>;
     fn on_list_folders(&self) -> Vec<BridgeFolderItem> {
         Vec::new()
     }
+    fn on_list_public_folders(&self) -> Vec<PublicFolderItem> {
+        self.on_list_folders()
+            .into_iter()
+            .map(|f| PublicFolderItem {
+                folder_id: if f.is_default {
+                    "default".to_string()
+                } else if f.id.starts_with("fld_") {
+                    f.id
+                } else {
+                    compute_folder_id(&f.path)
+                },
+                label: f.label,
+                kind: if f.is_default {
+                    "default".to_string()
+                } else {
+                    "pinned".to_string()
+                },
+            })
+            .collect()
+    }
+    fn on_register_folder(&self, _path: &str) -> Result<PublicFolderItem, AppError> {
+        Err(AppError::internal("Folder registration not supported by handler."))
+    }
+    fn on_extension_allowed(&self) -> bool {
+        true
+    }
+    fn on_app_lang(&self) -> &'static str {
+        "ar"
+    }
+    fn on_extension_contact(&self, _browser: Option<&str>) {}
+    fn on_legacy_extension_detected(&self) {}
     fn on_pairing_requested(&self, _challenge: PairingChallengeInfo) {}
 }
 
@@ -297,6 +478,7 @@ impl LocalBridgeServer {
                         let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
                         let ok = handle_http_request(
                             &mut stream,
+                            actual_port,
                             &token_c,
                             handler.as_ref(),
                             &dedup,
@@ -485,16 +667,6 @@ pub fn generate_csprng_hex_32() -> String {
     hex
 }
 
-fn generate_pairing_code_6() -> String {
-    let mut bytes = [0u8; 4];
-    if !fill_os_random(&mut bytes) {
-        let u = uuid::Uuid::new_v4();
-        bytes.copy_from_slice(&u.as_bytes()[..4]);
-    }
-    let n = u32::from_le_bytes(bytes) % 1_000_000;
-    format!("{n:06}")
-}
-
 #[cfg(windows)]
 fn fill_os_random(buf: &mut [u8]) -> bool {
     use windows_sys::Win32::Security::Cryptography::{
@@ -551,6 +723,7 @@ fn sanitize_browser_label(raw: &str) -> String {
 
 fn handle_http_request(
     stream: &mut TcpStream,
+    listen_port: u16,
     session_token: &str,
     handler: &dyn BridgeHandler,
     dedup: &Arc<Mutex<DedupCache>>,
@@ -594,6 +767,16 @@ fn handle_http_request(
         if let Some((k, v)) = line.split_once(':') {
             headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
         }
+    }
+
+    let host_header = headers.get("host").map(String::as_str);
+    if !is_allowed_host_header(host_header, listen_port) {
+        send_json(stream, 403, "Forbidden", None, &json!({
+            "ok": false,
+            "error": "forbidden_host",
+            "message": "Host header is not allowed."
+        }));
+        return false;
     }
 
     let origin_header = headers.get("origin").map(String::as_str);
@@ -667,59 +850,16 @@ fn handle_http_request(
         }
     }
 
-    // Unauthenticated explicit pairing endpoints (loopback + extension-Origin filtered + rate-limited).
+    // Legacy pairing endpoint: notify UI and tell old unpacked extensions to reload the new extension folder.
+    // Already-paired tokens remain accepted on /v1/ping, /v1/folders, and /v1/enqueue for compatibility.
     if method == "POST" && target_path == "/v1/pair/request" {
-        let browser_label = serde_json::from_slice::<serde_json::Value>(&body)
-            .ok()
-            .and_then(|v| v.get("browser").and_then(|b| b.as_str()).map(sanitize_browser_label))
-            .unwrap_or_else(|| "Browser".to_string());
-        let now = now_ms();
-        let challenge_info = {
-            let Ok(mut p) = pairing.lock() else {
-                send_json(stream, 500, "Internal Server Error", cors_origin, &json!({"ok": false}));
-                return false;
-            };
-            p.prune_expired(now);
-            if p.request_timestamps_ms.len() >= MAX_PAIRING_REQ_PER_MIN {
-                send_json(stream, 429, "Too Many Requests", cors_origin, &json!({
-                    "ok": false,
-                    "error": "rate_limited",
-                    "message": "Too many pairing requests. Wait a moment and retry."
-                }));
-                return false;
-            }
-            p.request_timestamps_ms.push_back(now);
-            let challenge_id = format!("pair_{}", &uuid::Uuid::new_v4().simple().to_string()[..16]);
-            let code = generate_pairing_code_6();
-            let expires_at_ms = now.saturating_add(PAIRING_TTL_MS);
-            p.challenges.push(PendingChallenge {
-                challenge_id: challenge_id.clone(),
-                browser_label: browser_label.clone(),
-                code: code.clone(),
-                expires_at_ms,
-                approved: false,
-                denied: false,
-                consumed: false,
-                issued_token: None,
-                issued_client_id: None,
-            });
-            PairingChallengeInfo {
-                challenge_id,
-                browser_label,
-                code,
-                expires_at_ms,
-                approved: false,
-            }
-        };
-        handler.on_pairing_requested(challenge_info.clone());
-        send_json(stream, 200, "OK", cors_origin, &json!({
-            "ok": true,
-            "challenge_id": challenge_info.challenge_id,
-            "code": challenge_info.code,
-            "expires_at_ms": challenge_info.expires_at_ms,
-            "ttl_secs": PAIRING_TTL_MS / 1000
+        handler.on_legacy_extension_detected();
+        send_json(stream, 410, "Gone", cors_origin, &json!({
+            "ok": false,
+            "error": "update_extension_required",
+            "message": "Update the ReelFinch browser extension from Settings. Pairing codes are no longer used."
         }));
-        return true;
+        return false;
     }
 
     if method == "POST" && target_path == "/v1/pair/complete" {
@@ -830,6 +970,9 @@ fn handle_http_request(
         return false;
     }
 
+    let browser_hdr = headers.get("x-reelfinch-browser").map(|s| sanitize_browser_label(s));
+    handler.on_extension_contact(browser_hdr.as_deref());
+
     match (method, target_path) {
         ("GET", "/v1/ping") => {
             let info = handler.on_ping();
@@ -840,17 +983,78 @@ fn handle_http_request(
                 "pid": std::process::id(),
                 "active_count": info.active_count,
                 "in_tray": info.in_tray,
+                "extension_allowed": handler.on_extension_allowed(),
+                "app_lang": handler.on_app_lang(),
                 "paired": paired_client_id.is_some()
             }));
             true
         }
         ("GET", "/v1/folders") => {
-            let folders = handler.on_list_folders();
+            if !handler.on_extension_allowed() {
+                send_json(stream, 403, "Forbidden", cors_origin, &json!({
+                    "ok": false,
+                    "error": "extension_disabled",
+                    "message": "Browser extension access is turned off in ReelFinch Settings."
+                }));
+                return false;
+            }
+            let folders = handler.on_list_public_folders();
             send_json(stream, 200, "OK", cors_origin, &json!({
                 "ok": true,
                 "folders": folders
             }));
             true
+        }
+        ("POST", "/v1/folders/register") => {
+            if !session_ok {
+                send_json(stream, 403, "Forbidden", cors_origin, &json!({
+                    "ok": false,
+                    "error": "session_token_required",
+                    "message": "Folder registration requires the local native host session."
+                }));
+                return false;
+            }
+            if !handler.on_extension_allowed() {
+                send_json(stream, 403, "Forbidden", cors_origin, &json!({
+                    "ok": false,
+                    "error": "extension_disabled",
+                    "message": "Browser extension access is turned off in ReelFinch Settings."
+                }));
+                return false;
+            }
+            let raw_path = serde_json::from_slice::<serde_json::Value>(&body)
+                .ok()
+                .and_then(|v| v.get("path").and_then(|p| p.as_str()).map(str::to_string))
+                .unwrap_or_default();
+            if raw_path.trim().is_empty() {
+                send_json(stream, 400, "Bad Request", cors_origin, &json!({
+                    "ok": false,
+                    "error": "invalid_input",
+                    "message": "Folder path is required."
+                }));
+                return false;
+            }
+            match handler.on_register_folder(&raw_path) {
+                Ok(item) => {
+                    send_json(stream, 200, "OK", cors_origin, &json!({
+                        "ok": true,
+                        "folder_id": item.folder_id,
+                        "label": item.label,
+                        "kind": item.kind
+                    }));
+                    true
+                }
+                Err(e) => {
+                    let status = if e.code == "invalid_input" { 400 } else { 500 };
+                    let reason = if status == 400 { "Bad Request" } else { "Internal Server Error" };
+                    send_json(stream, status, reason, cors_origin, &json!({
+                        "ok": false,
+                        "error": e.code,
+                        "message": e.message
+                    }));
+                    false
+                }
+            }
         }
         ("POST", "/v1/pair/unpair") => {
             if let Some(cid) = paired_client_id {
@@ -926,8 +1130,21 @@ fn handle_http_request(
                     true
                 }
                 Err(e) => {
-                    let status = if e.code == "invalid_input" { 400 } else { 500 };
-                    let reason = if status == 400 { "Bad Request" } else { "Internal Server Error" };
+                    let status = if e.code == "extension_disabled" {
+                        403
+                    } else if matches!(
+                        e.code.as_str(),
+                        "invalid_input" | "unknown_folder_id" | "unknown_folder_path" | "folder_unavailable"
+                    ) {
+                        400
+                    } else {
+                        500
+                    };
+                    let reason = match status {
+                        403 => "Forbidden",
+                        400 => "Bad Request",
+                        _ => "Internal Server Error",
+                    };
                     send_json(stream, status, reason, cors_origin, &json!({
                         "ok": false,
                         "error": e.code,
@@ -1120,52 +1337,21 @@ mod tests {
         let server = LocalBridgeServer::start(state_file, Some(0), handler).unwrap();
         let port = server.port();
 
-        // Request pairing
+        // Request pairing returns update_extension_required (legacy flow retired).
         let body = r#"{"browser":"Chrome"}"#;
         let (c1, b1) = raw_http(
             port,
             &format!("POST /v1/pair/request HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: chrome-extension://abcdef\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()),
         );
-        assert_eq!(c1, 200);
-        let v1: serde_json::Value = serde_json::from_str(&b1).unwrap();
-        let cid = v1["challenge_id"].as_str().unwrap();
+        assert_eq!(c1, 410);
+        assert!(b1.contains("update_extension_required"));
 
-        // Complete BEFORE approval -> 202 pending_approval (no token issued!)
-        let comp = format!(r#"{{"challenge_id":"{cid}"}}"#);
-        let comp_req = format!("POST /v1/pair/complete HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: chrome-extension://abcdef\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{comp}", comp.len());
-        let (c2, b2) = raw_http(port, &comp_req);
-        assert_eq!(c2, 202);
-        assert!(!b2.contains("\"token\""));
-
-        // Approve explicitly in app
-        let info = server.approve_challenge(cid).unwrap();
-        assert_eq!(info.browser_label, "Chrome");
-
-        // Complete succeeds ONCE and issues token
-        let (c3, b3) = raw_http(port, &comp_req);
-        assert_eq!(c3, 200);
-        let v3: serde_json::Value = serde_json::from_str(&b3).unwrap();
-        let client_tok = v3["token"].as_str().unwrap().to_string();
-
-        // Replay of consumed challenge rejected!
-        let (c4, _) = raw_http(port, &comp_req);
-        assert_eq!(c4, 409);
-
-        // Paired token accesses /v1/folders
-        let (c5, b5) = raw_http(
+        // Host header DNS-rebinding guard rejects non-loopback Host.
+        let (chost, _) = raw_http(
             port,
-            &format!("GET /v1/folders HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: chrome-extension://abcdef\r\nX-REELFINCH-Token: {client_tok}\r\nConnection: close\r\n\r\n"),
+            "GET /v1/ping HTTP/1.1\r\nHost: evil.attacker\r\nOrigin: chrome-extension://abcdef\r\nConnection: close\r\n\r\n",
         );
-        assert_eq!(c5, 200);
-        assert!(b5.contains("Default"));
-
-        // Revoke immediately -> 401
-        assert!(server.revoke_client(&info.client_id));
-        let (c6, _) = raw_http(
-            port,
-            &format!("GET /v1/ping HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: chrome-extension://abcdef\r\nX-REELFINCH-Token: {client_tok}\r\nConnection: close\r\n\r\n"),
-        );
-        assert_eq!(c6, 401);
+        assert_eq!(chost, 403);
 
         server.stop();
         let _ = std::fs::remove_dir_all(&tmp);

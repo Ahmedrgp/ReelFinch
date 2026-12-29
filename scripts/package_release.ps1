@@ -278,13 +278,13 @@ try {
             Write-Output "Staged Offline Installer: $offlineInstTarget ($offlineInstSize bytes)"
         }
 
-        Write-Output "[3/7] Building runtime helper (rf_updater) and CI verifier (dev-tools: rf_verify_update)..."
+        Write-Output "[3/7] Building runtime helpers (rf_updater, rf_native_host) and CI verifier (dev-tools: rf_verify_update)..."
         if ($EnableTestOverrides) {
-            & cargo build --release --manifest-path src-tauri/Cargo.toml --features test-updater-overrides --bin rf_updater
+            & cargo build --release --manifest-path src-tauri/Cargo.toml --features test-updater-overrides --bin rf_updater --bin rf_native_host
         } else {
-            & cargo build --release --manifest-path src-tauri/Cargo.toml --bin rf_updater
+            & cargo build --release --manifest-path src-tauri/Cargo.toml --bin rf_updater --bin rf_native_host
         }
-        if ($LASTEXITCODE -ne 0) { throw "cargo build rf_updater failed ($LASTEXITCODE)" }
+        if ($LASTEXITCODE -ne 0) { throw "cargo build rf_updater/rf_native_host failed ($LASTEXITCODE)" }
 
         if ($EnableTestOverrides) {
             & cargo build --release --manifest-path src-tauri/Cargo.toml --features "dev-tools,test-updater-overrides" --bin rf_verify_update
@@ -299,8 +299,12 @@ try {
 
     $relBinDir = Join-Path $RepoRoot "src-tauri\target\release"
     $updaterExeSrc = Join-Path $relBinDir "rf_updater.exe"
+    $nativeHostExeSrc = Join-Path $relBinDir "rf_native_host.exe"
     if (-not (Test-Path -LiteralPath $updaterExeSrc -PathType Leaf)) {
         throw "Missing updater binary: $updaterExeSrc"
+    }
+    if (-not (Test-Path -LiteralPath $nativeHostExeSrc -PathType Leaf)) {
+        throw "Missing native messaging host binary: $nativeHostExeSrc"
     }
 
     # Assemble unified app-only Core Update ZIP (STRICTLY omits portable.marker, media tools, WebView2, dev tools!)
@@ -313,6 +317,15 @@ try {
     Copy-Item -LiteralPath $updaterExeSrc -Destination (Join-Path $coreStage "rf_updater.exe") -Force
     # One-release compatibility alias for v1.0.0 Portable callers.
     Copy-Item -LiteralPath $updaterExeSrc -Destination (Join-Path $coreStage "rf_portable_updater.exe") -Force
+    Copy-Item -LiteralPath $nativeHostExeSrc -Destination (Join-Path $coreStage "rf_native_host.exe") -Force
+    $nativeHostManifestObj = [ordered]@{
+        name            = "app.reelfinch.companion"
+        description     = "ReelFinch native messaging companion host"
+        path            = "rf_native_host.exe"
+        type            = "stdio"
+        allowed_origins = @("chrome-extension://fccnaikfnkdlmmnancfboocbhfajeihm/")
+    }
+    [System.IO.File]::WriteAllText((Join-Path $coreStage "rf_native_host.json"), ($nativeHostManifestObj | ConvertTo-Json -Depth 3) + "`n", [System.Text.UTF8Encoding]::new($false))
     Copy-Item -LiteralPath (Join-Path $RepoRoot "LICENSE") -Destination $coreStage -Force
     Copy-Item -LiteralPath (Join-Path $RepoRoot "NOTICE") -Destination $coreStage -Force
     Copy-Item -LiteralPath (Join-Path $RepoRoot "THIRD_PARTY_NOTICES.md") -Destination $coreStage -Force
@@ -351,6 +364,8 @@ try {
     Copy-Item -LiteralPath (Join-Path $relBinDir "reelfinch.exe") -Destination $stageRoot -Force
     Copy-Item -LiteralPath $updaterExeSrc -Destination (Join-Path $stageRoot "rf_updater.exe") -Force
     Copy-Item -LiteralPath $updaterExeSrc -Destination (Join-Path $stageRoot "rf_portable_updater.exe") -Force
+    Copy-Item -LiteralPath $nativeHostExeSrc -Destination (Join-Path $stageRoot "rf_native_host.exe") -Force
+    Copy-Item -LiteralPath (Join-Path $coreStage "rf_native_host.json") -Destination (Join-Path $stageRoot "rf_native_host.json") -Force
     Copy-Item -LiteralPath (Join-Path $coreStage "rf_manifest.json") -Destination (Join-Path $stageRoot "rf_manifest.json") -Force
     Set-Content -Path (Join-Path $stageRoot "portable.marker") -Value "ReelFinch Portable Lite $Version" -Encoding ASCII -NoNewline
     Copy-Item -LiteralPath (Join-Path $RepoRoot "LICENSE") -Destination $stageRoot -Force

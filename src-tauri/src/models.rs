@@ -354,6 +354,12 @@ pub struct PersistedSettings {
     pub update_snoozed_until_ms: Option<u64>,
     #[serde(default)]
     pub last_seen_whats_new_version: Option<String>,
+    #[serde(default = "default_true")]
+    pub extension_enabled: bool,
+    #[serde(default)]
+    pub portable_native_host_connected: bool,
+    #[serde(default)]
+    pub last_extension_dir: Option<String>,
 }
 
 fn default_hotkey_chord() -> String {
@@ -418,6 +424,9 @@ pub struct AppSettings {
     pub community_prompt_dismissed: bool,
     pub update_snoozed_until_ms: Option<u64>,
     pub last_seen_whats_new_version: Option<String>,
+    pub extension_enabled: bool,
+    pub portable_native_host_connected: bool,
+    pub last_extension_dir: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -488,6 +497,10 @@ pub struct SettingsPatch {
     pub update_snoozed_until_ms: Option<u64>,
     /// Provide `Some("")` to clear, or `Some(version)` to record seen What's New version.
     pub last_seen_whats_new_version: Option<String>,
+    pub extension_enabled: Option<bool>,
+    pub portable_native_host_connected: Option<bool>,
+    /// Provide `Some("")` to clear, or `Some(path)` to remember the last folder chosen from the extension.
+    pub last_extension_dir: Option<String>,
 }
 
 fn default_settings_version() -> u32 {

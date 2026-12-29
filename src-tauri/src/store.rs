@@ -222,6 +222,9 @@ impl AppStore {
             community_prompt_dismissed: p.community_prompt_dismissed,
             update_snoozed_until_ms: p.update_snoozed_until_ms,
             last_seen_whats_new_version: p.last_seen_whats_new_version.clone(),
+            extension_enabled: p.extension_enabled,
+            portable_native_host_connected: p.portable_native_host_connected,
+            last_extension_dir: p.last_extension_dir.clone(),
         }
     }
 
@@ -416,6 +419,20 @@ impl AppStore {
         if let Some(v) = patch.last_seen_whats_new_version {
             let trimmed = v.trim();
             current.last_seen_whats_new_version = if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            };
+        }
+        if let Some(v) = patch.extension_enabled {
+            current.extension_enabled = v;
+        }
+        if let Some(v) = patch.portable_native_host_connected {
+            current.portable_native_host_connected = v;
+        }
+        if let Some(v) = patch.last_extension_dir {
+            let trimmed = v.trim();
+            current.last_extension_dir = if trimmed.is_empty() {
                 None
             } else {
                 Some(trimmed.to_string())
@@ -1122,6 +1139,9 @@ pub fn default_persisted_settings() -> PersistedSettings {
         community_prompt_dismissed: false,
         update_snoozed_until_ms: None,
         last_seen_whats_new_version: None,
+        extension_enabled: true,
+        portable_native_host_connected: false,
+        last_extension_dir: None,
     }
 }
 

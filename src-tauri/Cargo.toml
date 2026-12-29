@@ -28,6 +28,10 @@ required-features = ["dev-tools"]
 name = "rf_updater"
 path = "src/bin/rf_updater.rs"
 
+[[bin]]
+name = "rf_native_host"
+path = "src/bin/rf_native_host.rs"
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

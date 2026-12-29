@@ -171,6 +171,10 @@ Var RfRelaunchFlag
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
+  ; Register per-user Native Messaging host manifest (never installs browser extensions silently, never overwrites working Portable registrations).
+  ${If} ${FileExists} "$INSTDIR\rf_native_host.exe"
+    ExecWait '"$INSTDIR\rf_native_host.exe" --register-installed'
+  ${EndIf}
   ; Log note only: a normal install finishes without extra dialogs, and browser extensions are never installed silently.
   DetailPrint "Browser extension files: $INSTDIR\browser_extension (load them manually in Chrome or Edge)."
 
@@ -182,6 +186,10 @@ Var RfRelaunchFlag
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL
+  ; Remove Native Messaging and legacy protocol registry entries ONLY if they point inside $INSTDIR.
+  ${If} ${FileExists} "$INSTDIR\rf_native_host.exe"
+    ExecWait '"$INSTDIR\rf_native_host.exe" --unregister-if-under "$INSTDIR"'
+  ${EndIf}
   ; Remove app-owned files that may have arrived via core updates (never touches user downloads).
   Delete "$INSTDIR\rf_*.exe"
   Delete "$INSTDIR\rf_*.json"

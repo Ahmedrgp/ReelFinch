@@ -532,6 +532,32 @@ export interface LocaleStrings {
   extStep2: string;
   extStep3: string;
   tracksSubsOffHint: string;
+  extAllowToggle: string;
+  extAllowHint: string;
+  extConnectedGeneric: string;
+  extConnectedBrowser: string;
+  extShowGuideAgain: string;
+  extLegacyDetected: string;
+  extPortableConnectTitle: string;
+  extPortableConnectHint: string;
+  extBtnConnectBrowsers: string;
+  extBtnDisconnectBrowsers: string;
+  extPortableConnectedNote: string;
+  extPortableOtherInstalledNote: string;
+  extGuideStep1Title: string;
+  extGuideStep1Body: string;
+  extGuideStep2Title: string;
+  extGuideStep2Body: string;
+  extGuideStep3Title: string;
+  extGuideStep3Body: string;
+  extPickBrowserLabel: string;
+  extOpenExtensionsBtn: string;
+  extOpenedBrowserHint: string;
+  extOpenFallbackHint: string;
+  extDevModeLabel: string;
+  btnCopyExtFolder: string;
+  extUrlCopied: string;
+  extFolderCopied: string;
 }
 
 const AR: LocaleStrings = {
@@ -1065,6 +1091,32 @@ const AR: LocaleStrings = {
   extStep2: "اضغط \"فتح مجلد الإضافة\" بالأعلى، ثم اختر Load unpacked وحدد المجلد.",
   extStep3: "افتح الإضافة واضغط ربط، أو الصق رمز الربط.",
   tracksSubsOffHint: "الترجمة متوقفة. اختر التضمين أو ملف SRT لتنزيل هذه اللغات.",
+  extAllowToggle: "السماح لإضافة المتصفح",
+  extAllowHint: "يتصل تلقائيا عبر المتصفح بدون رموز ربط أو منافذ.",
+  extConnectedGeneric: "إضافة المتصفح متصلة",
+  extConnectedBrowser: "تم توصيل إضافة {browser}",
+  extShowGuideAgain: "عرض خطوات التثبيت مرة أخرى",
+  extLegacyDetected: "اتصلت نسخة قديمة من الإضافة. أزلها ثم أعد تحميل المجلد الجديد بالخطوات بالأسفل.",
+  extPortableConnectTitle: "ربط النسخة المحمولة بالمتصفحات",
+  extPortableConnectHint: "يضيف 3 مفاتيح في حساب Windows هذا لتمكين الاتصال التلقائي (Chrome و Edge و Chromium). اضغط فصل المتصفحات لإزالتها.",
+  extBtnConnectBrowsers: "ربط المتصفحات",
+  extBtnDisconnectBrowsers: "فصل المتصفحات",
+  extPortableConnectedNote: "تم ربط هذه النسخة المحمولة بمتصفحات حساب Windows الحالي.",
+  extPortableOtherInstalledNote: "توجد نسخة مثبّتة مسجلة حاليا ولن يتم استبدالها.",
+  extGuideStep1Title: "افتح صفحة الإضافات في متصفحك",
+  extGuideStep1Body: "اختر متصفحك ثم اضغط الزر لفتحه ونسخ عنوان الإضافات.",
+  extGuideStep2Title: "فعّل وضع المطور (Developer mode)",
+  extGuideStep2Body: "فعّل مفتاح وضع المطور في زاوية صفحة الإضافات.",
+  extGuideStep3Title: "اضغط Load unpacked واختر مجلد الإضافة",
+  extGuideStep3Body: "انسخ مسار المجلد ثم الصقه في نافذة الاختيار، أو افتح المجلد مباشرة.",
+  extPickBrowserLabel: "اختيار المتصفح",
+  extOpenExtensionsBtn: "فتح إضافات {browser}",
+  extOpenedBrowserHint: "تم فتح {browser} ونسخ {url}. إذا لم تفتح الصفحة، الصق العنوان في شريط العنوان.",
+  extOpenFallbackHint: "تم نسخ {url}. الصق العنوان في شريط العنوان داخل متصفحك.",
+  extDevModeLabel: "وضع المطور",
+  btnCopyExtFolder: "نسخ مسار المجلد",
+  extUrlCopied: "تم نسخ رابط صفحة الإضافات",
+  extFolderCopied: "تم نسخ مسار المجلد",
 };
 
 const EN: LocaleStrings = {
@@ -1598,6 +1650,32 @@ const EN: LocaleStrings = {
   extStep2: "Click \"Open extension folder\" above, then choose \"Load unpacked\" and pick that folder.",
   extStep3: "Open the extension and pair it, or paste the pairing token.",
   tracksSubsOffHint: "Subtitles are off. Choose embed or SRT to download these languages.",
+  extAllowToggle: "Allow the browser extension",
+  extAllowHint: "Connects directly through the browser with no pairing code or port.",
+  extConnectedGeneric: "Browser extension connected",
+  extConnectedBrowser: "{browser} is connected",
+  extShowGuideAgain: "Show setup steps again",
+  extLegacyDetected: "An older copy of the extension tried to connect. Remove it and load the updated folder below.",
+  extPortableConnectTitle: "Connect Portable browsers",
+  extPortableConnectHint: "Adds 3 entries to this Windows account for Chrome, Edge, and Chromium. Click Disconnect to remove them.",
+  extBtnConnectBrowsers: "Connect browsers",
+  extBtnDisconnectBrowsers: "Disconnect",
+  extPortableConnectedNote: "This portable copy is connected to browsers in this Windows account.",
+  extPortableOtherInstalledNote: "A working installed copy is already registered and will not be overwritten.",
+  extGuideStep1Title: "Open your browser extensions page",
+  extGuideStep1Body: "Pick your browser and click the button to open it and copy the extensions page address.",
+  extGuideStep2Title: "Turn on Developer mode",
+  extGuideStep2Body: "Switch on Developer mode in the corner of the extensions page.",
+  extGuideStep3Title: "Click Load unpacked and pick the folder",
+  extGuideStep3Body: "Copy the extension folder path and paste it in the dialog, or open the folder directly.",
+  extPickBrowserLabel: "Choose browser",
+  extOpenExtensionsBtn: "Open {browser} extensions",
+  extOpenedBrowserHint: "Opened {browser} and copied {url}. If the page did not open, paste the address into the address bar.",
+  extOpenFallbackHint: "Copied {url}. Paste it into your browser address bar.",
+  extDevModeLabel: "Developer mode",
+  btnCopyExtFolder: "Copy folder path",
+  extUrlCopied: "Extensions page address copied",
+  extFolderCopied: "Folder path copied",
 };
 
 export const LOCALES: Record<Language, LocaleStrings> = { ar: AR, en: EN };

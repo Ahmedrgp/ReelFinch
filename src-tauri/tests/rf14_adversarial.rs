@@ -67,6 +67,9 @@ fn sample_settings(smart_enabled: bool) -> AppSettings {
         community_prompt_dismissed: false,
         update_snoozed_until_ms: None,
         last_seen_whats_new_version: None,
+        extension_enabled: true,
+        portable_native_host_connected: false,
+        last_extension_dir: None,
     }
 }
 

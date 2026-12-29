@@ -15,7 +15,6 @@ import {
   IconChevron,
   IconClock,
   IconClose,
-  IconCopy,
   IconDownload,
   IconExternal,
   IconFileImport,
@@ -53,6 +52,7 @@ import { PlaylistPickerModal } from "./components/PlaylistPickerModal";
 import { PowerCountdownModal } from "./components/PowerCountdownModal";
 import { UpdateDialog, type UpdateDialogViewMode } from "./components/UpdateDialog";
 import { WhatsNewDialog } from "./components/WhatsNewDialog";
+import { ExtensionGuide } from "./components/ExtensionGuide";
 import { SearchView } from "./components/SearchView";
 import { OptionRow, Segmented, SettingsTabs, type SettingsTab } from "./components/SettingsControls";
 import {
@@ -79,6 +79,7 @@ import type {
   DownloadOptions,
   EngineStatus,
   EngineUpdateState,
+  ExtensionConnectionStatus,
   HotkeyStatus,
   InboundHandoffEvent,
   IntakeReceipt,
@@ -86,10 +87,8 @@ import type {
   LibraryItem,
   MediaPreview,
   MissedScheduleItem,
+  NativeHostStatus,
   NotificationBanner,
-  PairedClientInfo,
-  PairingChallengeInfo,
-  PairingStatePayload,
   PlaylistInfo,
   PostQueueAction,
   PowerCountdownState,
@@ -333,7 +332,7 @@ export default function App() {
   const [missedSchedules, setMissedSchedules] = useState<MissedScheduleItem[]>([]);
   const [winIntegration, setWinIntegration] = useState<WindowsIntegrationStatus | null>(null);
   const [bridgeStatus, setBridgeStatus] = useState<BridgeStatus | null>(null);
-  const [copiedItem, setCopiedItem] = useState<"token" | "extensions-url" | null>(null);
+  const [extStatus, setExtStatus] = useState<ExtensionConnectionStatus | null>(null);
   const [engineUpdate, setEngineUpdate] = useState<EngineUpdateState | null>(null);
   const [engineUpdateBusy, setEngineUpdateBusy] = useState(false);
   const [powerCountdown, setPowerCountdown] = useState<PowerCountdownState | null>(null);
@@ -347,9 +346,7 @@ export default function App() {
   const [queueSaveError, setQueueSaveError] = useState<string | null>(null);
   const [retryingQueueSave, setRetryingQueueSave] = useState(false);
 
-  // RF09 Pairing, Clipboard, Hotkey, Taskbar, Privacy, Jump List & Drag-Drop state
-  const [pairedClients, setPairedClients] = useState<PairedClientInfo[]>([]);
-  const [pendingPairings, setPendingPairings] = useState<PairingChallengeInfo[]>([]);
+  // RF09 Clipboard, Hotkey, Taskbar, Privacy, Jump List & Drag-Drop state
   const [hotkeyStatus, setHotkeyStatus] = useState<HotkeyStatus>({
     enabled: false,
     registered: false,
@@ -363,13 +360,12 @@ export default function App() {
   const [aboutInfo, setAboutInfo] = useState<AboutInfo | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
 
-  const refreshPairingState = useCallback(async () => {
+  const refreshExtensionStatus = useCallback(async () => {
     try {
-      const ps = await invoke<PairingStatePayload>("get_pairing_state");
-      setPairedClients(ps.clients);
-      setPendingPairings(ps.pending);
+      const es = await invoke<ExtensionConnectionStatus>("get_extension_connection_status");
+      setExtStatus(es);
     } catch {
-      // ignore if bridge not ready
+      // ignore if backend not ready
     }
   }, []);
 
@@ -505,10 +501,11 @@ export default function App() {
       void invoke<EngineUpdateState>("get_engine_update_state")
         .then((engUpd) => setEngineUpdate(engUpd))
         .catch(() => {});
+      void refreshExtensionStatus();
     } catch (err) {
       pushToast("err", extractError(err));
     }
-  }, [pushToast]);
+  }, [pushToast, refreshExtensionStatus]);
 
   useEffect(() => {
     let mounted = true;
@@ -599,19 +596,11 @@ export default function App() {
     void listen<AboutInfo>("rf-about-updated", (ev) => {
       setAboutInfo(ev.payload);
     }).then((fn) => unsubs.push(fn));
-    void listen<PairingChallengeInfo>("rf-pairing-requested", (ev) => {
-      setPendingPairings((prev) => {
-        if (prev.some((p) => p.challenge_id === ev.payload.challenge_id)) return prev;
-        return [...prev, ev.payload];
-      });
-      setSettingsTab("system");
-      setView("settings");
-      window.setTimeout(() => {
-        document.getElementById("settings-browser-bridge")?.scrollIntoView({ block: "start" });
-      }, 80);
+    void listen("rf-extension-connected", () => {
+      void refreshExtensionStatus();
     }).then((fn) => unsubs.push(fn));
-    void listen("rf-pairing-updated", () => {
-      void refreshPairingState();
+    void listen("rf-legacy-extension-detected", () => {
+      void refreshExtensionStatus();
     }).then((fn) => unsubs.push(fn));
     void listen<string>("rf-navigate-view", (ev) => {
       const target = ev.payload as ActiveView;
@@ -623,7 +612,7 @@ export default function App() {
         if (hs.chord) setHotkeyChordDraft(hs.chord);
       })
       .catch(() => {});
-    void refreshPairingState();
+    void refreshExtensionStatus();
     void listen<InboundHandoffEvent>("rf-inbound-handoff", (ev) => {
       const p = ev.payload;
       if (p.kind === "batch_file" && p.urls.length > 0) {
@@ -666,7 +655,7 @@ export default function App() {
       mounted = false;
       for (const u of unsubs) u();
     };
-  }, [applySettings, pushToast, refreshLibrary, refreshPairingState]);
+  }, [applySettings, pushToast, refreshLibrary, refreshExtensionStatus]);
 
   useEffect(() => {
     const onDragOver = (e: DragEvent) => {
@@ -721,7 +710,7 @@ export default function App() {
       void refreshLibrary(libSearch, libFilter);
     } else if (view === "settings") {
       void refreshDataPanel();
-      void refreshPairingState();
+      void refreshExtensionStatus();
     } else if (view === "automation") {
       void refreshAutomation();
     }
@@ -1463,17 +1452,6 @@ export default function App() {
         setHotkeyError(msg);
         setHotkeyStatus((prev) => ({ ...prev, enabled: false, registered: false, conflict_error: msg }));
       });
-  };
-
-  const copyText = async (item: "token" | "extensions-url", text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      pushToast("err", s.copyFailed);
-      return;
-    }
-    setCopiedItem(item);
-    window.setTimeout(() => setCopiedItem((prev) => (prev === item ? null : prev)), 2000);
   };
 
   const downloadsDirty =
@@ -3053,53 +3031,6 @@ export default function App() {
                       />
                       <div className="option-row">
                         <div className="option-hit" style={{ cursor: "default" }}>
-                          <span className="option-text">
-                            <span className="option-label">
-                              {s.protocolsLabel} (<bdi dir="ltr" className="mono">reelfinch://</bdi>)
-                            </span>
-                            <span className="settings-hint">{s.protocolsHint}</span>
-                          </span>
-                        </div>
-                        <div className="actions-row">
-                          <span
-                            id="protocols-status-badge"
-                            className={`badge ${winIntegration?.reelfinch_protocol_registered ? "finished" : ""}`}
-                            style={{ alignSelf: "center" }}
-                          >
-                            {winIntegration?.reelfinch_protocol_registered ? s.protocolsRegisteredBadge : s.protocolsNotRegisteredBadge}
-                          </span>
-                          {winIntegration?.reelfinch_protocol_registered ? (
-                            <button
-                              type="button"
-                              id="btn-unregister-protocols"
-                              className="btn"
-                              onClick={() =>
-                                void runAction(async () => {
-                                  setWinIntegration(await invoke<WindowsIntegrationStatus>("unregister_protocols"));
-                                })
-                              }
-                            >
-                              <span>{s.btnUnregisterProtocols}</span>
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              id="btn-register-protocols"
-                              className="btn"
-                              onClick={() =>
-                                void runAction(async () => {
-                                  setWinIntegration(await invoke<WindowsIntegrationStatus>("register_protocols"));
-                                })
-                              }
-                            >
-                              <IconPlug size={15} />
-                              <span>{s.btnRegisterProtocols}</span>
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                      <div className="option-row">
-                        <div className="option-hit" style={{ cursor: "default" }}>
                           <span className="settings-hint">{s.fullExitHint}</span>
                         </div>
                         <button
@@ -3201,160 +3132,88 @@ export default function App() {
                   </section>
 
                   <section className="card stack" id="settings-browser-bridge">
-                    <div className="settings-row-split">
-                      <h2 className="card-title"><IconPlug /><span>{s.groupBridge}</span></h2>
-                      <span id="bridge-status-badge" className={`badge ${bridgeStatus?.running ? "finished" : "error"}`}>
-                        {bridgeStatus?.running ? s.bridgeRunningBadge : s.bridgeStoppedBadge}
-                      </span>
+                    <h2 className="card-title"><IconPlug /><span>{s.groupBridge}</span></h2>
+
+                    {bridgeStatus && !bridgeStatus.running && (
+                      <div className="notice err" id="bridge-stopped-notice" role="alert">
+                        <IconAlert />
+                        <span>{s.bridgeStoppedBadge}</span>
+                      </div>
+                    )}
+
+                    {extStatus?.legacy_detected && (
+                      <div className="notice warn" id="rf19-legacy-extension-notice" role="alert">
+                        <IconAlert />
+                        <span>{s.extLegacyDetected}</span>
+                      </div>
+                    )}
+
+                    <div className="option-list">
+                      <OptionRow
+                        id="chk-extension-enabled"
+                        label={s.extAllowToggle}
+                        hint={s.extAllowHint}
+                        checked={settings?.extension_enabled !== false}
+                        onChange={(next) => {
+                          saveNow("set_extension_enabled", { enabled: next });
+                          window.setTimeout(() => void refreshExtensionStatus(), 120);
+                        }}
+                      />
                     </div>
 
-                    {pendingPairings.map((ch) => (
-                      <div className="notice notice-split" id={`rf09-pair-pending-${ch.challenge_id}`} key={ch.challenge_id}>
-                        <div className="notice-body">
-                          <IconPlug />
-                          <span>
-                            <strong>{ch.browser_label}</strong> ·{" "}
-                            <span className="mono num" style={{ fontSize: 18, letterSpacing: "0.14em", color: "var(--text-primary)" }}>{ch.code}</span>
-                          </span>
+                    {(runtimeMode?.is_portable || extStatus?.is_portable) && (
+                      <div className="rf-portable-connect-box" id="rf19-portable-browser-box">
+                        <div className="stack-sm">
+                          <strong style={{ fontSize: 13 }}>{s.extPortableConnectTitle}</strong>
+                          <p className="settings-hint" style={{ margin: 0 }}>{s.extPortableConnectHint}</p>
+                          {extStatus?.native_host.any_working_other && extStatus.native_host.other_mode === "installed" && (
+                            <p className="settings-hint" style={{ margin: 0 }}>{s.extPortableOtherInstalledNote}</p>
+                          )}
+                          {extStatus?.native_host.connected_to_current && (
+                            <p className="settings-hint ok-text" id="rf19-portable-connected-note" style={{ margin: 0 }}>
+                              {s.extPortableConnectedNote}
+                            </p>
+                          )}
                         </div>
                         <div className="actions-row">
                           <button
                             type="button"
+                            id="btn-portable-connect-browsers"
                             className="btn btn-cta"
-                            data-challenge-id={ch.challenge_id}
                             onClick={() =>
                               void runAction(async () => {
-                                await invoke("approve_pairing_challenge", { challengeId: ch.challenge_id });
-                                await refreshPairingState();
+                                await invoke<NativeHostStatus>("connect_portable_browsers");
+                                await refreshExtensionStatus();
                               })
                             }
                           >
-                            <IconCheck /><span>{s.rf09ApprovePair}</span>
+                            <IconPlug size={15} />
+                            <span>{s.extBtnConnectBrowsers}</span>
                           </button>
                           <button
                             type="button"
+                            id="btn-portable-disconnect-browsers"
                             className="btn"
                             onClick={() =>
                               void runAction(async () => {
-                                await invoke("deny_pairing_challenge", { challengeId: ch.challenge_id });
-                                await refreshPairingState();
+                                await invoke<NativeHostStatus>("disconnect_portable_browsers");
+                                await refreshExtensionStatus();
                               })
                             }
                           >
-                            <span>{s.rf09DenyPair}</span>
+                            <span>{s.extBtnDisconnectBrowsers}</span>
                           </button>
                         </div>
                       </div>
-                    ))}
-
-                    <div className="actions-row">
-                      <button
-                        type="button"
-                        id="btn-open-ext-folder"
-                        className="btn"
-                        onClick={() => {
-                          void invoke("open_extension_folder").catch(() => pushToast("err", s.extFolderFailed));
-                        }}
-                      >
-                        <IconFolder />
-                        <span>{s.btnOpenExtFolder}</span>
-                      </button>
-                      <button
-                        type="button"
-                        id="btn-copy-ext-url"
-                        className="btn"
-                        onClick={() => void copyText("extensions-url", "chrome://extensions")}
-                      >
-                        {copiedItem === "extensions-url" ? <IconCheck /> : <IconCopy />}
-                        <span>{copiedItem === "extensions-url" ? s.bridgeTokenCopied : s.btnCopyExtUrl}</span>
-                      </button>
-                      <button
-                        type="button"
-                        id="btn-copy-bridge-token"
-                        className="btn"
-                        disabled={!bridgeStatus?.running}
-                        onClick={() => void runAction(async () => copyText("token", await invoke<string>("get_bridge_token")))}
-                      >
-                        {copiedItem === "token" ? <IconCheck /> : <IconCopy />}
-                        <span>{copiedItem === "token" ? s.bridgeTokenCopied : s.btnCopyBridgeToken}</span>
-                      </button>
-                    </div>
-
-                    <ol className="step-list" id="extension-steps">
-                      <li>
-                        {s.extStep1Before} <bdi dir="ltr" className="mono selectable">chrome://extensions</bdi> {s.extStep1Or}{" "}
-                        <bdi dir="ltr" className="mono selectable">edge://extensions</bdi> {s.extStep1After}
-                      </li>
-                      <li>{s.extStep2}</li>
-                      <li>{s.extStep3}</li>
-                    </ol>
-
-                    <div className="engine-grid">
-                      <div className="engine-tile">
-                        <span>{s.bridgeEndpointLabel}</span>
-                        <span className="mono num selectable" id="bridge-endpoint-val">
-                          {bridgeStatus?.running ? `http://${bridgeStatus.host}:${bridgeStatus.port}` : s.unitUnknown}
-                        </span>
-                      </div>
-                      <div className="engine-tile">
-                        <span>{s.bridgeTokenLabel}</span>
-                        <span className="mono selectable" id="bridge-token-preview">{bridgeStatus?.token_preview || s.unitUnknown}</span>
-                      </div>
-                      <div className="engine-tile">
-                        <span>{s.bridgeRequestsLabel}</span>
-                        <span className="mono num">
-                          {bridgeStatus ? `${bridgeStatus.requests_accepted} / ${bridgeStatus.requests_rejected}` : "0 / 0"}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="settings-row-split">
-                      <div>
-                        <h3 className="section-title">{s.rf09PairingTitle}</h3>
-                        <p className="settings-hint">{s.rf09PairingHint}</p>
-                      </div>
-                      {pairedClients.length > 0 && (
-                        <button
-                          type="button"
-                          id="btn-revoke-all-clients"
-                          className="btn btn-danger"
-                          onClick={() =>
-                            void runAction(async () => {
-                              await invoke("revoke_all_paired_clients");
-                              await refreshPairingState();
-                            })
-                          }
-                        >
-                          <span>{s.rf09RevokeAll}</span>
-                        </button>
-                      )}
-                    </div>
-                    {pairedClients.length === 0 ? (
-                      <p className="settings-hint" id="rf09-no-paired-clients" style={{ margin: 0 }}>{s.rf09NoPairedClients}</p>
-                    ) : (
-                      <div className="stack" id="rf09-paired-clients-list" style={{ gap: 8 }}>
-                        {pairedClients.map((c) => (
-                          <div className="settings-row-split" key={c.client_id} style={{ padding: "8px 12px", borderRadius: 10, border: "1px solid var(--border)" }}>
-                            <span>
-                              <strong>{c.browser_label}</strong>{" "}
-                              <span className="mono" style={{ fontSize: 11, opacity: 0.7 }}>{c.client_id}</span>
-                            </span>
-                            <button
-                              type="button"
-                              className="btn btn-danger"
-                              onClick={() =>
-                                void runAction(async () => {
-                                  await invoke("revoke_paired_client", { clientId: c.client_id });
-                                  await refreshPairingState();
-                                })
-                              }
-                            >
-                              <span>{s.rf09RevokeClient}</span>
-                            </button>
-                          </div>
-                        ))}
-                      </div>
                     )}
+
+                    <ExtensionGuide
+                      s={s}
+                      rtl={isRtl(lang)}
+                      extStatus={extStatus}
+                      onCopySuccess={(label) => pushToast("ok", label)}
+                      onError={(msg) => pushToast("err", msg)}
+                    />
                   </section>
                 </>
               )}
@@ -3858,6 +3717,21 @@ export default function App() {
                             </div>
                           </>
                         )}
+                        <h3 className="section-title">{s.groupBridge}</h3>
+                        <div className="engine-grid" id="diag-bridge-stats">
+                          <div className="engine-tile">
+                            <span>{s.bridgeEndpointLabel}</span>
+                            <span className="mono num selectable" id="bridge-endpoint-val">
+                              {bridgeStatus?.running ? `http://${bridgeStatus.host}:${bridgeStatus.port}` : s.unitUnknown}
+                            </span>
+                          </div>
+                          <div className="engine-tile">
+                            <span>{s.bridgeRequestsLabel}</span>
+                            <span className="mono num" id="bridge-requests-val">
+                              {bridgeStatus ? `${bridgeStatus.requests_accepted} / ${bridgeStatus.requests_rejected}` : "0 / 0"}
+                            </span>
+                          </div>
+                        </div>
                         <h3 className="section-title">{s.appUpdaterSecuritySectionTitle}</h3>
                         <p className="settings-hint" id="app-update-authenticode-note">
                           {s.appUpdaterMinisignHint} {s.appUpdaterAuthenticodeNote}

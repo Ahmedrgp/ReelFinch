@@ -1,15 +1,15 @@
 import {
-  DEFAULT_BRIDGE_PORT,
-  completePairing,
-  pingBridge,
-  requestPairing,
-  sendMediaToReelFinch,
-  unpairClient,
+  NATIVE_HOST_NAME,
+  enqueueViaNative,
+  getNativeStatus,
+  pickFolderViaPort,
 } from "./bridge-client.js";
+
+const PICK_SENTINEL = "__pick__";
 
 const COPY = {
   en: {
-    subtitle: "Companion Extension",
+    subtitle: "Browser Companion",
     urlLabel: "Target URL",
     modeLabel: "Mode",
     modeVideo: "Video MP4",
@@ -17,30 +17,32 @@ const COPY = {
     modePlaylist: "Playlist",
     modePreview: "Preview",
     qualityLabel: "Quality",
+    qualityBest: "Best",
+    folderLabel: "Download folder",
+    defaultFolder: "Default folder",
+    chooseAnotherFolder: "Choose another folder...",
     sendBtn: "Send to ReelFinch",
-    bridgeConfigTitle: "Local Bridge Port",
-    portLabel: "Bridge Port",
-    saveCfgBtn: "Save and reconnect",
-    pairingTitle: "Browser Pairing",
-    pairingCodeHint: "Approve this 6-digit code in ReelFinch Settings:",
-    btnPair: "Pair with ReelFinch",
-    btnUnpair: "Unpair",
-    pairedLabel: "Paired",
-    unpairedLabel: "Unpaired",
-    pendingLabel: "Waiting",
     ytButtonToggle: "Show ReelFinch button on YouTube",
-    statusConnected: "Connected (ReelFinch running)",
-    statusUnpaired: "Not paired (approval required)",
-    statusClosed: "App closed (launch handoff)",
-    statusError: "Bridge error",
-    statusChecking: "Checking local bridge",
-    outcomeConfirmed: "Confirmed received by ReelFinch",
-    outcomePreview: "Opened in ReelFinch Preview",
+    statusConnected: "Connected to ReelFinch",
+    statusReady: "Ready (opens ReelFinch when you send)",
+    statusDisabled: "Extension disabled in ReelFinch Settings",
+    statusPolicyBlocked: "Browser policy blocked connection",
+    statusHostMissing: "Host not registered",
+    statusError: "Connection error",
+    statusChecking: "Checking ReelFinch",
+    queueCount: "In queue:",
+    outcomeConfirmed: "Added to ReelFinch queue",
+    outcomePreview: "Opened in ReelFinch preview",
     outcomeDuplicate: "Already in queue",
-    outcomeUnpaired: "Pair with ReelFinch first (no raw token copy needed).",
-    outcomeLaunchRequested: "Launch requested (app not confirmed yet)",
+    outcomeDisabled: "Turn on browser extension access in ReelFinch Settings.",
+    outcomeFolderUnavailable: "Selected folder is missing or its drive is disconnected.",
+    outcomePickerBusy: "A folder dialog is already open.",
+    outcomePolicyBlocked: "Browser policy blocked the connection to ReelFinch.",
+    outcomeHostMissing: "Open ReelFinch Settings and connect browsers.",
     outcomeInvalidUrl: "Enter a valid http:// or https:// media URL.",
-    outcomeBridgeError: "Bridge error:",
+    outcomeError: "Could not send link:",
+    folderSaved: "Folder updated.",
+    folderPickFailed: "Could not open folder dialog.",
   },
   ar: {
     subtitle: "إضافة المتصفح المرافقة",
@@ -51,38 +53,40 @@ const COPY = {
     modePlaylist: "قائمة تشغيل",
     modePreview: "معاينة",
     qualityLabel: "الجودة",
+    qualityBest: "الأفضل",
+    folderLabel: "مجلد التنزيل",
+    defaultFolder: "المجلد الافتراضي",
+    chooseAnotherFolder: "اختيار مجلد آخر...",
     sendBtn: "إرسال إلى ReelFinch",
-    bridgeConfigTitle: "منفذ الجسر المحلي",
-    portLabel: "منفذ الجسر",
-    saveCfgBtn: "حفظ وإعادة الاتصال",
-    pairingTitle: "اقتران المتصفح",
-    pairingCodeHint: "وافق على هذا الرمز المكون من 6 أرقام في إعدادات ReelFinch:",
-    btnPair: "اقتران مع ReelFinch",
-    btnUnpair: "إلغاء الاقتران",
-    pairedLabel: "مقترن",
-    unpairedLabel: "غير مقترن",
-    pendingLabel: "بانتظار الموافقة",
     ytButtonToggle: "إظهار زر ReelFinch على YouTube",
-    statusConnected: "متصل (ReelFinch يعمل الآن)",
-    statusUnpaired: "غير مقترن (يتطلب الموافقة)",
-    statusClosed: "التطبيق مغلق (تسليم تشغيل)",
-    statusError: "خطأ في الجسر المحلي",
-    statusChecking: "جاري فحص الجسر المحلي",
-    outcomeConfirmed: "تم تأكيد الاستلام في ReelFinch",
+    statusConnected: "متصل ببرنامج ReelFinch",
+    statusReady: "جاهز (يفتح ReelFinch عند الإرسال)",
+    statusDisabled: "الإضافة متوقفة من إعدادات ReelFinch",
+    statusPolicyBlocked: "منعت سياسة المتصفح الاتصال",
+    statusHostMissing: "أداة الاتصال غير مسجلة",
+    statusError: "خطأ في الاتصال",
+    statusChecking: "جاري فحص ReelFinch",
+    queueCount: "في الطابور:",
+    outcomeConfirmed: "تمت الإضافة إلى طابور ReelFinch",
     outcomePreview: "تم الفتح في معاينة ReelFinch",
     outcomeDuplicate: "موجود بالفعل في الطابور",
-    outcomeUnpaired: "اقترن مع ReelFinch أولا (دون نسخ رموز يدويا).",
-    outcomeLaunchRequested: "تم طلب التشغيل (لم يؤكد التطبيق الاستلام بعد)",
+    outcomeDisabled: "فعّل السماح لإضافة المتصفح من إعدادات ReelFinch.",
+    outcomeFolderUnavailable: "المجلد المختار غير موجود أو تم فصل القرص.",
+    outcomePickerBusy: "نافذة اختيار المجلد مفتوحة بالفعل.",
+    outcomePolicyBlocked: "منعت سياسة المتصفح الاتصال ببرنامج ReelFinch.",
+    outcomeHostMissing: "افتح إعدادات ReelFinch واضغط ربط المتصفحات.",
     outcomeInvalidUrl: "أدخل رابط http:// أو https:// صالحا.",
-    outcomeBridgeError: "خطأ في الجسر:",
+    outcomeError: "تعذر إرسال الرابط:",
+    folderSaved: "تم حفظ المجلد المختار.",
+    folderPickFailed: "تعذر فتح نافذة اختيار المجلد.",
   },
 };
 
 const hasChromeExt = typeof globalThis.chrome !== "undefined" && Boolean(globalThis.chrome?.runtime?.id);
 
 let currentLang = "en";
-let currentToken = "";
-let pairPollTimer = null;
+let selectedFolderId = "";
+let foldersList = [];
 const recentMap = {};
 
 const els = {
@@ -92,26 +96,37 @@ const els = {
   statusLabel: document.getElementById("ext-status-label"),
   statusDetail: document.getElementById("ext-status-detail"),
   btnRefresh: document.getElementById("ext-btn-refresh"),
-  pairBadge: document.getElementById("ext-pair-badge"),
-  pairCodeBox: document.getElementById("ext-pair-code-box"),
-  pairCode: document.getElementById("ext-pair-code"),
-  btnPair: document.getElementById("ext-btn-pair"),
-  btnUnpair: document.getElementById("ext-btn-unpair"),
   urlInput: document.getElementById("ext-url-input"),
   modeSelect: document.getElementById("ext-mode-select"),
   qualitySelect: document.getElementById("ext-quality-select"),
+  folderSelect: document.getElementById("ext-folder-select"),
   btnSend: document.getElementById("ext-btn-send"),
   outcome: document.getElementById("ext-outcome"),
   ytToggle: document.getElementById("ext-yt-toggle"),
-  portInput: document.getElementById("ext-port-input"),
-  btnSaveCfg: document.getElementById("ext-btn-save-cfg"),
 };
 
 function detectBrowserName() {
   const ua = navigator.userAgent || "";
+  if (ua.includes("Brave")) return "Brave";
   if (ua.includes("Edg/")) return "Edge";
   if (ua.includes("Chrome/")) return "Chrome";
   return "Browser";
+}
+
+function sendNative(payload) {
+  return new Promise((resolve, reject) => {
+    if (!hasChromeExt || !chrome.runtime?.sendNativeMessage) {
+      reject(new Error("Native host unavailable outside extension."));
+      return;
+    }
+    chrome.runtime.sendNativeMessage(NATIVE_HOST_NAME, payload, (response) => {
+      if (chrome.runtime.lastError) {
+        reject(new Error(chrome.runtime.lastError.message || "Native messaging failed."));
+        return;
+      }
+      resolve(response);
+    });
+  });
 }
 
 function applyLanguage(lang) {
@@ -130,44 +145,60 @@ function applyLanguage(lang) {
       node.textContent = dict[key];
     }
   }
+  renderFolders();
 }
 
-function setPairUI(state, code = "") {
+function renderFolders() {
   const dict = COPY[currentLang];
-  els.pairBadge.classList.toggle("paired", state === "paired");
-  if (state === "paired") {
-    els.pairBadge.textContent = dict.pairedLabel;
-    els.pairCodeBox.classList.add("hidden");
-    els.btnPair.classList.add("hidden");
-    els.btnUnpair.classList.remove("hidden");
-  } else if (state === "pending") {
-    els.pairBadge.textContent = dict.pendingLabel;
-    els.pairCode.textContent = code;
-    els.pairCodeBox.classList.remove("hidden");
-    els.btnPair.classList.remove("hidden");
-    els.btnUnpair.classList.add("hidden");
+  els.folderSelect.innerHTML = "";
+  const seen = new Set();
+
+  const items = foldersList.length > 0
+    ? foldersList
+    : [{ folder_id: "default", label: dict.defaultFolder, kind: "default" }];
+
+  for (const f of items) {
+    if (!f?.folder_id || seen.has(f.folder_id)) continue;
+    seen.add(f.folder_id);
+    const opt = document.createElement("option");
+    opt.value = f.folder_id;
+    opt.textContent = f.label || dict.defaultFolder;
+    els.folderSelect.appendChild(opt);
+  }
+
+  const pickOpt = document.createElement("option");
+  pickOpt.value = PICK_SENTINEL;
+  pickOpt.textContent = dict.chooseAnotherFolder;
+  els.folderSelect.appendChild(pickOpt);
+
+  if (selectedFolderId && seen.has(selectedFolderId)) {
+    els.folderSelect.value = selectedFolderId;
+  } else if (foldersList.length > 0) {
+    els.folderSelect.value = items[0].folder_id;
+    selectedFolderId = els.folderSelect.value;
   } else {
-    els.pairBadge.textContent = dict.unpairedLabel;
-    els.pairCodeBox.classList.add("hidden");
-    els.btnPair.classList.remove("hidden");
-    els.btnUnpair.classList.add("hidden");
+    els.folderSelect.value = items[0].folder_id;
   }
 }
 
-function setStatusUI(state, detail) {
+function setStatusUI(state, detail = "") {
   const dict = COPY[currentLang];
-  els.statusCard.classList.remove("connected", "closed", "error", "unpaired");
+  els.statusCard.classList.remove("connected", "closed", "error");
   if (state === "connected") {
     els.statusCard.classList.add("connected");
     els.statusLabel.textContent = dict.statusConnected;
-    setPairUI("paired");
-  } else if (state === "unpaired") {
-    els.statusCard.classList.add("unpaired");
-    els.statusLabel.textContent = dict.statusUnpaired;
-    setPairUI("unpaired");
-  } else if (state === "closed") {
+  } else if (state === "ready") {
     els.statusCard.classList.add("closed");
-    els.statusLabel.textContent = dict.statusClosed;
+    els.statusLabel.textContent = dict.statusReady;
+  } else if (state === "disabled") {
+    els.statusCard.classList.add("closed");
+    els.statusLabel.textContent = dict.statusDisabled;
+  } else if (state === "policy_blocked") {
+    els.statusCard.classList.add("error");
+    els.statusLabel.textContent = dict.statusPolicyBlocked;
+  } else if (state === "host_missing") {
+    els.statusCard.classList.add("error");
+    els.statusLabel.textContent = dict.statusHostMissing;
   } else if (state === "error") {
     els.statusCard.classList.add("error");
     els.statusLabel.textContent = dict.statusError;
@@ -182,91 +213,89 @@ function showOutcome(kind, text) {
   els.outcome.textContent = text;
 }
 
-async function loadConfig() {
-  if (!hasChromeExt) {
-    return { port: Number(els.portInput.value) || DEFAULT_BRIDGE_PORT, token: currentToken };
-  }
+async function savePrefs() {
+  if (!hasChromeExt) return;
+  await chrome.storage.local.set({
+    uiLang: currentLang,
+    ytPrefMode: els.modeSelect.value,
+    ytPrefQuality: els.qualitySelect.value,
+    ytPrefFolderId: selectedFolderId === PICK_SENTINEL ? "" : selectedFolderId,
+    ytButtonEnabled: els.ytToggle.checked,
+  });
+}
+
+async function loadPrefs() {
+  if (!hasChromeExt) return;
   const stored = await chrome.storage.local.get({
-    bridgePort: DEFAULT_BRIDGE_PORT,
-    bridgeToken: "",
     uiLang: "en",
-    defaultQuality: "1080",
+    ytPrefMode: "video",
+    ytPrefQuality: "1080",
+    ytPrefFolderId: "",
     ytButtonEnabled: true,
   });
-  els.portInput.value = String(stored.bridgePort || DEFAULT_BRIDGE_PORT);
-  currentToken = String(stored.bridgeToken || "");
-  els.qualitySelect.value = String(stored.defaultQuality || "1080");
+  els.modeSelect.value = String(stored.ytPrefMode || "video");
+  els.qualitySelect.value = String(stored.ytPrefQuality || "1080");
+  selectedFolderId = String(stored.ytPrefFolderId || "");
   els.ytToggle.checked = stored.ytButtonEnabled !== false;
-  applyLanguage(stored.uiLang || "en");
-  return { port: Number(stored.bridgePort) || DEFAULT_BRIDGE_PORT, token: currentToken };
+  applyLanguage(stored.uiLang === "ar" ? "ar" : "en");
 }
 
-async function refreshConnection() {
-  const port = Number(els.portInput.value) || DEFAULT_BRIDGE_PORT;
-  setStatusUI("checking", `127.0.0.1:${port}`);
-  const res = await pingBridge({ port, token: currentToken });
-  if (res.status === "connected") {
-    const active = res.info?.active_count ?? 0;
-    setStatusUI("connected", `127.0.0.1:${port} · v${res.info?.version || "1.0.0"} · queue ${active}`);
-  } else if (res.status === "unpaired") {
-    setStatusUI("unpaired", `127.0.0.1:${port}`);
-  } else if (res.status === "closed") {
-    setStatusUI("closed", `127.0.0.1:${port} · reelfinch://`);
+async function refreshStatus() {
+  const dict = COPY[currentLang];
+  setStatusUI("checking", "");
+  const res = await getNativeStatus({ sendNative, browser: detectBrowserName(), lang: currentLang });
+  if (res.ok) {
+    foldersList = res.folders || [];
+    renderFolders();
+    if (res.status === "connected") {
+      setStatusUI("connected", `v${res.appVersion || ""} · ${dict.queueCount} ${res.activeCount}`);
+    } else if (res.status === "disabled") {
+      setStatusUI("disabled", dict.outcomeDisabled);
+    } else {
+      setStatusUI("ready", "");
+    }
   } else {
-    setStatusUI("error", res.detail || `127.0.0.1:${port}`);
+    setStatusUI(res.status || "error", res.detail || "");
   }
 }
 
-async function handlePair() {
-  const port = Number(els.portInput.value) || DEFAULT_BRIDGE_PORT;
-  const browser = detectBrowserName();
-  if (pairPollTimer) {
-    clearInterval(pairPollTimer);
-    pairPollTimer = null;
-  }
-  const reqRes = await requestPairing({ port, browser });
-  if (!reqRes.ok) {
-    showOutcome("err", reqRes.detail || COPY[currentLang].statusError);
-    return;
-  }
-  setPairUI("pending", reqRes.code);
-  const challengeId = reqRes.challengeId;
-  const started = Date.now();
-  pairPollTimer = setInterval(async () => {
-    if (Date.now() - started > 125_000) {
-      clearInterval(pairPollTimer);
-      pairPollTimer = null;
-      setPairUI("unpaired");
-      return;
-    }
-    const comp = await completePairing({ port, challengeId });
-    if (comp.ok && comp.status === "paired" && comp.token) {
-      clearInterval(pairPollTimer);
-      pairPollTimer = null;
-      currentToken = comp.token;
-      if (hasChromeExt) {
-        await chrome.storage.local.set({ bridgeToken: comp.token, pairedClientId: comp.clientId || "" });
+async function handlePickFolder() {
+  const dict = COPY[currentLang];
+  const prev = selectedFolderId || "default";
+  els.folderSelect.disabled = true;
+  try {
+    const res = await pickFolderViaPort({
+      openPort: () => chrome.runtime.connectNative(NATIVE_HOST_NAME),
+      browser: detectBrowserName(),
+      lang: currentLang,
+    });
+    if (res.ok && !res.cancelled && res.folder?.folder_id) {
+      const existing = foldersList.find((f) => f.folder_id === res.folder.folder_id);
+      if (!existing) {
+        foldersList = [
+          ...foldersList.filter((f) => f.kind === "default"),
+          res.folder,
+          ...foldersList.filter((f) => f.kind !== "default"),
+        ];
       }
-      setPairUI("paired");
-      await refreshConnection();
-    } else if (!comp.ok) {
-      clearInterval(pairPollTimer);
-      pairPollTimer = null;
-      setPairUI("unpaired");
-      showOutcome("err", comp.detail || COPY[currentLang].statusError);
+      selectedFolderId = res.folder.folder_id;
+      renderFolders();
+      await savePrefs();
+      showOutcome("ok", `${dict.folderSaved} ${res.folder.label}`);
+    } else if (res.ok && res.cancelled) {
+      selectedFolderId = prev;
+      renderFolders();
+    } else {
+      selectedFolderId = prev;
+      renderFolders();
+      const msg = res.code === "picker_busy"
+        ? dict.outcomePickerBusy
+        : res.detail || dict.folderPickFailed;
+      showOutcome("err", msg);
     }
-  }, 900);
-}
-
-async function handleUnpair() {
-  const port = Number(els.portInput.value) || DEFAULT_BRIDGE_PORT;
-  await unpairClient({ port, token: currentToken });
-  currentToken = "";
-  if (hasChromeExt) {
-    await chrome.storage.local.set({ bridgeToken: "", pairedClientId: "" });
+  } finally {
+    els.folderSelect.disabled = false;
   }
-  setPairUI("unpaired");
-  await refreshConnection();
 }
 
 async function handleSend() {
@@ -274,41 +303,40 @@ async function handleSend() {
   const url = els.urlInput.value.trim();
   const mode = els.modeSelect.value;
   const quality = els.qualitySelect.value;
-  const port = Number(els.portInput.value) || DEFAULT_BRIDGE_PORT;
+  const folderId = selectedFolderId && selectedFolderId !== PICK_SENTINEL ? selectedFolderId : "";
 
   els.btnSend.disabled = true;
   try {
-    const result = await sendMediaToReelFinch({
+    const result = await enqueueViaNative({
+      sendNative,
       url,
       mode,
       quality,
-      port,
-      token: currentToken,
+      folderId,
+      openPreviewOnly: mode === "preview",
+      browser: detectBrowserName(),
+      lang: currentLang,
       recentMap,
-      openProtocolFn: async (protocolUrl) => {
-        if (hasChromeExt) {
-          await chrome.runtime.sendMessage({ type: "RF_OPEN_PROTOCOL", protocolUrl });
-        }
-      },
     });
     if (result.outcome === "confirmed") {
       showOutcome("ok", `${dict.outcomeConfirmed}${result.taskId ? ` (#${result.taskId})` : ""}`);
-      setStatusUI("connected", `127.0.0.1:${port}`);
+      await refreshStatus();
     } else if (result.outcome === "opened_preview") {
       showOutcome("ok", dict.outcomePreview);
     } else if (result.outcome === "duplicate" || result.outcome === "duplicate_suppressed") {
       showOutcome("warn", `${dict.outcomeDuplicate}${result.existingTaskId ? ` (#${result.existingTaskId})` : ""}`);
-    } else if (result.outcome === "unpaired") {
-      showOutcome("err", dict.outcomeUnpaired);
-      setStatusUI("unpaired", `127.0.0.1:${port}`);
-    } else if (result.outcome === "launch_requested") {
-      showOutcome("warn", dict.outcomeLaunchRequested);
-      setStatusUI("closed", `127.0.0.1:${port} · reelfinch://`);
+    } else if (result.outcome === "extension_disabled") {
+      showOutcome("err", dict.outcomeDisabled);
+    } else if (result.outcome === "folder_unavailable") {
+      showOutcome("err", dict.outcomeFolderUnavailable);
+    } else if (result.outcome === "policy_blocked") {
+      showOutcome("err", dict.outcomePolicyBlocked);
+    } else if (result.outcome === "host_missing") {
+      showOutcome("err", dict.outcomeHostMissing);
     } else if (result.outcome === "invalid_url") {
       showOutcome("err", dict.outcomeInvalidUrl);
     } else {
-      showOutcome("err", `${dict.outcomeBridgeError} ${result.detail || ""}`.trim());
-      setStatusUI("error", result.detail || `127.0.0.1:${port}`);
+      showOutcome("err", `${dict.outcomeError} ${result.detail || ""}`.trim());
     }
   } finally {
     els.btnSend.disabled = false;
@@ -318,41 +346,36 @@ async function handleSend() {
 async function init() {
   els.langAr.addEventListener("click", async () => {
     applyLanguage("ar");
-    if (hasChromeExt) await chrome.storage.local.set({ uiLang: "ar" });
-    await refreshConnection();
+    await savePrefs();
+    await refreshStatus();
   });
   els.langEn.addEventListener("click", async () => {
     applyLanguage("en");
-    if (hasChromeExt) await chrome.storage.local.set({ uiLang: "en" });
-    await refreshConnection();
+    await savePrefs();
+    await refreshStatus();
   });
-  els.btnRefresh.addEventListener("click", () => void refreshConnection());
-  els.btnPair.addEventListener("click", () => void handlePair());
-  els.btnUnpair.addEventListener("click", () => void handleUnpair());
+  els.btnRefresh.addEventListener("click", () => void refreshStatus());
+  els.modeSelect.addEventListener("change", () => void savePrefs());
+  els.qualitySelect.addEventListener("change", () => void savePrefs());
+  els.ytToggle.addEventListener("change", () => void savePrefs());
+  els.folderSelect.addEventListener("change", () => {
+    if (els.folderSelect.value === PICK_SENTINEL) {
+      void handlePickFolder();
+      return;
+    }
+    selectedFolderId = els.folderSelect.value;
+    void savePrefs();
+  });
   els.btnSend.addEventListener("click", () => void handleSend());
-  els.ytToggle.addEventListener("change", async () => {
-    if (hasChromeExt) {
-      await chrome.storage.local.set({ ytButtonEnabled: els.ytToggle.checked });
-    }
-  });
-  els.btnSaveCfg.addEventListener("click", async () => {
-    if (hasChromeExt) {
-      await chrome.storage.local.set({
-        bridgePort: Number(els.portInput.value) || DEFAULT_BRIDGE_PORT,
-        defaultQuality: els.qualitySelect.value,
-      });
-    }
-    await refreshConnection();
-  });
 
-  await loadConfig();
+  await loadPrefs();
   if (hasChromeExt) {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (tab?.url && /^https?:\/\//i.test(tab.url)) {
       els.urlInput.value = tab.url;
     }
   }
-  await refreshConnection();
+  await refreshStatus();
 }
 
 void init();

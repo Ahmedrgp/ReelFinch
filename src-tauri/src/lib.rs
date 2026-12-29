@@ -14,6 +14,7 @@ pub mod media_ops;
 pub mod migration;
 pub mod models;
 pub mod monitor;
+pub mod native_host;
 pub mod notifications;
 pub mod portable;
 pub mod probe;
@@ -33,8 +34,8 @@ pub mod win_integration;
 pub mod ytdlp;
 
 use crate::bridge::{
-    BridgeEnqueueOutcome, BridgeEnqueuePayload, BridgeFolderItem, BridgeHandler, BridgePingInfo,
-    LocalBridgeServer,
+    build_extension_folders, normalize_folder_key, BridgeEnqueueOutcome, BridgeEnqueuePayload,
+    BridgeFolderItem, BridgeHandler, BridgePingInfo, LocalBridgeServer, PublicFolderItem,
 };
 use crate::error::AppError;
 use crate::models::{
@@ -214,6 +215,9 @@ pub struct AppState {
     pub notification_grouper: Arc<Mutex<notifications::NotificationGrouper>>,
     pub last_tray_refresh_ms: Arc<AtomicU64>,
     pub last_taskbar_state: Arc<Mutex<Option<taskbar::TaskbarState>>>,
+    pub last_extension_contact_ms: Arc<AtomicU64>,
+    pub last_extension_browser: Arc<Mutex<Option<String>>>,
+    pub legacy_extension_detected: Arc<AtomicBool>,
 }
 
 fn main_hwnd_isize(app: &AppHandle) -> isize {
@@ -3640,23 +3644,124 @@ fn set_start_with_windows(
 }
 
 #[tauri::command]
-fn register_protocols(state: State<'_, AppState>) -> Result<WindowsIntegrationStatus, AppError> {
-    let exe_path = std::env::current_exe()
-        .map_err(|e| AppError::io(format!("Cannot resolve executable path: {e}")))?;
-    win_integration::register_protocols(&exe_path)?;
-    let st = state.store.load_settings()?;
-    Ok(win_integration::get_windows_integration_status(
-        st.start_with_windows,
-    ))
+fn set_extension_enabled(
+    enabled: bool,
+    state: State<'_, AppState>,
+) -> Result<AppSettings, AppError> {
+    state.store.update_settings(SettingsPatch {
+        extension_enabled: Some(enabled),
+        ..Default::default()
+    })
+}
+
+#[derive(serde::Serialize)]
+struct ExtensionConnectionStatus {
+    enabled: bool,
+    connected: bool,
+    last_contact_ms: Option<u64>,
+    browser: Option<String>,
+    legacy_detected: bool,
+    is_portable: bool,
+    portable_connected_opt_in: bool,
+    native_host: native_host::NativeHostStatus,
+    bridge_running: bool,
+    bridge_port: u16,
+}
+
+fn current_exe_dir() -> Result<PathBuf, AppError> {
+    std::env::current_exe()
+        .map_err(|e| AppError::io(format!("Cannot resolve executable path: {e}")))?
+        .parent()
+        .map(Path::to_path_buf)
+        .ok_or_else(|| AppError::io("Executable has no parent folder."))
 }
 
 #[tauri::command]
-fn unregister_protocols(state: State<'_, AppState>) -> Result<WindowsIntegrationStatus, AppError> {
-    win_integration::unregister_protocols()?;
-    let st = state.store.load_settings()?;
-    Ok(win_integration::get_windows_integration_status(
-        st.start_with_windows,
-    ))
+fn get_extension_connection_status(
+    state: State<'_, AppState>,
+) -> Result<ExtensionConnectionStatus, AppError> {
+    let settings = state.store.load_settings()?;
+    let exe_dir = current_exe_dir()?;
+    let last_ms = state.last_extension_contact_ms.load(Ordering::Acquire);
+    let browser = state
+        .last_extension_browser
+        .lock()
+        .ok()
+        .and_then(|g| g.clone());
+    let (bridge_running, bridge_port) = state
+        .bridge
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().map(|s| (true, s.port())))
+        .unwrap_or((false, 0));
+    Ok(ExtensionConnectionStatus {
+        enabled: settings.extension_enabled,
+        connected: last_ms > 0,
+        last_contact_ms: if last_ms > 0 { Some(last_ms) } else { None },
+        browser,
+        legacy_detected: state.legacy_extension_detected.load(Ordering::Acquire),
+        is_portable: portable::is_portable_mode(),
+        portable_connected_opt_in: settings.portable_native_host_connected,
+        native_host: native_host::get_native_host_status(&exe_dir),
+        bridge_running,
+        bridge_port,
+    })
+}
+
+#[tauri::command]
+fn connect_portable_browsers(
+    state: State<'_, AppState>,
+) -> Result<native_host::NativeHostStatus, AppError> {
+    let exe_dir = current_exe_dir()?;
+    let status = native_host::connect_portable_native_host(&exe_dir)?;
+    let _ = state.store.update_settings(SettingsPatch {
+        portable_native_host_connected: Some(true),
+        ..Default::default()
+    })?;
+    Ok(status)
+}
+
+#[tauri::command]
+fn disconnect_portable_browsers(
+    state: State<'_, AppState>,
+) -> Result<native_host::NativeHostStatus, AppError> {
+    let exe_dir = current_exe_dir()?;
+    let _ = native_host::unregister_native_host_if_under(&exe_dir)?;
+    let _ = state.store.update_settings(SettingsPatch {
+        portable_native_host_connected: Some(false),
+        ..Default::default()
+    })?;
+    Ok(native_host::get_native_host_status(&exe_dir))
+}
+
+#[tauri::command]
+fn detect_installed_browsers() -> Vec<native_host::DetectedBrowserInfo> {
+    native_host::detect_installed_browsers()
+}
+
+#[derive(serde::Serialize)]
+struct OpenBrowserExtResult {
+    opened: bool,
+    url: String,
+    browser_name: String,
+}
+
+#[tauri::command]
+fn open_browser_extensions_page(browser_id: String) -> Result<OpenBrowserExtResult, AppError> {
+    let list = native_host::detect_installed_browsers();
+    let target = list
+        .into_iter()
+        .find(|b| b.id.eq_ignore_ascii_case(browser_id.trim()))
+        .ok_or_else(|| AppError::not_found("Selected browser was not found on this PC."))?;
+    let spawned = std::process::Command::new(&target.exe_path)
+        .arg(&target.extensions_url)
+        .spawn()
+        .is_ok();
+    Ok(OpenBrowserExtResult {
+        opened: spawned,
+        url: target.extensions_url,
+        browser_name: target.name,
+    })
 }
 
 #[tauri::command]
@@ -3800,33 +3905,122 @@ impl BridgeHandler for AppBridgeHandler {
         let Ok(settings) = st.store.load_settings() else {
             return Vec::new();
         };
-        let mut out = vec![BridgeFolderItem {
-            id: "default".to_string(),
-            label: Path::new(&settings.default_dir)
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("Default")
-                .to_string(),
-            path: settings.default_dir.clone(),
-            is_default: true,
-        }];
-        for (idx, pf) in settings.pinned_folders.iter().enumerate() {
-            if pf.eq_ignore_ascii_case(&settings.default_dir) {
-                continue;
-            }
-            let lbl = Path::new(pf)
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("Folder")
-                .to_string();
-            out.push(BridgeFolderItem {
-                id: format!("pin_{idx}"),
-                label: lbl,
-                path: pf.clone(),
-                is_default: false,
-            });
+        build_extension_folders(
+            &settings.default_dir,
+            settings.last_extension_dir.as_deref(),
+            &settings.pinned_folders,
+            &settings.recent_folders,
+        )
+        .into_iter()
+        .map(|(pub_item, path)| BridgeFolderItem {
+            id: pub_item.folder_id,
+            label: pub_item.label,
+            path,
+            is_default: pub_item.kind == "default",
+        })
+        .collect()
+    }
+
+    fn on_list_public_folders(&self) -> Vec<PublicFolderItem> {
+        let st = self.app.state::<AppState>();
+        let Ok(settings) = st.store.load_settings() else {
+            return Vec::new();
+        };
+        build_extension_folders(
+            &settings.default_dir,
+            settings.last_extension_dir.as_deref(),
+            &settings.pinned_folders,
+            &settings.recent_folders,
+        )
+        .into_iter()
+        .map(|(pub_item, _)| pub_item)
+        .collect()
+    }
+
+    fn on_register_folder(&self, raw_path: &str) -> Result<PublicFolderItem, AppError> {
+        let st = self.app.state::<AppState>();
+        let valid = validate_dest_dir(raw_path)?;
+        let clean_path = valid.to_string_lossy().to_string();
+        let settings = st.store.load_settings()?;
+        let mut recent = settings.recent_folders;
+        let norm_new = normalize_folder_key(&clean_path);
+        recent.retain(|p| normalize_folder_key(p) != norm_new);
+        recent.insert(0, clean_path.clone());
+        recent.truncate(6);
+        let updated = st.store.update_settings(SettingsPatch {
+            recent_folders: Some(recent),
+            last_extension_dir: Some(clean_path.clone()),
+            ..Default::default()
+        })?;
+        let all = build_extension_folders(
+            &updated.default_dir,
+            updated.last_extension_dir.as_deref(),
+            &updated.pinned_folders,
+            &updated.recent_folders,
+        );
+        if let Some((item, _)) = all
+            .into_iter()
+            .find(|(_, p)| normalize_folder_key(p) == norm_new)
+        {
+            Ok(item)
+        } else {
+            Err(AppError::internal("Failed indexing registered folder."))
         }
-        out
+    }
+
+    fn on_extension_allowed(&self) -> bool {
+        let st = self.app.state::<AppState>();
+        st.store
+            .load_settings()
+            .map(|s| s.extension_enabled)
+            .unwrap_or(true)
+    }
+
+    fn on_app_lang(&self) -> &'static str {
+        let st = self.app.state::<AppState>();
+        match st.store.load_settings().map(|s| s.language) {
+            Ok(Language::En) => "en",
+            _ => "ar",
+        }
+    }
+
+    fn on_extension_contact(&self, browser: Option<&str>) {
+        let st = self.app.state::<AppState>();
+        let prev = st.last_extension_contact_ms.swap(now_ms(), Ordering::AcqRel);
+        let clean_browser = browser.map(str::trim).filter(|s| !s.is_empty());
+        let mut browser_changed = false;
+        if let Some(b) = clean_browser {
+            if let Ok(mut g) = st.last_extension_browser.lock() {
+                if g.as_deref() != Some(b) {
+                    *g = Some(b.to_string());
+                    browser_changed = true;
+                }
+            }
+        }
+        if prev == 0 || browser_changed {
+            let current_browser = st
+                .last_extension_browser
+                .lock()
+                .ok()
+                .and_then(|g| g.clone());
+            let _ = self.app.emit(
+                "rf-extension-connected",
+                serde_json::json!({
+                    "connected": true,
+                    "browser": current_browser,
+                    "contact_ms": now_ms(),
+                }),
+            );
+        }
+    }
+
+    fn on_legacy_extension_detected(&self) {
+        let st = self.app.state::<AppState>();
+        st.legacy_extension_detected.store(true, Ordering::Release);
+        let _ = self.app.emit(
+            "rf-legacy-extension-detected",
+            serde_json::json!({ "update_extension_required": true }),
+        );
     }
 
     fn on_pairing_requested(&self, challenge: PairingChallengeInfo) {
@@ -3839,6 +4033,20 @@ impl BridgeHandler for AppBridgeHandler {
 
     fn on_enqueue(&self, payload: BridgeEnqueuePayload) -> Result<BridgeEnqueueOutcome, AppError> {
         let st = self.app.state::<AppState>();
+        let settings = st.store.load_settings()?;
+        if !settings.extension_enabled {
+            return Err(AppError::new(
+                "extension_disabled",
+                "Browser extension access is turned off in ReelFinch Settings.",
+            ));
+        }
+
+        if let Some(ref b) = payload.browser {
+            self.on_extension_contact(Some(b));
+        } else {
+            self.on_extension_contact(None);
+        }
+
         if let Ok(mut sup) = st.clipboard_suppression.lock() {
             sup.record_extension_url(&payload.url, now_ms());
         }
@@ -3849,6 +4057,8 @@ impl BridgeHandler for AppBridgeHandler {
             .unwrap_or("video")
             .trim()
             .to_ascii_lowercase();
+        let preview_only = payload.open_preview_only.unwrap_or(false)
+            || matches!(mode_low.as_str(), "preview" | "playlist" | "thumbnail");
 
         let norm_res = intake::validate_and_normalize_intake(&intake::IntakeRequest {
             url: payload.url.clone(),
@@ -3871,14 +4081,14 @@ impl BridgeHandler for AppBridgeHandler {
             chapter_index: None,
             subs_mode: None,
             subs_langs: None,
-            dest_dir: payload.dest_dir.clone(),
+            dest_dir: None,
             title: payload.title.clone(),
             source: intake::IntakeSource::ExtensionBridge,
             force_duplicate: false,
-            open_preview_only: matches!(mode_low.as_str(), "preview" | "playlist" | "thumbnail"),
+            open_preview_only: preview_only,
         })?;
 
-        if matches!(mode_low.as_str(), "preview" | "playlist" | "thumbnail") {
+        if preview_only {
             tray::restore_main_window(&self.app);
             st.in_tray.store(false, Ordering::Release);
             st.emit_tray_status(&self.app);
@@ -3902,14 +4112,67 @@ impl BridgeHandler for AppBridgeHandler {
             });
         }
 
+        // Strict folder_id / known-folder resolution: NEVER fall back silently to default on unknown IDs/paths!
+        let known_folders = build_extension_folders(
+            &settings.default_dir,
+            settings.last_extension_dir.as_deref(),
+            &settings.pinned_folders,
+            &settings.recent_folders,
+        );
+        let dest_dir = if let Some(raw_fid) = payload
+            .folder_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let Some((_item, path)) = known_folders
+                .iter()
+                .find(|(item, _)| item.folder_id.eq_ignore_ascii_case(raw_fid))
+            else {
+                return Err(AppError::new(
+                    "unknown_folder_id",
+                    "The selected download folder is not recognized.",
+                ));
+            };
+            path.clone()
+        } else if let Some(raw_path) = payload
+            .dest_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let norm_in = normalize_folder_key(raw_path);
+            let Some((_item, path)) = known_folders
+                .iter()
+                .find(|(_, p)| normalize_folder_key(p) == norm_in)
+            else {
+                return Err(AppError::new(
+                    "unknown_folder_path",
+                    "The requested folder path is not in ReelFinch's allowed folders.",
+                ));
+            };
+            path.clone()
+        } else {
+            settings.default_dir.clone()
+        };
+
+        if !Path::new(&dest_dir).is_dir() {
+            return Err(AppError::new(
+                "folder_unavailable",
+                "The selected download folder is missing or its drive is disconnected.",
+            ));
+        }
+
+        if normalize_folder_key(&dest_dir) != normalize_folder_key(&settings.default_dir) {
+            let _ = st.store.update_settings(SettingsPatch {
+                last_extension_dir: Some(dest_dir.clone()),
+                ..Default::default()
+            });
+        }
+
         let dl_fmt = norm_res.format;
-        let settings = st.store.load_settings()?;
         let mut quick_opts = DownloadOptions::default();
         intake::apply_smart_defaults(&mut quick_opts, &settings, false, false);
-        let dest_dir = payload
-            .dest_dir
-            .filter(|d| !d.trim().is_empty())
-            .unwrap_or(settings.default_dir);
 
         match enqueue_task_internal(
             &self.app,
@@ -5499,6 +5762,9 @@ pub fn run() {
         notification_grouper: Arc::new(Mutex::new(notifications::NotificationGrouper::default())),
         last_tray_refresh_ms: Arc::new(AtomicU64::new(0)),
         last_taskbar_state: Arc::new(Mutex::new(None)),
+        last_extension_contact_ms: Arc::new(AtomicU64::new(0)),
+        last_extension_browser: Arc::new(Mutex::new(None)),
+        legacy_extension_detected: Arc::new(AtomicBool::new(false)),
     };
 
     let startup_args = cli_args;
@@ -5650,7 +5916,31 @@ pub fn run() {
             thread::spawn(move || {
                 let st = handle_bg.state::<AppState>();
 
-                // 1. Start Local HTTP Bridge on 127.0.0.1
+                // 1. Register/auto-repair Native Messaging host for Installed mode,
+                // or refresh path only if user opted in for Portable Lite.
+                if let Some(exe_dir) = std::env::current_exe()
+                    .ok()
+                    .and_then(|p| p.parent().map(Path::to_path_buf))
+                {
+                    if portable::is_portable_mode() {
+                        let opted_in = st
+                            .store
+                            .load_settings()
+                            .map(|s| s.portable_native_host_connected)
+                            .unwrap_or(false);
+                        if let Err(e) =
+                            native_host::refresh_portable_native_host_if_connected(&exe_dir, opted_in)
+                        {
+                            let _ = st.store.append_error_log("native_host", &e.message);
+                        }
+                    } else if let Err(e) =
+                        native_host::ensure_installed_native_host_registered(&exe_dir)
+                    {
+                        let _ = st.store.append_error_log("native_host", &e.message);
+                    }
+                }
+
+                // 2. Start Local HTTP Bridge on 127.0.0.1
                 let bridge_handler = Arc::new(AppBridgeHandler {
                     app: handle_bg.clone(),
                 });
@@ -5887,8 +6177,12 @@ pub fn run() {
             get_bridge_token,
             get_windows_integration_status,
             set_start_with_windows,
-            register_protocols,
-            unregister_protocols,
+            set_extension_enabled,
+            get_extension_connection_status,
+            connect_portable_browsers,
+            disconnect_portable_browsers,
+            detect_installed_browsers,
+            open_browser_extensions_page,
             take_pending_handoffs,
             get_power_countdown,
             cancel_power_countdown,

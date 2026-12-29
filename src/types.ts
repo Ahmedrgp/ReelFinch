@@ -184,6 +184,9 @@ export interface AppSettings {
   pinned_taskbar_task_id?: number | null;
   completed_downloads_count?: number;
   community_prompt_dismissed?: boolean;
+  extension_enabled?: boolean;
+  portable_native_host_connected?: boolean;
+  last_extension_dir?: string | null;
 }
 
 export interface AboutInfo {
@@ -526,6 +529,52 @@ export interface AppUpdateStatus {
 }
 
 // ---------- RF09 Companion Pairing, Clipboard Prompt, Hotkey & Taskbar Types ----------
+
+export interface DetectedBrowserInfo {
+  id: string;
+  name: string;
+  exe_path: string;
+  extensions_url: string;
+}
+
+export interface OpenBrowserExtResult {
+  opened: boolean;
+  url: string;
+  browser_name: string;
+}
+
+export interface NativeHostBrowserReg {
+  browser: string;
+  registered: boolean;
+  target_manifest: string | null;
+  target_exists: boolean;
+  target_is_portable: boolean;
+  points_to_current: boolean;
+}
+
+export interface NativeHostStatus {
+  host_name: string;
+  manifest_path: string;
+  manifest_exists: boolean;
+  host_exe_exists: boolean;
+  connected_to_current: boolean;
+  any_working_other: boolean;
+  other_mode: string | null;
+  browsers: NativeHostBrowserReg[];
+}
+
+export interface ExtensionConnectionStatus {
+  enabled: boolean;
+  connected: boolean;
+  last_contact_ms: number | null;
+  browser: string | null;
+  legacy_detected: boolean;
+  is_portable: boolean;
+  portable_connected_opt_in: boolean;
+  native_host: NativeHostStatus;
+  bridge_running: boolean;
+  bridge_port: number;
+}
 
 export interface PairedClientInfo {
   client_id: string;

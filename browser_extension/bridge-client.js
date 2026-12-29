@@ -1,7 +1,6 @@
-// Clean-room ReelFinch Companion bridge client (pure ES module, zero browser-only globals required).
+// ReelFinch Companion native messaging client (pure ES module, zero secrets, zero loopback HTTP).
 
-export const DEFAULT_BRIDGE_PORT = 48921;
-export const DEFAULT_BRIDGE_HOST = "127.0.0.1";
+export const NATIVE_HOST_NAME = "app.reelfinch.companion";
 const RECENT_DEDUP_WINDOW_MS = 5000;
 
 export function validateTargetUrl(rawUrl) {
@@ -27,254 +26,275 @@ export function validateTargetUrl(rawUrl) {
   return { ok: true, url: parsed.toString() };
 }
 
-export function buildProtocolHandoffUrl({ url, mode = "video", quality = "1080" }) {
-  const checked = validateTargetUrl(url);
-  if (!checked.ok) {
-    throw new Error(checked.error);
+export function isAllowedYouTubeOrigin(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || ""));
+    return (
+      parsed.protocol === "https:" &&
+      (parsed.hostname === "www.youtube.com" || parsed.hostname === "m.youtube.com")
+    );
+  } catch {
+    return false;
   }
-  const params = new URLSearchParams();
-  params.set("url", checked.url);
-  if (mode) params.set("mode", String(mode).trim().toLowerCase());
-  if (quality) params.set("quality", String(quality).trim().toLowerCase());
-  return `reelfinch://open?${params.toString()}`;
 }
 
-export async function requestPairing({
-  host = DEFAULT_BRIDGE_HOST,
-  port = DEFAULT_BRIDGE_PORT,
-  browser = "Browser",
-  fetchImpl = globalThis.fetch,
-} = {}) {
-  const cleanPort = Number(port) || DEFAULT_BRIDGE_PORT;
-  const endpoint = `http://${host}:${cleanPort}/v1/pair/request`;
-  let response;
+export function isAllowedYouTubeVideoUrl(rawUrl) {
   try {
-    response = await fetchImpl(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ browser }),
-    });
-  } catch (err) {
+    const parsed = new URL(String(rawUrl || ""));
+    if (parsed.protocol !== "https:") return false;
+    const host = parsed.hostname.toLowerCase();
+    if (host === "youtu.be") {
+      return /^\/[A-Za-z0-9_-]{6,20}\/?$/.test(parsed.pathname);
+    }
+    if (host !== "www.youtube.com" && host !== "m.youtube.com") {
+      return false;
+    }
+    if (parsed.pathname === "/watch") {
+      const v = parsed.searchParams.get("v") || "";
+      return /^[A-Za-z0-9_-]{6,20}$/.test(v);
+    }
+    if (/^\/shorts\/[A-Za-z0-9_-]{6,20}\/?$/.test(parsed.pathname)) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export function isAllowedMessageSender(sender, expectedExtId, { requireYouTubePage = false } = {}) {
+  if (!sender || typeof sender !== "object") return false;
+  if (!expectedExtId || sender.id !== expectedExtId) return false;
+  if (requireYouTubePage) {
+    const origin = sender.tab?.url || sender.url || "";
+    return isAllowedYouTubeOrigin(origin);
+  }
+  return true;
+}
+
+export function compareSemver(a, b) {
+  const parse = (v) =>
+    String(v || "0.0.0")
+      .split("-")[0]
+      .split(".")
+      .map((n) => Number.parseInt(n, 10) || 0);
+  const pa = parse(a);
+  const pb = parse(b);
+  for (let i = 0; i < 3; i += 1) {
+    if ((pa[i] || 0) > (pb[i] || 0)) return 1;
+    if ((pa[i] || 0) < (pb[i] || 0)) return -1;
+  }
+  return 0;
+}
+
+export function shouldAutoReloadUnpacked({
+  updateUrl,
+  runningVersion,
+  diskVersion,
+  alreadyReloadedVersion,
+}) {
+  if (updateUrl) return false;
+  if (!diskVersion || !runningVersion) return false;
+  if (compareSemver(diskVersion, runningVersion) <= 0) return false;
+  if (alreadyReloadedVersion === diskVersion) return false;
+  return true;
+}
+
+export function classifyNativeError(err, lang = "en") {
+  const raw = err instanceof Error ? err.message : String(err || "");
+  const low = raw.toLowerCase();
+  const ar = lang === "ar";
+  if (low.includes("policy") || low.includes("disabled by") || low.includes("blocked by") || low.includes("prohibited")) {
     return {
-      ok: false,
-      status: "closed",
-      detail: err instanceof Error ? err.message : String(err),
+      code: "policy_blocked",
+      detail: ar
+        ? "منعت سياسة المتصفح الاتصال ببرنامج ReelFinch."
+        : "Browser policy blocked the connection to ReelFinch.",
     };
   }
-  let body = null;
-  try {
-    body = await response.json();
-  } catch {
-    body = null;
-  }
-  if (!response.ok || !body?.ok) {
+  if (
+    low.includes("not found") ||
+    low.includes("specified native messaging host") ||
+    low.includes("access to the specified native")
+  ) {
     return {
-      ok: false,
-      status: response.status === 429 ? "rate_limited" : "error",
-      httpStatus: response.status,
-      detail: body?.message || `Bridge returned HTTP ${response.status}.`,
+      code: "host_missing",
+      detail: ar
+        ? "أداة الاتصال غير مسجلة. افتح إعدادات ReelFinch واضغط ربط المتصفحات."
+        : "Native host is not registered. Open ReelFinch Settings and connect browsers.",
     };
   }
   return {
-    ok: true,
-    status: "pending",
-    challengeId: body.challenge_id,
-    code: body.code,
-    expiresAtMs: body.expires_at_ms,
-    ttlSecs: body.ttl_secs,
+    code: "native_error",
+    detail: raw || (ar ? "تعذر الاتصال ببرنامج ReelFinch." : "Could not connect to ReelFinch."),
   };
 }
 
-export async function completePairing({
-  host = DEFAULT_BRIDGE_HOST,
-  port = DEFAULT_BRIDGE_PORT,
-  challengeId,
-  fetchImpl = globalThis.fetch,
-} = {}) {
-  const cleanPort = Number(port) || DEFAULT_BRIDGE_PORT;
-  const endpoint = `http://${host}:${cleanPort}/v1/pair/complete`;
-  let response;
+export function sanitizePublicFolders(rawList) {
+  if (!Array.isArray(rawList)) return [];
+  return rawList
+    .filter((item) => item && typeof item === "object" && typeof item.folder_id === "string" && typeof item.label === "string")
+    .map((item) => ({
+      folder_id: String(item.folder_id).trim(),
+      label: String(item.label).trim(),
+      kind: typeof item.kind === "string" ? item.kind : "recent",
+    }))
+    .filter((item) => item.folder_id.length > 0 && item.label.length > 0);
+}
+
+export function makeDedupFingerprint({ url, mode = "video", quality = "1080", folderId = "" }) {
+  return `${String(url).trim()}|${String(mode).trim().toLowerCase()}|${String(quality).trim().toLowerCase()}|${String(folderId).trim()}`;
+}
+
+export async function getNativeStatus({ sendNative, browser = "", lang = "en" }) {
   try {
-    response = await fetchImpl(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ challenge_id: challengeId }),
+    const res = await sendNative({
+      action: "status",
+      browser: browser || undefined,
+      lang,
     });
-  } catch (err) {
-    return {
-      ok: false,
-      status: "closed",
-      detail: err instanceof Error ? err.message : String(err),
-    };
-  }
-  let body = null;
-  try {
-    body = await response.json();
-  } catch {
-    body = null;
-  }
-  if (response.status === 202 && body?.status === "pending_approval") {
-    return { ok: true, status: "pending_approval" };
-  }
-  if (response.status === 200 && body?.ok && body?.status === "paired" && body?.token) {
+    if (!res || res.ok !== true) {
+      return {
+        ok: false,
+        status: "error",
+        code: res?.error || "native_error",
+        detail: res?.message || "Could not read ReelFinch status.",
+        folders: [],
+      };
+    }
+    const allowed = res.extension_allowed !== false;
+    const appRunning = Boolean(res.app_running);
     return {
       ok: true,
-      status: "paired",
-      clientId: body.client_id,
-      token: body.token,
+      status: !allowed ? "disabled" : appRunning ? "connected" : "ready",
+      appRunning,
+      extensionAllowed: allowed,
+      appVersion: res.app_version || null,
+      appLang: res.app_lang || null,
+      activeCount: Number(res.active_count) || 0,
+      extensionDiskVersion: res.extension_disk_version || null,
+      folders: sanitizePublicFolders(res.folders),
     };
-  }
-  return {
-    ok: false,
-    status: body?.error || `http_${response.status}`,
-    httpStatus: response.status,
-    detail: body?.message || `Pairing failed (HTTP ${response.status}).`,
-  };
-}
-
-export async function unpairClient({
-  host = DEFAULT_BRIDGE_HOST,
-  port = DEFAULT_BRIDGE_PORT,
-  token = "",
-  fetchImpl = globalThis.fetch,
-} = {}) {
-  if (!token) return { ok: true };
-  const cleanPort = Number(port) || DEFAULT_BRIDGE_PORT;
-  try {
-    await fetchImpl(`http://${host}:${cleanPort}/v1/pair/unpair`, {
-      method: "POST",
-      headers: { "X-REELFINCH-Token": token },
-    });
-  } catch {
-    // Local storage cleanup still succeeds even if app is closed.
-  }
-  return { ok: true };
-}
-
-export async function fetchFolders({
-  host = DEFAULT_BRIDGE_HOST,
-  port = DEFAULT_BRIDGE_PORT,
-  token = "",
-  fetchImpl = globalThis.fetch,
-} = {}) {
-  if (!token) return { ok: false, status: "unpaired", folders: [] };
-  const cleanPort = Number(port) || DEFAULT_BRIDGE_PORT;
-  try {
-    const res = await fetchImpl(`http://${host}:${cleanPort}/v1/folders`, {
-      method: "GET",
-      headers: { "X-REELFINCH-Token": token },
-    });
-    if (res.status === 401) {
-      return { ok: false, status: "unpaired", folders: [] };
-    }
-    if (!res.ok) {
-      return { ok: false, status: "error", folders: [] };
-    }
-    const data = await res.json();
-    if (data?.ok && Array.isArray(data.folders)) {
-      return { ok: true, status: "ok", folders: data.folders };
-    }
-    return { ok: false, status: "error", folders: [] };
-  } catch {
-    return { ok: false, status: "closed", folders: [] };
-  }
-}
-
-export async function pingBridge({
-  host = DEFAULT_BRIDGE_HOST,
-  port = DEFAULT_BRIDGE_PORT,
-  token = "",
-  fetchImpl = globalThis.fetch,
-} = {}) {
-  const cleanPort = Number(port) || DEFAULT_BRIDGE_PORT;
-  const endpoint = `http://${host}:${cleanPort}/v1/ping`;
-  let response;
-  try {
-    response = await fetchImpl(endpoint, {
-      method: "GET",
-      headers: token ? { "X-REELFINCH-Token": token } : {},
-    });
   } catch (err) {
+    const classified = classifyNativeError(err, lang);
     return {
-      status: "closed",
-      reachable: false,
-      detail: err instanceof Error ? err.message : String(err),
+      ok: false,
+      status: classified.code,
+      code: classified.code,
+      detail: classified.detail,
+      folders: [],
     };
   }
+}
 
-  if (response.status === 401) {
-    return {
-      status: "unpaired",
-      reachable: true,
-      httpStatus: 401,
-      code: "unauthorized",
-      detail: "Extension is not paired or access was revoked.",
-    };
-  }
-  if (response.status === 403) {
-    return {
-      status: "bridge_error",
-      reachable: true,
-      httpStatus: 403,
-      code: "forbidden",
-      detail: "Origin rejected by bridge.",
-    };
-  }
-  if (!response.ok) {
-    return {
-      status: "bridge_error",
-      reachable: true,
-      httpStatus: response.status,
-      code: "http_error",
-      detail: `Bridge returned HTTP ${response.status}.`,
-    };
-  }
-
-  let data;
+export async function listFolders({ sendNative, browser = "", lang = "en" }) {
   try {
-    data = await response.json();
-  } catch {
+    const res = await sendNative({
+      action: "folders.list",
+      browser: browser || undefined,
+      lang,
+    });
+    if (!res || res.ok !== true) {
+      return {
+        ok: false,
+        code: res?.error || "native_error",
+        detail: res?.message || "",
+        folders: [],
+      };
+    }
     return {
-      status: "bridge_error",
-      reachable: true,
-      httpStatus: response.status,
-      code: "invalid_json",
-      detail: "Bridge returned malformed JSON.",
+      ok: true,
+      appRunning: Boolean(res.app_running),
+      folders: sanitizePublicFolders(res.folders),
+    };
+  } catch (err) {
+    const classified = classifyNativeError(err, lang);
+    return {
+      ok: false,
+      code: classified.code,
+      detail: classified.detail,
+      folders: [],
     };
   }
+}
 
-  if (data && data.ok === true && data.app === "ReelFinch") {
-    return {
-      status: "connected",
-      reachable: true,
-      info: data,
+export async function pickFolderViaPort({ openPort, browser = "", lang = "en" }) {
+  return new Promise((resolve) => {
+    let settled = false;
+    let port = null;
+    const finish = (val) => {
+      if (settled) return;
+      settled = true;
+      try {
+        port?.disconnect();
+      } catch {
+        // ignore
+      }
+      resolve(val);
     };
-  }
-  return {
-    status: "bridge_error",
-    reachable: true,
-    code: "unexpected_payload",
-    detail: "Unexpected response from local bridge.",
-  };
+    try {
+      port = openPort();
+    } catch (err) {
+      const classified = classifyNativeError(err, lang);
+      finish({ ok: false, code: classified.code, detail: classified.detail });
+      return;
+    }
+
+    port.onMessage.addListener((msg) => {
+      if (!msg || msg.ok !== true) {
+        finish({
+          ok: false,
+          code: msg?.error || "picker_failed",
+          detail: msg?.message || "",
+        });
+        return;
+      }
+      if (msg.cancelled) {
+        finish({ ok: true, cancelled: true });
+        return;
+      }
+      finish({
+        ok: true,
+        cancelled: false,
+        folder: {
+          folder_id: String(msg.folder_id || ""),
+          label: String(msg.label || ""),
+          kind: String(msg.kind || "recent"),
+        },
+      });
+    });
+
+    port.onDisconnect.addListener(() => {
+      const lastErr = globalThis.chrome?.runtime?.lastError?.message || "";
+      const classified = classifyNativeError(lastErr || "Native host disconnected.", lang);
+      finish({ ok: false, code: classified.code, detail: classified.detail });
+    });
+
+    try {
+      port.postMessage({
+        action: "folders.pick",
+        browser: browser || undefined,
+        lang,
+      });
+    } catch (err) {
+      const classified = classifyNativeError(err, lang);
+      finish({ ok: false, code: classified.code, detail: classified.detail });
+    }
+  });
 }
 
-export function makeDedupFingerprint({ url, mode = "video", quality = "1080", destDir = "" }) {
-  return `${String(url).trim()}|${String(mode).trim().toLowerCase()}|${String(quality).trim().toLowerCase()}|${String(destDir).trim()}`;
-}
-
-export async function sendMediaToReelFinch({
+export async function enqueueViaNative({
+  sendNative,
   url,
   mode = "video",
   quality = "1080",
   title = "",
-  destDir = "",
+  folderId = "",
   scope = "",
   requestId = "",
-  host = DEFAULT_BRIDGE_HOST,
-  port = DEFAULT_BRIDGE_PORT,
-  token = "",
-  fetchImpl = globalThis.fetch,
-  openProtocolFn = null,
+  openPreviewOnly = false,
+  browser = "",
+  lang = "en",
   recentMap = null,
   nowMs = Date.now(),
 }) {
@@ -287,80 +307,46 @@ export async function sendMediaToReelFinch({
     };
   }
 
-  const fingerprint = makeDedupFingerprint({ url: checked.url, mode, quality, destDir });
+  const fingerprint = makeDedupFingerprint({ url: checked.url, mode, quality, folderId });
   if (recentMap && typeof recentMap === "object") {
     const prevTs = recentMap[fingerprint];
     if (typeof prevTs === "number" && nowMs - prevTs < RECENT_DEDUP_WINDOW_MS) {
       return {
         outcome: "duplicate_suppressed",
         confirmed: false,
-        detail: "Duplicate click suppressed within 5 seconds.",
+        detail: lang === "ar" ? "تم تجاهل نقرة مكررة خلال 5 ثوان." : "Duplicate click suppressed within 5 seconds.",
       };
     }
     recentMap[fingerprint] = nowMs;
   }
 
-  const cleanPort = Number(port) || DEFAULT_BRIDGE_PORT;
-  const endpoint = `http://${host}:${cleanPort}/v1/enqueue`;
   const reqId = requestId || `ext_${nowMs}_${Math.random().toString(16).slice(2, 10)}`;
-
-  let response;
+  let body;
   try {
-    response = await fetchImpl(endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(token ? { "X-REELFINCH-Token": token } : {}),
-      },
-      body: JSON.stringify({
-        url: checked.url,
-        mode: String(mode).trim().toLowerCase(),
-        quality: String(quality).trim().toLowerCase(),
-        title: title ? String(title).trim() : undefined,
-        dest_dir: destDir ? String(destDir).trim() : undefined,
-        scope: scope ? String(scope).trim().toLowerCase() : undefined,
-        request_id: reqId,
-      }),
+    body = await sendNative({
+      action: "enqueue",
+      url: checked.url,
+      mode: String(mode).trim().toLowerCase(),
+      quality: String(quality).trim().toLowerCase(),
+      title: title ? String(title).trim() : undefined,
+      folder_id: folderId ? String(folderId).trim() : undefined,
+      scope: scope ? String(scope).trim().toLowerCase() : undefined,
+      request_id: reqId,
+      open_preview_only: Boolean(openPreviewOnly),
+      browser: browser || undefined,
+      lang,
     });
   } catch (err) {
-    const protocolUrl = buildProtocolHandoffUrl({ url: checked.url, mode, quality });
-    if (typeof openProtocolFn === "function") {
-      try {
-        await openProtocolFn(protocolUrl);
-      } catch (openErr) {
-        return {
-          outcome: "bridge_error",
-          confirmed: false,
-          detail: openErr instanceof Error ? openErr.message : String(openErr),
-        };
-      }
-    }
+    const classified = classifyNativeError(err, lang);
     return {
-      outcome: "launch_requested",
+      outcome: classified.code,
       confirmed: false,
-      protocolUrl,
-      detail: err instanceof Error ? err.message : "ReelFinch bridge unreachable; protocol launch requested.",
+      errorCode: classified.code,
+      detail: classified.detail,
     };
   }
 
-  let body = null;
-  try {
-    body = await response.json();
-  } catch {
-    body = null;
-  }
-
-  if (response.status === 401) {
-    return {
-      outcome: "unpaired",
-      confirmed: false,
-      httpStatus: 401,
-      errorCode: "unauthorized",
-      detail: body?.message || "Extension is not paired or access was revoked. Open the ReelFinch popup to pair.",
-    };
-  }
-
-  if (response.status === 200 && body && body.ok === true) {
+  if (body && body.ok === true) {
     if (body.status === "duplicate") {
       return {
         outcome: "duplicate",
@@ -384,10 +370,9 @@ export async function sendMediaToReelFinch({
   }
 
   return {
-    outcome: "bridge_error",
+    outcome: body?.error || "native_error",
     confirmed: false,
-    httpStatus: response.status,
-    errorCode: body?.error || `http_${response.status}`,
-    detail: body?.message || `Bridge rejected request with HTTP ${response.status}.`,
+    errorCode: body?.error || "native_error",
+    detail: body?.message || (lang === "ar" ? "تعذر تسليم الرابط إلى ReelFinch." : "Could not deliver link to ReelFinch."),
   };
 }

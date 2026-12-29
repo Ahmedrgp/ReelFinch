@@ -131,41 +131,20 @@ fn rf09_pairing_lifecycle_wrong_origin_single_use_and_instant_revoke() {
     );
     assert_eq!(c_bad, 403);
 
-    // Request pairing from extension origin
+    // Legacy /v1/pair/request returns 410 update_extension_required (zero-token native host replaced pairing).
     let (c1, b1) = raw_http(
         port,
         &format!("POST /v1/pair/request HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: chrome-extension://rf09test\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()),
     );
-    assert_eq!(c1, 200);
-    let v1: serde_json::Value = serde_json::from_str(&b1).unwrap();
-    let cid = v1["challenge_id"].as_str().unwrap();
-    let code = v1["code"].as_str().unwrap();
-    assert_eq!(code.len(), 6);
+    assert_eq!(c1, 410);
+    assert!(b1.contains("update_extension_required"));
 
-    // Cannot complete before approval
-    let comp = format!(r#"{{"challenge_id":"{cid}"}}"#);
-    let comp_req = format!("POST /v1/pair/complete HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: chrome-extension://rf09test\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{comp}", comp.len());
-    let (c2, b2) = raw_http(port, &comp_req);
-    assert_eq!(c2, 202);
-    assert!(!b2.contains("token"));
-
-    // Approve & consume once
-    let approved = srv.approve_challenge(cid).unwrap();
-    let (c3, b3) = raw_http(port, &comp_req);
-    assert_eq!(c3, 200);
-    let tok = serde_json::from_str::<serde_json::Value>(&b3).unwrap()["token"].as_str().unwrap().to_string();
-
-    // Replay blocked (409 Conflict or 404 Not Found after prune)
-    let (c4, _) = raw_http(port, &comp_req);
-    assert!(c4 == 409 || c4 == 404, "expected replay rejection, got {c4}");
-
-    // Revoke immediately blocks token with 401
-    assert!(srv.revoke_client(&approved.client_id));
-    let (c5, _) = raw_http(
+    // Host header DNS-rebinding guard rejects non-loopback hosts.
+    let (c_host, _) = raw_http(
         port,
-        &format!("GET /v1/folders HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: chrome-extension://rf09test\r\nX-REELFINCH-Token: {tok}\r\nConnection: close\r\n\r\n"),
+        "GET /v1/ping HTTP/1.1\r\nHost: evil.example\r\nOrigin: chrome-extension://rf09test\r\nConnection: close\r\n\r\n",
     );
-    assert_eq!(c5, 401);
+    assert_eq!(c_host, 403);
 
     srv.stop();
     let _ = std::fs::remove_dir_all(&tmp);
