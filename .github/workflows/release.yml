@@ -113,6 +113,8 @@ jobs:
             if ($msg -notmatch 'release not found|HTTP 404') {
               throw "Failed checking GitHub Release state for ${tag}: $msg"
             }
+            $global:LASTEXITCODE = 0
+            Write-Output "No existing release found for $tag; safe to proceed."
           }
 
       - name: Verify signing secrets are configured
