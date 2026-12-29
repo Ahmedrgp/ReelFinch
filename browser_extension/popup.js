@@ -62,7 +62,7 @@ const COPY = {
     pairedLabel: "مقترن",
     unpairedLabel: "غير مقترن",
     pendingLabel: "بانتظار الموافقة",
-    ytButtonToggle: "إظهار زر ReelFinch الهادئ على YouTube",
+    ytButtonToggle: "إظهار زر ReelFinch على YouTube",
     statusConnected: "متصل (ReelFinch يعمل الآن)",
     statusUnpaired: "غير مقترن (يتطلب الموافقة)",
     statusClosed: "التطبيق مغلق (تسليم تشغيل)",

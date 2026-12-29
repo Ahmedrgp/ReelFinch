@@ -484,7 +484,7 @@ export interface LocaleStrings {
 
 const AR: LocaleStrings = {
   appName: "ReelFinch",
-  tagline: "أداة تنزيل وسائط هادئة",
+  tagline: "أداة تنزيل وسائط لسطح المكتب",
   navLabel: "التنقل الرئيسي",
   navDownload: "تنزيل",
   navSearch: "بحث",
@@ -916,7 +916,7 @@ const AR: LocaleStrings = {
   rf09WinSectionTitle: "تكامل Windows المتقدم",
   rf09ClipboardToggle: "مراقبة الحافظة لروابط YouTube (اختياري، متوقف افتراضيا)",
   rf09ClipboardHint: "فحص محلي فوري فقط: يتجاهل أي نص غير YouTube دون تخزين أو تسجيل، ولا يجلب بيانات عبر الشبكة قبل النقر.",
-  rf09ClipboardQuiet: "الوضع الهادئ (إيقاف تنبيهات الحافظة مؤقتا)",
+  rf09ClipboardQuiet: "وضع عدم الإزعاج (إيقاف تنبيهات الحافظة مؤقتا)",
   rf09TaskbarOverlayToggle: "شارة النسبة الرقمية على أيقونة شريط المهام",
   rf09TaskbarOverlayHint: "ملاحظة: قد يخفي Windows الشارة الرقمية عند تفعيل الأزرار الصغيرة أو إيقاف الشارات؛ يبقى عنوان النافذة وشريط التقدم متاحين دائما.",
   rf09NotifPrivacyToggle: "وضع الخصوصية في الإشعارات وشريط النظام",
@@ -965,7 +965,7 @@ const AR: LocaleStrings = {
 
 const EN: LocaleStrings = {
   appName: "ReelFinch",
-  tagline: "Calm media utility",
+  tagline: "Desktop media downloader",
   navLabel: "Main navigation",
   navDownload: "Download",
   navSearch: "Search",

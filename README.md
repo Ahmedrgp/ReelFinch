@@ -1,9 +1,9 @@
 <p align="center">
-  <img src="docs/assets/reelfinch-hero-banner.svg" alt="ReelFinch: Calm, fast desktop YouTube and media downloader for Windows" width="100%" />
+  <img src="docs/assets/reelfinch-hero-banner.svg" alt="ReelFinch: Fast, native desktop YouTube and media downloader for Windows" width="100%" />
 </p>
 
 <p align="center">
-  <strong>Calm, fast, local-first desktop YouTube &amp; media downloader for Windows 10/11 x64.</strong><br />
+  <strong>Fast, native, local-first desktop YouTube &amp; media downloader for Windows 10/11 x64.</strong><br />
   Built with Rust, Tauri 2, and React. Every completed download is staged, verified with <code>ffprobe</code>, and committed atomically.
 </p>
 
@@ -24,7 +24,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/preview-en-dark.png" />
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/preview-en-light.png" />
-    <img src="docs/assets/preview-en-dark.png" alt="ReelFinch Download view showing live preview, format selection, and calm dark glass interface" width="92%" />
+    <img src="docs/assets/preview-en-dark.png" alt="ReelFinch Download view showing live preview, format selection, and dark glass interface" width="92%" />
   </picture>
 </p>
 
@@ -51,7 +51,7 @@
 
 ## نظرة سريعة بالعربية
 
-**ReelFinch** أداة سطح مكتب مفتوحة المصدر وسريعة وهادئة لتنزيل الفيديوهات والصوتيات وقوائم التشغيل على نظام **Windows 10/11 x64**، مبنية باستخدام **Rust + Tauri 2 + React** بواجهة عربية كاملة من اليمين إلى اليسار (خط Cairo مدمج) وواجهة إنجليزية كاملة.
+**ReelFinch** أداة سطح مكتب مفتوحة المصدر وسريعة وموثوقة لتنزيل الفيديوهات والصوتيات وقوائم التشغيل على نظام **Windows 10/11 x64**، مبنية باستخدام **Rust + Tauri 2 + React** بواجهة عربية كاملة من اليمين إلى اليسار (خط Cairo مدمج) وواجهة إنجليزية كاملة.
 
 - **دقة وموثوقية:** كل ملف يُنزَّل في مجلد تجهيز مؤقت ويُفحص فعليًا عبر `ffprobe` قبل نقله إلى المكتبة. لا توجد حالات نجاح وهمية.
 - **خصوصية كاملة:** صفر تتبع (Zero Telemetry)، حفظ آمن لبيانات البروكسي ورموز الاقتران عبر Windows DPAPI، وقائمة Jump List ثابتة بلا روابط أو عناوين خاصة.
@@ -130,7 +130,7 @@ Features include one quiet button under YouTube videos (off the player controls,
 ## Community &amp; Support
 
 If ReelFinch helps your daily media workflow:
-- Star this repository to help others discover calm, local-first open-source software.
+- Star this repository to help others discover reliable, local-first open-source software.
 - Join the official community channel on Telegram for announcements, tips, and feedback: **[t.me/ApkBlitz](https://t.me/ApkBlitz)**.
 
 Inside the app, you will also find a quiet **About ReelFinch** card in **Settings** and a single dismissible support banner after your first 5 verified downloads (zero popups, zero tracking).

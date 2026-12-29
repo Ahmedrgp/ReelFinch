@@ -132,7 +132,7 @@ export function FinchSaved({ className, size = 148 }: IllustrationProps) {
       />
       {/* Tray front lip */}
       <path d="M64 110 h116 v22 a8 8 0 0 1 -8 8 h-100 a8 8 0 0 1 -8 -8 z" fill="#2A2A2A" stroke="var(--border-strong)" strokeWidth="1.2" />
-      {/* Calm perched finch */}
+      {/* Perched finch */}
       <polygon points="72,72 44,104 36,98 60,64" fill="#DC5610" />
       <polygon points="60,64 44,104 54,88" fill="#A93605" />
       <path d="M84 82 L82 96 M94 82 L96 96" stroke="#E06218" strokeWidth="2.4" strokeLinecap="round" />
