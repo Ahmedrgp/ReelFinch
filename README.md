@@ -1,9 +1,9 @@
 <p align="center">
-  <img src="docs/assets/reelfinch-hero-banner.svg" alt="ReelFinch: Fast, native desktop YouTube and media downloader for Windows" width="100%" />
+  <img src="docs/assets/reelfinch-hero-banner.svg" alt="ReelFinch: Desktop YouTube and media downloader for Windows 10/11 x64" width="100%" />
 </p>
 
 <p align="center">
-  <strong>Fast, native, local-first desktop YouTube &amp; media downloader for Windows 10/11 x64.</strong><br />
+  <strong>Desktop YouTube &amp; media downloader for Windows 10/11 x64.</strong><br />
   Built with Rust, Tauri 2, and React. Every completed download is staged, verified with <code>ffprobe</code>, and committed atomically.
 </p>
 
@@ -51,11 +51,11 @@
 
 ## نظرة سريعة بالعربية
 
-**ReelFinch** أداة سطح مكتب مفتوحة المصدر وسريعة وموثوقة لتنزيل الفيديوهات والصوتيات وقوائم التشغيل على نظام **Windows 10/11 x64**، مبنية باستخدام **Rust + Tauri 2 + React** بواجهة عربية كاملة من اليمين إلى اليسار (خط Cairo مدمج) وواجهة إنجليزية كاملة.
+**ReelFinch** برنامج سطح مكتب مفتوح المصدر لتنزيل الفيديوهات والصوتيات وقوائم التشغيل على **Windows 10/11 x64**، مبني بـ **Rust + Tauri 2 + React** بواجهة عربية وإنجليزية.
 
-- **دقة وموثوقية:** كل ملف يُنزَّل في مجلد تجهيز مؤقت ويُفحص فعليًا عبر `ffprobe` قبل نقله إلى المكتبة. لا توجد حالات نجاح وهمية.
-- **خصوصية كاملة:** صفر تتبع (Zero Telemetry)، حفظ آمن لبيانات البروكسي ورموز الاقتران عبر Windows DPAPI، وقائمة Jump List ثابتة بلا روابط أو عناوين خاصة.
-- **ميزات احترافية:** معاينة فورية مرتبطة بالرابط، قص زمني مرئي، اختيار فصول غير متتالية، مسارات الصوت والترجمة، مراقبة القنوات دون تنزيل الأرشيف القديم، جدولة ذكية بعد الاستيقاظ، وإضافة متصفح Manifest V3 باقتران صريح من 6 أرقام.
+- **التحقق من الملفات:** يُحفظ كل ملف في مجلد مؤقت ويُفحص عبر `ffprobe` قبل نقله إلى المكتبة، دون حالات نجاح وهمية.
+- **الخصوصية:** بدون تتبع أو حسابات سحابية، مع تشفير إعدادات البروكسي ورموز الاقتران عبر Windows DPAPI، وقائمة Jump List ثابتة بلا روابط خاصة.
+- **أهم الميزات:** معاينة فورية للرابط، قص زمني، اختيار فصول محددة، اختيار مسارات الصوت والترجمة، متابعة القنوات الجديدة دون تنزيل القديم، جدولة التنزيلات، وإضافة متصفح Manifest V3 باقتران من 6 أرقام.
 - **قناة المجتمع الرسمية على تيليجرام:** [t.me/ApkBlitz](https://t.me/ApkBlitz)
 
 </div>
@@ -70,7 +70,7 @@
 | **Visual Trim &amp; Chapters** | Interactive dual-handle timeline trim (`HH:MM:SS`) with duration validation, plus selective non-contiguous chapter downloads as cleanly numbered standalone files. |
 | **Audio, Subtitles &amp; Smart Presets** | Audio track selection, embedded or `.srt` sidecar subtitles, optional SponsorBlock mark/remove, metadata/chapter/thumbnail embedding, and saved Smart Download defaults. |
 | **Search &amp; Baseline Channel Monitoring** | Built-in YouTube video/channel search plus baseline-seeded subscriptions that track only new uploads without downloading historical backlogs; partial enqueue errors are retained honestly. |
-| **Wake-Safe Scheduler &amp; Smart Tray** | One-time/daily/weekly schedules with single-fire sleep/wake catch-up and missed-schedule review after full exit; System Tray tooltip with live speed/ETA, per-job Pause/Resume, and Privacy Mode. |
+| **Wake-Safe Scheduler &amp; System Tray** | One-time/daily/weekly schedules with single-fire sleep/wake catch-up and missed-schedule review after full exit; System Tray tooltip with live speed/ETA, per-job Pause/Resume, and Privacy Mode. |
 | **Unified Intake &amp; Companion Extension** | Single validated Rust intake pipeline for direct URLs, batch files (`.byload`, `.ytdn`, `.txt`), `reelfinch://`/`byload://` protocol URIs, drag-and-drop, and Chromium MV3 extension with canonical media+options deduplication. |
 | **Native Windows Integration** | `ITaskbarList3` progress with pinned-job support, high-contrast numeric overlay badge trial, Explorer restart rebind, grouped completion notifications with Privacy Mode, opt-in Win32 clipboard listener (OFF by default), opt-in global paste hotkey with conflict detection, and static Jump List tasks. |
 | **Crash-Safe Storage &amp; Dual-Channel Updates** | Atomic queue writes with coalesced background saving, `queue.recovery.json` fallback banner with Retry Save, journaled portable self-updates with interrupted-swap recovery, and detached Minisign-verified HTTPS update channels (`installer` and `portable`). |
@@ -108,7 +108,7 @@ To load locally:
 2. Click **Load unpacked** and select the `browser_extension` folder inside your ReelFinch installation or portable directory.
 3. Click **Pair** in the extension popup, confirm the matching 6-digit code in ReelFinch Settings, and click **Approve Pairing**.
 
-Features include one quiet button under YouTube videos (off the player controls, auto-hidden in fullscreen), an on-demand popover for Quality/Audio/Folder, quick Hide/Snooze/Disable controls, toolbar popup fallback, and instant client revocation (`HTTP 401`).
+Features include a single ReelFinch button under YouTube videos (off the player controls, auto-hidden in fullscreen), an on-demand popover for Quality/Audio/Folder, quick Hide/Snooze/Disable controls, toolbar popup fallback, and instant client revocation (`HTTP 401`).
 
 > **Note:** Firefox (WebExtensions MV2/MV3 packaging) is planned separately and is not yet bundled in `v1.0.0`.
 
@@ -119,7 +119,7 @@ Features include one quiet button under YouTube videos (off the player controls,
 - **Cryptographic Release Verification:** Every release candidate generates `SHA256SUMS.txt`, detached `Minisign` `.sig` files, and signed dual-channel manifests (`installer-latest.json.sig`, `portable-latest.json.sig`). Update checks strictly enforce version (rejecting downgrades/replays), architecture (`x86_64`), channel separation, exact byte size, and SHA-256 match.
 - **Production vs Test Isolation:** Test updater override variables are compiled out of default production release binaries (`test-updater-overrides` disabled).
 - **Authenticode Code-Signing Status:** Binaries are currently **`NotSigned`** for Windows Authenticode pending certificate provisioning (free open-source code signing via SignPath.io or an owner-provisioned certificate is tracked for public release). Minisign update verification is independent of Authenticode.
-- **Local-First Privacy:** Zero telemetry, zero analytics beacons, zero cloud accounts. Sensitive proxy settings and paired extension client records are encrypted at rest with Windows DPAPI and redacted from logs, notifications, and Jump Lists.
+- **Privacy:** Zero telemetry, zero analytics beacons, zero cloud accounts. Sensitive proxy settings and paired extension client records are encrypted at rest with Windows DPAPI and redacted from logs, notifications, and Jump Lists.
 - **Build &amp; Audit Docs:**
   - [BUILD_FROM_SOURCE.md](BUILD_FROM_SOURCE.md) for reproducing builds from source or `ReelFinch_1.0.0_source.zip`
   - [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [docs/LICENSE_AND_PACKAGE_AUDIT.md](docs/LICENSE_AND_PACKAGE_AUDIT.md) for exact per-artifact license and dependency details
@@ -129,11 +129,11 @@ Features include one quiet button under YouTube videos (off the player controls,
 
 ## Community &amp; Support
 
-If ReelFinch helps your daily media workflow:
-- Star this repository to help others discover reliable, local-first open-source software.
-- Join the official community channel on Telegram for announcements, tips, and feedback: **[t.me/ApkBlitz](https://t.me/ApkBlitz)**.
+If you find ReelFinch useful:
+- Star this repository on GitHub.
+- Join the Telegram channel for updates and feedback: **[t.me/ApkBlitz](https://t.me/ApkBlitz)**.
 
-Inside the app, you will also find a quiet **About ReelFinch** card in **Settings** and a single dismissible support banner after your first 5 verified downloads (zero popups, zero tracking).
+Settings also includes an **About ReelFinch** section and a one-time dismissible reminder after 5 completed downloads.
 
 ---
 

@@ -28,7 +28,7 @@ const COPY = {
     pairedLabel: "Paired",
     unpairedLabel: "Unpaired",
     pendingLabel: "Waiting",
-    ytButtonToggle: "Show quiet ReelFinch button on YouTube",
+    ytButtonToggle: "Show ReelFinch button on YouTube",
     statusConnected: "Connected (ReelFinch running)",
     statusUnpaired: "Not paired (approval required)",
     statusClosed: "App closed (launch handoff)",
