@@ -8,7 +8,9 @@
     "The queue shows live percent, speed, and time left. Videos you already downloaded show as Skipped instead of an error.",
     "Settings are split into 4 tabs: General, Downloads, System and Browser, and Network and Updates. Switches save right away.",
     "The Windows 11 title bar now matches all 4 themes: dark graphite, true black, ivory, and white.",
-    "The bird icon was redrawn so it stays readable at 16 px in the taskbar, tray, and browser toolbar.",
+    "The bird icon was redrawn with a folded wing so it stays readable at 16 px in the taskbar, tray, and browser toolbar.",
+    "Quality chips on the Download screen show the estimated file size for each option, including combined video and audio size.",
+    "The Download screen hides format, destination, summary, and extra tool controls until you preview a link or paste multiple URLs. Import links file is in Download > Advanced, and .txt files can be dropped onto the window.",
     "Windows setup has a dark window in English and Arabic, with the folder choice on the first screen."
   ],
   "notes_ar": [
@@ -19,7 +21,9 @@
     "يعرض الطابور النسبة والسرعة والوقت المتبقي أثناء التنزيل. والفيديو الذي نزّلته من قبل يظهر أنه تم تخطيه بدل رسالة خطأ.",
     "الإعدادات مقسمة إلى 4 أقسام: عام والمظهر، التنزيل والجودة، النظام والمتصفح، الشبكة والتحديثات. والمفاتيح تُحفظ فورا.",
     "لون شريط العنوان في Windows 11 يطابق الآن المظاهر الأربعة: الرمادي الداكن، والأسود الكامل، والعاجي، والأبيض.",
-    "أعيد رسم أيقونة الطائر لتبقى واضحة بمقاس 16 بكسل في شريط المهام وبجوار الساعة وفي شريط المتصفح.",
+    "أعيد رسم أيقونة الطائر بجناح مطوي لتبقى واضحة بمقاس 16 بكسل في شريط المهام وبجوار الساعة وفي شريط المتصفح.",
+    "تعرض أزرار الجودة في شاشة التنزيل الحجم التقريبي لكل خيار، بما يشمل حجم الفيديو والصوت معا.",
+    "تخفي شاشة التنزيل خيارات الصيغة والمجلد والملخص والأدوات الإضافية حتى تعاين رابطا أو تلصق عدة روابط. ونُقل استيراد ملف الروابط إلى خيارات متقدمة، مع دعم سحب وإفلات ملفات .txt داخل النافذة.",
     "نافذة التثبيت أصبحت داكنة وتدعم العربية والإنجليزية، واختيار المجلد في أول شاشة."
   ]
 }

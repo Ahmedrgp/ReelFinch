@@ -32,7 +32,7 @@ ReelFinch is a free Windows app that downloads videos, audio, playlists, and cha
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-download-en-dark.png" />
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-download-en-light.png" />
-    <img src="docs/assets/hero-download-en-dark.png" alt="ReelFinch download screen with a video preview, the qualities that video has, and the save folder" width="100%" />
+    <img src="docs/assets/hero-download-en-dark.png" alt="ReelFinch download screen with a video preview, quality options with estimated file sizes, and the save folder" width="100%" />
   </picture>
 </p>
 
@@ -97,7 +97,7 @@ Get the files from the [latest release](../../releases/latest).
 
 | Area | Details |
 | --- | --- |
-| **Preview** | A YouTube link shows its title, length, and real quality list in about 4 to 5 seconds on our test connection. Save as MP4 or MP3. |
+| **Preview** | A YouTube link shows its title, length, real quality list, and estimated file sizes in about 4 to 5 seconds on our test connection. Download options stay hidden until a link is previewed. Save as MP4 or MP3. |
 | **Queue** | Files download to a temporary folder, get checked, then move into place. The queue survives a crash or a restart. |
 | **Cut and choose** | Trim by time, pick chapters, choose the audio track, and save subtitles inside the video or as `.srt`. SponsorBlock can mark or remove sponsor segments. |
 | **Channels** | Follow a channel and get only new uploads. The old ones are recorded as already seen, not downloaded. |

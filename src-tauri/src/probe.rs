@@ -624,6 +624,40 @@ fn friendly_lang_label(code: &str, fallback_note: Option<&str>) -> String {
     }
 }
 
+fn estimate_format_size(
+    f: &Value,
+    is_video: bool,
+    duration_secs: Option<f64>,
+    is_live: bool,
+) -> Option<u64> {
+    if let Some(exact) = f.get("filesize").and_then(Value::as_u64).filter(|&s| s > 0) {
+        return Some(exact);
+    }
+    if let Some(approx) = f
+        .get("filesize_approx")
+        .and_then(Value::as_u64)
+        .filter(|&s| s > 0)
+    {
+        return Some(approx);
+    }
+    if is_live {
+        return None;
+    }
+    let dur = duration_secs.filter(|&d| d.is_finite() && d > 0.0)?;
+    let primary_key = if is_video { "vbr" } else { "abr" };
+    let kbps = f
+        .get(primary_key)
+        .and_then(Value::as_f64)
+        .filter(|&b| b.is_finite() && b > 0.0)
+        .or_else(|| {
+            f.get("tbr")
+                .and_then(Value::as_f64)
+                .filter(|&b| b.is_finite() && b > 0.0)
+        })?;
+    let estimated = (kbps * 1000.0 / 8.0 * dur) as u64;
+    if estimated > 0 { Some(estimated) } else { None }
+}
+
 pub fn build_preview_from_json(
     request_id: u64,
     url: &str,
@@ -684,7 +718,7 @@ pub fn build_preview_from_json(
             .map(str::to_string)
     };
 
-    let mut heights: BTreeMap<u32, MediaQualityOption> = BTreeMap::new();
+    let mut heights: BTreeMap<u32, (MediaQualityOption, bool)> = BTreeMap::new();
     let mut audio_tracks: Vec<AudioTrackOption> = Vec::new();
     let mut seen_audio_keys: HashSet<String> = HashSet::new();
     let mut audio_size: Option<u64> = None;
@@ -694,34 +728,37 @@ pub fn build_preview_from_json(
             let vcodec = f.get("vcodec").and_then(Value::as_str).unwrap_or("none");
             let acodec_raw = f.get("acodec").and_then(Value::as_str);
             let acodec = acodec_raw.unwrap_or("none");
-            let size = f
-                .get("filesize")
-                .and_then(Value::as_u64)
-                .or_else(|| f.get("filesize_approx").and_then(Value::as_u64));
+            let has_audio = acodec != "none";
+            let is_video = vcodec != "none";
+            let size = estimate_format_size(f, is_video, duration_secs, is_live);
             let ext = f
                 .get("ext")
                 .and_then(Value::as_str)
                 .unwrap_or("mp4")
                 .to_string();
 
-            if vcodec != "none" {
+            if is_video {
                 if let Some(h) = f.get("height").and_then(Value::as_u64).filter(|&x| x >= 144) {
                     let h32 = h as u32;
                     heights
                         .entry(h32)
-                        .and_modify(|existing| {
+                        .and_modify(|(existing, existing_has_audio)| {
                             if size.unwrap_or(0) > existing.filesize_approx.unwrap_or(0) {
                                 existing.filesize_approx = size;
+                                *existing_has_audio = has_audio;
                             }
                         })
-                        .or_insert(MediaQualityOption {
-                            id: h32.to_string(),
-                            label: format!("{h32}p"),
-                            height: Some(h32),
-                            ext,
-                            filesize_approx: size,
-                            is_audio_only: false,
-                        });
+                        .or_insert((
+                            MediaQualityOption {
+                                id: h32.to_string(),
+                                label: format!("{h32}p"),
+                                height: Some(h32),
+                                ext,
+                                filesize_approx: size,
+                                is_audio_only: false,
+                            },
+                            has_audio,
+                        ));
                 }
             } else {
                 // Recognize audio tracks even when HLS omits explicit acodec (e.g. aud-Arabic)
@@ -781,20 +818,21 @@ pub fn build_preview_from_json(
                 .and_then(Value::as_str)
                 .unwrap_or("mp4")
                 .to_string();
-            let size = json
-                .get("filesize")
-                .and_then(Value::as_u64)
-                .or_else(|| json.get("filesize_approx").and_then(Value::as_u64));
+            let size = estimate_format_size(json, true, duration_secs, is_live);
+            let has_audio = json.get("acodec").and_then(Value::as_str).unwrap_or("none") != "none";
             heights.insert(
                 h32,
-                MediaQualityOption {
-                    id: h32.to_string(),
-                    label: format!("{h32}p"),
-                    height: Some(h32),
-                    ext,
-                    filesize_approx: size,
-                    is_audio_only: false,
-                },
+                (
+                    MediaQualityOption {
+                        id: h32.to_string(),
+                        label: format!("{h32}p"),
+                        height: Some(h32),
+                        ext,
+                        filesize_approx: size,
+                        is_audio_only: false,
+                    },
+                    has_audio,
+                ),
             );
         }
     }
@@ -807,13 +845,34 @@ pub fn build_preview_from_json(
             _ => no_video(json),
         };
 
-    let mut available_qualities: Vec<MediaQualityOption> = heights.into_values().rev().collect();
+    let mut available_qualities: Vec<MediaQualityOption> = heights
+        .into_values()
+        .rev()
+        .map(|(mut opt, has_audio)| {
+            if !has_audio {
+                opt.filesize_approx = opt
+                    .filesize_approx
+                    .map(|vs| vs.saturating_add(audio_size.unwrap_or(0)));
+            }
+            opt
+        })
+        .collect();
+    let mp3_size = audio_size.or_else(|| {
+        if is_live {
+            None
+        } else {
+            duration_secs
+                .filter(|&d| d.is_finite() && d > 0.0)
+                .map(|d| (192_000.0 / 8.0 * d) as u64)
+                .filter(|&s| s > 0)
+        }
+    });
     available_qualities.push(MediaQualityOption {
         id: "mp3".to_string(),
         label: "MP3".to_string(),
         height: None,
         ext: "mp3".to_string(),
-        filesize_approx: audio_size,
+        filesize_approx: mp3_size,
         is_audio_only: true,
     });
 
@@ -1057,5 +1116,70 @@ mod tests {
         assert_eq!(info.entries.len(), 2);
         assert_eq!(info.entries[0].index, 1);
         assert_eq!(info.entries[1].url, "http://127.0.0.1/two.mp4");
+    }
+
+    #[test]
+    fn rf24_combines_split_stream_sizes_and_keeps_muxed_size() {
+        let sample = json!({
+            "title": "Split Streams",
+            "duration": 100.0,
+            "formats": [
+                { "format_id": "v1080", "vcodec": "vp9", "acodec": "none", "height": 1080, "ext": "webm", "filesize": 50_000_000 },
+                { "format_id": "v720_mux", "vcodec": "avc1", "acodec": "mp4a", "height": 720, "ext": "mp4", "filesize": 30_000_000 },
+                { "format_id": "a_m4a", "vcodec": "none", "acodec": "mp4a", "ext": "m4a", "filesize": 4_000_000 }
+            ]
+        });
+        let p = build_preview_from_json(1, "http://127.0.0.1/v", &sample, &ProbePrefs::default(), false);
+        let q1080 = p.available_qualities.iter().find(|q| q.id == "1080").unwrap();
+        let q720 = p.available_qualities.iter().find(|q| q.id == "720").unwrap();
+        let qmp3 = p.available_qualities.iter().find(|q| q.id == "mp3").unwrap();
+        assert_eq!(q1080.filesize_approx, Some(54_000_000));
+        assert_eq!(q720.filesize_approx, Some(30_000_000));
+        assert_eq!(qmp3.filesize_approx, Some(4_000_000));
+    }
+
+    #[test]
+    fn rf24_estimates_size_from_bitrate_and_mp3_duration() {
+        let sample = json!({
+            "title": "Bitrate Only",
+            "duration": 60.0,
+            "formats": [
+                { "format_id": "v1080", "vcodec": "avc1", "acodec": "none", "height": 1080, "ext": "mp4", "vbr": 2000.0 },
+                { "format_id": "v480", "vcodec": "avc1", "acodec": "mp4a", "height": 480, "ext": "mp4", "tbr": 1000.0 },
+                { "format_id": "a1", "vcodec": "none", "acodec": "opus", "ext": "webm", "abr": 128.0 }
+            ]
+        });
+        let p = build_preview_from_json(1, "http://127.0.0.1/b", &sample, &ProbePrefs::default(), false);
+        let q1080 = p.available_qualities.iter().find(|q| q.id == "1080").unwrap();
+        let q480 = p.available_qualities.iter().find(|q| q.id == "480").unwrap();
+        let qmp3 = p.available_qualities.iter().find(|q| q.id == "mp3").unwrap();
+        assert_eq!(q1080.filesize_approx, Some(15_960_000));
+        assert_eq!(q480.filesize_approx, Some(7_500_000));
+        assert_eq!(qmp3.filesize_approx, Some(960_000));
+
+        // No audio format at all -> MP3 falls back to 192 kbps * duration
+        let no_audio = json!({
+            "title": "No Audio Entry",
+            "duration": 100.0,
+            "formats": [
+                { "format_id": "v720", "vcodec": "avc1", "acodec": "none", "height": 720, "ext": "mp4", "filesize": 10_000_000 }
+            ]
+        });
+        let p2 = build_preview_from_json(2, "http://127.0.0.1/n", &no_audio, &ProbePrefs::default(), false);
+        let mp3_2 = p2.available_qualities.iter().find(|q| q.id == "mp3").unwrap();
+        assert_eq!(mp3_2.filesize_approx, Some(2_400_000));
+
+        // Live stream with no sizes or duration -> None (never fabricate)
+        let live = json!({
+            "title": "Live Stream",
+            "is_live": true,
+            "duration": 120.0,
+            "formats": [
+                { "format_id": "v720", "vcodec": "avc1", "acodec": "none", "height": 720, "ext": "mp4", "tbr": 2500.0 }
+            ]
+        });
+        let p3 = build_preview_from_json(3, "http://127.0.0.1/live", &live, &ProbePrefs::default(), false);
+        assert_eq!(p3.available_qualities.iter().find(|q| q.id == "720").unwrap().filesize_approx, None);
+        assert_eq!(p3.available_qualities.iter().find(|q| q.id == "mp3").unwrap().filesize_approx, None);
     }
 }

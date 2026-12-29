@@ -49,6 +49,29 @@ fn rf16_ico_has_exact_11_frames_and_sources_exist() {
     let small_svg = std::fs::read_to_string(root.join("design").join("finch-mark-small.svg")).expect("small svg");
     assert!(large_svg.contains("#151515"), "large SVG must keep black play triangle");
     assert!(!small_svg.contains("#151515"), "small SVG must omit black play triangle");
+    for wing_color in ["#9E2F04", "#FFB26B", "#FFE1C2"] {
+        assert!(
+            small_svg.contains(wing_color),
+            "small SVG must include origami wing facet {wing_color}"
+        );
+    }
+
+    for ext_file in ["browser_extension/youtube-content.js", "browser_extension/popup.html"] {
+        let txt = std::fs::read_to_string(root.join(ext_file)).expect("extension file");
+        let svg_start = txt.find("viewBox=\"0 0 100 100\"").expect("finch svg start");
+        let svg_end = txt[svg_start..].find("</svg>").expect("finch svg end") + svg_start;
+        let svg_slice = &txt[svg_start..svg_end];
+        assert!(
+            !svg_slice.contains("fill=\"#151515\""),
+            "{ext_file} finch SVG must omit black play triangle"
+        );
+        for wing_color in ["#9E2F04", "#FFB26B", "#FFE1C2"] {
+            assert!(
+                svg_slice.contains(wing_color),
+                "{ext_file} finch SVG must match winged small finch facet {wing_color}"
+            );
+        }
+    }
 
     let ico = std::fs::read(root.join("src-tauri").join("icons").join("icon.ico")).expect("icon.ico");
     let sizes = parse_ico_sizes(&ico);

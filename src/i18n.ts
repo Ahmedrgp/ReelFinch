@@ -23,6 +23,8 @@ export interface LocaleStrings {
   urlPlaceholder: string;
   btnInspect: string;
   btnImportBatch: string;
+  btnImportBatchTxt: string;
+  idleDropHintPrefix: string;
   btnOpenPlaylistPicker: string;
   batchDetectedLabel: string;
   previewLoading: string;
@@ -550,6 +552,8 @@ const AR: LocaleStrings = {
   urlPlaceholder: "https://example.com/watch?v=... أو رابط مباشر",
   btnInspect: "معاينة",
   btnImportBatch: "استيراد ملف روابط",
+  btnImportBatchTxt: "استيراد ملف روابط (.txt)",
+  idleDropHintPrefix: "أو أسقط ملف .txt هنا، أو",
   btnOpenPlaylistPicker: "اختيار عناصر القائمة",
   batchDetectedLabel: "تم اكتشاف دفعة من الروابط",
   previewLoading: "جاري قراءة تفاصيل الرابط",
@@ -1076,6 +1080,8 @@ const EN: LocaleStrings = {
   urlPlaceholder: "https://example.com/watch?v=... or direct media link",
   btnInspect: "Preview",
   btnImportBatch: "Import links file",
+  btnImportBatchTxt: "Import links file (.txt)",
+  idleDropHintPrefix: "Or drop a .txt file here, or",
   btnOpenPlaylistPicker: "Select playlist items",
   batchDetectedLabel: "Batch URLs detected",
   previewLoading: "Inspecting link metadata",

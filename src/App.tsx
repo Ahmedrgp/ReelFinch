@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   FinchMark,
   IconAlert,
@@ -17,7 +18,6 @@ import {
   IconClose,
   IconDownload,
   IconExternal,
-  IconFileImport,
   IconFolder,
   IconGlobe,
   IconInfo,
@@ -121,6 +121,14 @@ function formatBytes(bytes: number | null, fallback: string): string {
   if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
   if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(2)} MB`;
   if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${Math.round(bytes)} B`;
+}
+
+function formatCompactBytes(bytes: number | null): string | null {
+  if (bytes === null || !Number.isFinite(bytes) || bytes <= 0) return null;
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
+  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
   return `${Math.round(bytes)} B`;
 }
 
@@ -658,6 +666,26 @@ export default function App() {
   }, [applySettings, pushToast, refreshLibrary, refreshExtensionStatus]);
 
   useEffect(() => {
+    const applyDroppedUrls = (urls: string[]) => {
+      if (urls.length === 0) return;
+      probeGenRef.current += 1;
+      probeBoundUrlRef.current = urls.length === 1 ? normalizePreviewUrl(urls[0]) : "";
+      void invoke("cancel_media_probe").catch(() => {});
+      setPreview(null);
+      setPreviewBoundUrl("");
+      setProbeError(null);
+      setProbing(false);
+      setSelectedChapterIds([]);
+      setTrimStartText("");
+      setTrimEndText("");
+      setAudioFormatId("");
+      setPlaylistScope("single");
+      setUrlInput(urls.join("\n"));
+      setView("download");
+    };
+
+    const isBatchFileName = (name: string) => /\.(txt|byload|ytdn)$/i.test(name.trim());
+
     const onDragOver = (e: DragEvent) => {
       e.preventDefault();
       setIsDragOver(true);
@@ -670,26 +698,34 @@ export default function App() {
       setIsDragOver(false);
       const dt = e.dataTransfer;
       if (!dt) return;
+      if (dt.files && dt.files.length > 0) {
+        const batchFile = Array.from(dt.files).find((f) => isBatchFileName(f.name));
+        if (batchFile) {
+          void batchFile
+            .text()
+            .then((txt) => {
+              const urls = txt
+                .split(/\r?\n/)
+                .map((l) => l.trim())
+                .filter((l) => l && !l.startsWith("#") && !l.startsWith(";") && !l.startsWith("//") && /^https?:\/\//i.test(l));
+              if (urls.length > 0) {
+                applyDroppedUrls(urls);
+                pushToast("ok", `${LOCALES[document.documentElement.lang === "en" ? "en" : "ar"].batchImportedToast} (${urls.length})`);
+              } else {
+                pushToast("err", LOCALES[document.documentElement.lang === "en" ? "en" : "ar"].previewErrorTitle);
+              }
+            })
+            .catch((err) => pushToast("err", extractError(err)));
+          return;
+        }
+      }
       const uriText = dt.getData("text/uri-list") || dt.getData("text/plain") || "";
       const cleanUrl = uriText
         .split(/\r?\n/)
         .map((l) => l.trim())
         .find((l) => l.startsWith("http://") || l.startsWith("https://"));
       if (cleanUrl) {
-        probeGenRef.current += 1;
-        probeBoundUrlRef.current = normalizePreviewUrl(cleanUrl);
-        void invoke("cancel_media_probe").catch(() => {});
-        setPreview(null);
-        setPreviewBoundUrl("");
-        setProbeError(null);
-        setProbing(false);
-        setSelectedChapterIds([]);
-        setTrimStartText("");
-        setTrimEndText("");
-        setAudioFormatId("");
-        setPlaylistScope("single");
-        setUrlInput(cleanUrl);
-        setView("download");
+        applyDroppedUrls([cleanUrl]);
         void invoke<IntakeReceipt>("submit_intake", {
           req: { url: cleanUrl, source: "drag_drop", open_preview_only: true },
         }).catch(() => {});
@@ -698,12 +734,44 @@ export default function App() {
     window.addEventListener("dragover", onDragOver);
     window.addEventListener("dragleave", onDragLeave);
     window.addEventListener("drop", onDrop);
+
+    let unlistenNativeDrop: (() => void) | null = null;
+    try {
+      void getCurrentWindow()
+        .onDragDropEvent((ev) => {
+          const payload = ev.payload;
+          if (payload.type === "enter" || payload.type === "over") {
+            setIsDragOver(true);
+          } else if (payload.type === "leave") {
+            setIsDragOver(false);
+          } else if (payload.type === "drop") {
+            setIsDragOver(false);
+            const batchPath = payload.paths.find((p) => isBatchFileName(p));
+            if (batchPath) {
+              void invoke<string[]>("import_dropped_batch_file", { path: batchPath })
+                .then((urls) => {
+                  applyDroppedUrls(urls);
+                  pushToast("ok", `${LOCALES[document.documentElement.lang === "en" ? "en" : "ar"].batchImportedToast} (${urls.length})`);
+                })
+                .catch((err) => pushToast("err", extractError(err)));
+            }
+          }
+        })
+        .then((fn) => {
+          unlistenNativeDrop = fn;
+        })
+        .catch(() => {});
+    } catch {
+      // Non-Tauri browser preview ignores native drag-drop registration.
+    }
+
     return () => {
       window.removeEventListener("dragover", onDragOver);
       window.removeEventListener("dragleave", onDragLeave);
       window.removeEventListener("drop", onDrop);
+      if (unlistenNativeDrop) unlistenNativeDrop();
     };
-  }, []);
+  }, [pushToast]);
 
   useEffect(() => {
     if (view === "library") {
@@ -1036,6 +1104,7 @@ export default function App() {
     preview && normalizedActiveUrl && previewBoundUrl === normalizedActiveUrl
   );
   const activePreview = previewMatchesCurrent ? preview : null;
+  const showDownloadControls = Boolean(activePreview || isBatchInput || probeError);
   const audioOnlyPreview = Boolean(activePreview?.is_audio_only);
   const format: DownloadFormat = audioOnlyPreview ? "mp3" : wantedFormat;
   const selectedQuality = activePreview ? pickQuality(activePreview, wantedQuality) : wantedQuality;
@@ -1857,15 +1926,6 @@ export default function App() {
                       <span>{s.btnInspect}</span>
                     </button>
                   )}
-                  <button
-                    type="button"
-                    id="btn-import-batch"
-                    className="btn"
-                    onClick={() => void handleImportBatchFile()}
-                  >
-                    <IconFileImport />
-                    <span>{s.btnImportBatch}</span>
-                  </button>
                 </div>
                 {isBatchInput && (
                   <div className="notice notice-compact" id="batch-detected">
@@ -2000,13 +2060,14 @@ export default function App() {
                     <div className="qual-chips" role="group" aria-label={s.previewQualitiesLabel}>
                       {activePreview.available_qualities.map((q) => {
                         const isSelected = (q.is_audio_only && format === "mp3") || (!q.is_audio_only && format === "mp4" && selectedQuality === q.id);
+                        const sizeText = formatCompactBytes(q.filesize_approx);
                         return (
                           <button
                             key={q.id}
                             type="button"
                             data-quality={q.id}
                             aria-pressed={isSelected}
-                            className={`chip-btn ${isSelected ? "active" : ""}`}
+                            className={`chip-btn qual-chip ${isSelected ? "active" : ""}`}
                             onClick={() => {
                               if (q.is_audio_only) {
                                 setWantedFormat("mp3");
@@ -2018,6 +2079,12 @@ export default function App() {
                           >
                             {q.is_audio_only ? <IconAudio /> : <IconVideo />}
                             <span className="num">{q.label}</span>
+                            {sizeText && (
+                              <>
+                                <span className="chip-sep" aria-hidden="true">{"·"}</span>
+                                <bdi dir="ltr" className="chip-size num">{sizeText}</bdi>
+                              </>
+                            )}
                           </button>
                         );
                       })}
@@ -2025,186 +2092,205 @@ export default function App() {
                   </div>
                 </div>
               ) : (
-                <div className="card-subtle" style={{ display: "flex", alignItems: "center", gap: 16 }}>
+                <div className="card-subtle" id="download-idle-card" style={{ display: "flex", alignItems: "center", gap: 16 }}>
                   <FinchIdle size={116} />
                   <div className="stack-sm">
                     <strong style={{ fontSize: 14 }}>{s.previewPlaceholderTitle}</strong>
                     <span style={{ fontSize: 13, color: "var(--text-secondary)" }}>{s.downloadLead}</span>
+                    {!isBatchInput && (
+                      <div className="idle-hint-line" style={{ fontSize: 12.5, color: "var(--text-secondary)" }}>
+                        <span>{s.idleDropHintPrefix}</span>
+                        <button
+                          type="button"
+                          id="btn-idle-import-batch"
+                          className="btn-inline-link"
+                          onClick={() => void handleImportBatchFile()}
+                        >
+                          {s.btnImportBatch}
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
 
-              {/* Format & Destination */}
-              <div className="format-dest-grid">
-                <div className="field">
-                  <label htmlFor="format-select">{s.summaryEffectiveFormat}</label>
-                  <select
-                    id="format-select"
-                    value={format}
-                    onChange={(e) => setWantedFormat(e.target.value as DownloadFormat)}
-                  >
-                    {!audioOnlyPreview && <option value="mp4">{s.formatMp4}</option>}
-                    <option value="mp3">{s.formatMp3}</option>
-                  </select>
-                </div>
-                <div className="field">
-                  <label htmlFor="dest-input">{s.destLabel}</label>
-                  <div className="input-row input-row-nowrap">
-                    <input
-                      id="dest-input"
-                      type="text"
-                      className="mono"
-                      value={destDir}
-                      onChange={(e) => setDestDir(e.target.value)}
-                      placeholder={s.destPlaceholder}
-                    />
-                    <button type="button" id="btn-browse" className="btn" onClick={() => void handleBrowseDest()}>
-                      <IconFolder />
-                      <span>{s.btnBrowse}</span>
-                    </button>
+              {/* Progressive disclosure: keep default options hidden until preview, batch URLs, or probe error */}
+              {showDownloadControls && (
+                <div className="download-controls-reveal stack" id="download-controls">
+                  {/* Format & Destination */}
+                  <div className="format-dest-grid">
+                    <div className="field">
+                      <label htmlFor="format-select">{s.summaryEffectiveFormat}</label>
+                      <select
+                        id="format-select"
+                        value={format}
+                        onChange={(e) => setWantedFormat(e.target.value as DownloadFormat)}
+                      >
+                        {!audioOnlyPreview && <option value="mp4">{s.formatMp4}</option>}
+                        <option value="mp3">{s.formatMp3}</option>
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label htmlFor="dest-input">{s.destLabel}</label>
+                      <div className="input-row input-row-nowrap">
+                        <input
+                          id="dest-input"
+                          type="text"
+                          className="mono"
+                          value={destDir}
+                          onChange={(e) => setDestDir(e.target.value)}
+                          placeholder={s.destPlaceholder}
+                        />
+                        <button type="button" id="btn-browse" className="btn" onClick={() => void handleBrowseDest()}>
+                          <IconFolder />
+                          <span>{s.btnBrowse}</span>
+                        </button>
+                        <button
+                          type="button"
+                          id="btn-pin-folder"
+                          className="btn btn-icon"
+                          aria-label={isCurrentPinned ? s.btnUnpinFolder : s.btnPinFolder}
+                          aria-pressed={isCurrentPinned}
+                          onClick={() => void handleTogglePin()}
+                        >
+                          <IconPin filled={isCurrentPinned} />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {(pinnedList.length > 0 || recentList.length > 0) && (
+                    <div className="stack-sm">
+                      <span style={{ fontSize: 12, color: "var(--text-secondary)", fontWeight: 600 }}>
+                        {s.quickFoldersLabel}
+                      </span>
+                      <div className="folder-chips">
+                        {pinnedList.map((fp) => (
+                          <button
+                            key={`pin-${fp}`}
+                            type="button"
+                            className={`chip-btn ${destDir.toLowerCase() === fp.toLowerCase() ? "active" : ""}`}
+                            onClick={() => setDestDir(fp)}
+                          >
+                            <IconPin filled size={13} />
+                            <span>{folderBaseName(fp)}</span>
+                          </button>
+                        ))}
+                        {recentList.map((fp) => (
+                          <button
+                            key={`rec-${fp}`}
+                            type="button"
+                            className={`chip-btn ${destDir.toLowerCase() === fp.toLowerCase() ? "active" : ""}`}
+                            onClick={() => setDestDir(fp)}
+                          >
+                            <IconFolder size={13} />
+                            <span>{folderBaseName(fp)}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Pre-Download Result Summary */}
+                  <div className="pre-summary" id="pre-download-summary" aria-label={s.summaryBarTitle}>
+                    <div className="pre-summary-item">
+                      <span className="pre-summary-label">{s.summaryEffectiveFormat}</span>
+                      <span className="pre-summary-value">{effectiveFormatLabel}</span>
+                    </div>
+                    <div className="pre-summary-item">
+                      <span className="pre-summary-label">{s.summaryAudioSubs}</span>
+                      <span className="pre-summary-value" id="pre-summary-audio-subs">
+                        <bdi dir={audioSubsSummary.audioIsTrack ? "ltr" : "auto"}>{audioSubsSummary.audioText}</bdi>
+                        {" · "}
+                        <bdi>{audioSubsSummary.subsModeLabel}</bdi>
+                        {audioSubsSummary.subsCodes && (
+                          <>
+                            {" "}
+                            <bdi dir="ltr">({audioSubsSummary.subsCodes})</bdi>
+                          </>
+                        )}
+                      </span>
+                    </div>
+                    <div className="pre-summary-item">
+                      <span className="pre-summary-label">{s.summaryDestination}</span>
+                      <span className="pre-summary-value mono selectable">{destDir || s.destPlaceholder}</span>
+                    </div>
+                  </div>
+
+                  {/* Single Von Restorff focal tangerine CTA (demoted when chapter batch CTA takes focus) */}
+                  <div className="actions-row" style={{ justifyContent: "flex-end" }}>
                     <button
                       type="button"
-                      id="btn-pin-folder"
-                      className="btn btn-icon"
-                      aria-label={isCurrentPinned ? s.btnUnpinFolder : s.btnPinFolder}
-                      aria-pressed={isCurrentPinned}
-                      onClick={() => void handleTogglePin()}
+                      id="btn-start"
+                      className={`btn ${toolTab === "chapters" && selectedChapterIds.length > 0 ? "" : "btn-cta"}`}
+                      disabled={busyEnqueue || parsedUrls.length === 0 || !destDir.trim()}
+                      onClick={() => void handleEnqueue(false)}
                     >
-                      <IconPin filled={isCurrentPinned} />
+                      <IconDownload />
+                      <span>{s.btnStartDownload}</span>
                     </button>
                   </div>
-                </div>
-              </div>
 
-              {(pinnedList.length > 0 || recentList.length > 0) && (
-                <div className="stack-sm">
-                  <span style={{ fontSize: 12, color: "var(--text-secondary)", fontWeight: 600 }}>
-                    {s.quickFoldersLabel}
-                  </span>
-                  <div className="folder-chips">
-                    {pinnedList.map((fp) => (
-                      <button
-                        key={`pin-${fp}`}
-                        type="button"
-                        className={`chip-btn ${destDir.toLowerCase() === fp.toLowerCase() ? "active" : ""}`}
-                        onClick={() => setDestDir(fp)}
-                      >
-                        <IconPin filled size={13} />
-                        <span>{folderBaseName(fp)}</span>
-                      </button>
-                    ))}
-                    {recentList.map((fp) => (
-                      <button
-                        key={`rec-${fp}`}
-                        type="button"
-                        className={`chip-btn ${destDir.toLowerCase() === fp.toLowerCase() ? "active" : ""}`}
-                        onClick={() => setDestDir(fp)}
-                      >
-                        <IconFolder size={13} />
-                        <span>{folderBaseName(fp)}</span>
-                      </button>
-                    ))}
-                  </div>
+                  {/* RF04 Contextual Media Tools (Trim, Chapters, Audio/Subs, Advanced + SponsorBlock + Metadata) */}
+                  <MediaTools
+                    s={s}
+                    preview={activePreview}
+                    activeTab={toolTab}
+                    onTabChange={setToolTab}
+                    trimEnabled={Boolean(trimStartText.trim() && trimEndText.trim())}
+                    trimStartText={trimStartText}
+                    trimEndText={trimEndText}
+                    onTrimStartChange={setTrimStartText}
+                    onTrimEndChange={setTrimEndText}
+                    onClearTrim={() => {
+                      setTrimStartText("");
+                      setTrimEndText("");
+                    }}
+                    selectedChapterIds={selectedChapterIds}
+                    onToggleChapter={(idx) =>
+                      setSelectedChapterIds((prev) =>
+                        prev.includes(idx) ? prev.filter((x) => x !== idx) : [...prev, idx].sort((a, b) => a - b)
+                      )
+                    }
+                    onSelectAllChapters={() =>
+                      setSelectedChapterIds((activePreview?.chapters ?? []).map((c) => c.index))
+                    }
+                    onClearChapters={() => setSelectedChapterIds([])}
+                    onEnqueueChapters={(chList) => void handleEnqueueChapters(chList)}
+                    audioFormatId={audioFormatId}
+                    onAudioFormatIdChange={setAudioFormatId}
+                    subsMode={subsMode}
+                    onSubsModeChange={setSubsMode}
+                    subsLangsText={subsLangsText}
+                    onSubsLangsTextChange={setSubsLangsText}
+                    subsAuto={subsAuto}
+                    onSubsAutoChange={setSubsAuto}
+                    conflictPolicy={conflictPolicy}
+                    onConflictPolicyChange={setConflictPolicy}
+                    filenameTemplate={filenameTemplate}
+                    onFilenameTemplateChange={setFilenameTemplate}
+                    postQueueAction={postQueueAction}
+                    onPostQueueActionChange={handleQuickPostQueueAction}
+                    useArchive={useArchive}
+                    onUseArchiveChange={setUseArchive}
+                    sponsorMode={sponsorMode}
+                    onSponsorModeChange={setSponsorMode}
+                    sponsorCats={sponsorCats}
+                    onToggleSponsorCat={(cat) =>
+                      setSponsorCats((prev) =>
+                        prev.includes(cat) ? prev.filter((c) => c !== cat) : [...prev, cat]
+                      )
+                    }
+                    embedMetadata={embedMetadata}
+                    onEmbedMetadataChange={setEmbedMetadata}
+                    embedChapters={embedChapters}
+                    onEmbedChaptersChange={setEmbedChapters}
+                    embedThumbnail={embedThumbnail}
+                    onEmbedThumbnailChange={setEmbedThumbnail}
+                    onImportBatchFile={() => void handleImportBatchFile()}
+                  />
                 </div>
               )}
-
-              {/* Pre-Download Result Summary */}
-              <div className="pre-summary" id="pre-download-summary" aria-label={s.summaryBarTitle}>
-                <div className="pre-summary-item">
-                  <span className="pre-summary-label">{s.summaryEffectiveFormat}</span>
-                  <span className="pre-summary-value">{effectiveFormatLabel}</span>
-                </div>
-                <div className="pre-summary-item">
-                  <span className="pre-summary-label">{s.summaryAudioSubs}</span>
-                  <span className="pre-summary-value" id="pre-summary-audio-subs">
-                    <bdi dir={audioSubsSummary.audioIsTrack ? "ltr" : "auto"}>{audioSubsSummary.audioText}</bdi>
-                    {" · "}
-                    <bdi>{audioSubsSummary.subsModeLabel}</bdi>
-                    {audioSubsSummary.subsCodes && (
-                      <>
-                        {" "}
-                        <bdi dir="ltr">({audioSubsSummary.subsCodes})</bdi>
-                      </>
-                    )}
-                  </span>
-                </div>
-                <div className="pre-summary-item">
-                  <span className="pre-summary-label">{s.summaryDestination}</span>
-                  <span className="pre-summary-value mono selectable">{destDir || s.destPlaceholder}</span>
-                </div>
-              </div>
-
-              {/* Single Von Restorff focal tangerine CTA (demoted when chapter batch CTA takes focus) */}
-              <div className="actions-row" style={{ justifyContent: "flex-end" }}>
-                <button
-                  type="button"
-                  id="btn-start"
-                  className={`btn ${toolTab === "chapters" && selectedChapterIds.length > 0 ? "" : "btn-cta"}`}
-                  disabled={busyEnqueue || parsedUrls.length === 0 || !destDir.trim()}
-                  onClick={() => void handleEnqueue(false)}
-                >
-                  <IconDownload />
-                  <span>{s.btnStartDownload}</span>
-                </button>
-              </div>
-
-              {/* RF04 Contextual Media Tools (Trim, Chapters, Audio/Subs, Advanced + SponsorBlock + Metadata) */}
-              <MediaTools
-                s={s}
-                preview={activePreview}
-                activeTab={toolTab}
-                onTabChange={setToolTab}
-                trimEnabled={Boolean(trimStartText.trim() && trimEndText.trim())}
-                trimStartText={trimStartText}
-                trimEndText={trimEndText}
-                onTrimStartChange={setTrimStartText}
-                onTrimEndChange={setTrimEndText}
-                onClearTrim={() => {
-                  setTrimStartText("");
-                  setTrimEndText("");
-                }}
-                selectedChapterIds={selectedChapterIds}
-                onToggleChapter={(idx) =>
-                  setSelectedChapterIds((prev) =>
-                    prev.includes(idx) ? prev.filter((x) => x !== idx) : [...prev, idx].sort((a, b) => a - b)
-                  )
-                }
-                onSelectAllChapters={() =>
-                  setSelectedChapterIds((activePreview?.chapters ?? []).map((c) => c.index))
-                }
-                onClearChapters={() => setSelectedChapterIds([])}
-                onEnqueueChapters={(chList) => void handleEnqueueChapters(chList)}
-                audioFormatId={audioFormatId}
-                onAudioFormatIdChange={setAudioFormatId}
-                subsMode={subsMode}
-                onSubsModeChange={setSubsMode}
-                subsLangsText={subsLangsText}
-                onSubsLangsTextChange={setSubsLangsText}
-                subsAuto={subsAuto}
-                onSubsAutoChange={setSubsAuto}
-                conflictPolicy={conflictPolicy}
-                onConflictPolicyChange={setConflictPolicy}
-                filenameTemplate={filenameTemplate}
-                onFilenameTemplateChange={setFilenameTemplate}
-                postQueueAction={postQueueAction}
-                onPostQueueActionChange={handleQuickPostQueueAction}
-                useArchive={useArchive}
-                onUseArchiveChange={setUseArchive}
-                sponsorMode={sponsorMode}
-                onSponsorModeChange={setSponsorMode}
-                sponsorCats={sponsorCats}
-                onToggleSponsorCat={(cat) =>
-                  setSponsorCats((prev) =>
-                    prev.includes(cat) ? prev.filter((c) => c !== cat) : [...prev, cat]
-                  )
-                }
-                embedMetadata={embedMetadata}
-                onEmbedMetadataChange={setEmbedMetadata}
-                embedChapters={embedChapters}
-                onEmbedChaptersChange={setEmbedChapters}
-                embedThumbnail={embedThumbnail}
-                onEmbedThumbnailChange={setEmbedThumbnail}
-              />
             </section>
           </>
         )}

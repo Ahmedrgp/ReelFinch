@@ -3,7 +3,7 @@
 
 Sources:
   design/finch-mark.svg        (>= 64px, keeps the black play triangle)
-  design/finch-mark-small.svg  (<= 48px and extension icons, clean bird silhouette without play triangle)
+  design/finch-mark-small.svg  (<= 48px and extension icons, winged bird silhouette without play triangle)
 
 Usage:
   python scripts/generate_icons.py           # regenerate all tracked icons and NSIS BMPs

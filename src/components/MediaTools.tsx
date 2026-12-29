@@ -3,6 +3,7 @@ import {
   IconAlert,
   IconChapters,
   IconDownload,
+  IconFileImport,
   IconInfo,
   IconScissors,
   IconSliders,
@@ -101,6 +102,7 @@ interface Props {
   onEmbedChaptersChange: (v: boolean) => void;
   embedThumbnail: boolean;
   onEmbedThumbnailChange: (v: boolean) => void;
+  onImportBatchFile: () => void;
 }
 
 export function MediaTools({
@@ -144,6 +146,7 @@ export function MediaTools({
   onEmbedChaptersChange,
   embedThumbnail,
   onEmbedThumbnailChange,
+  onImportBatchFile,
 }: Props) {
   const maxDur = preview?.duration_secs && preview.duration_secs > 0 ? preview.duration_secs : 600;
   const startVal = parseHms(trimStartText) ?? 0;
@@ -548,6 +551,17 @@ export function MediaTools({
               />
               <span>{s.embedThumbnailLabel}</span>
             </label>
+          </div>
+          <div className="actions-row" style={{ paddingBlockStart: 8, borderBlockStart: "1px solid var(--border)" }}>
+            <button
+              type="button"
+              id="btn-adv-import-batch"
+              className="btn"
+              onClick={onImportBatchFile}
+            >
+              <IconFileImport />
+              <span>{s.btnImportBatchTxt}</span>
+            </button>
           </div>
         </div>
       )}
