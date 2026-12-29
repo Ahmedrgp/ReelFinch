@@ -17,6 +17,8 @@ use std::time::{Duration, Instant};
 use url::Url;
 
 pub const DEFAULT_PROBE_TIMEOUT_SECS: u64 = 35;
+/// The QuickJS fallback is skipped when less time than this is left.
+const MIN_FALLBACK_BUDGET: Duration = Duration::from_secs(3);
 
 pub fn resolve_probe_timeout() -> Duration {
     let secs = std::env::var("REELFINCH_PROBE_TIMEOUT_SECS")
@@ -115,6 +117,202 @@ pub struct ProbePrefs<'a> {
     pub preferred_sub_langs: &'a str,
 }
 
+/// True only for YouTube hosts, where the player JavaScript can be skipped for a metadata preview.
+pub fn is_youtube_url(raw_url: &str) -> bool {
+    let Ok(parsed) = Url::parse(raw_url) else {
+        return false;
+    };
+    matches!(
+        parsed.host_str(),
+        Some("youtube.com" | "www.youtube.com" | "m.youtube.com" | "music.youtube.com" | "youtu.be")
+    )
+}
+
+/// Build yt-dlp arguments for a metadata-only preview.
+/// `fast_youtube_skip_js` skips solving download signatures, which a preview never uses.
+pub fn build_probe_args(
+    valid_url: &str,
+    video_in_playlist: bool,
+    fast_youtube_skip_js: bool,
+    quickjs: Option<&Path>,
+) -> Vec<String> {
+    let mut args = vec![
+        "--ignore-config".to_string(),
+        "--encoding".to_string(),
+        "utf-8".to_string(),
+        "--no-colors".to_string(),
+        "--no-warnings".to_string(),
+        "--no-download".to_string(),
+        "--dump-single-json".to_string(),
+        "--flat-playlist".to_string(),
+        "--socket-timeout".to_string(),
+        "15".to_string(),
+    ];
+    if video_in_playlist {
+        args.push("--no-playlist".to_string());
+    }
+    if fast_youtube_skip_js {
+        args.push("--extractor-args".to_string());
+        args.push("youtube:player_skip=js;skip=translated_subs".to_string());
+    } else if let Some(qjs) = quickjs {
+        args.push("--js-runtimes".to_string());
+        args.push(format!("quickjs:{}", qjs.to_string_lossy()));
+    }
+    args.push("--".to_string());
+    args.push(valid_url.to_string());
+    args
+}
+
+fn has_usable_formats(preview: &MediaPreview) -> bool {
+    !preview.audio_tracks.is_empty()
+        || preview.available_qualities.iter().any(|q| !q.is_audio_only)
+}
+
+struct StageOutput {
+    exit_code: u32,
+    stdout: String,
+    stderr: String,
+}
+
+/// One preview request: both probe stages share its Job Object, sequence id, and deadline.
+struct ProbeRequest<'a> {
+    controller: &'a ProbeController,
+    job: &'a JobHandle,
+    req_id: u64,
+    deadline: Instant,
+    timeout: Duration,
+}
+
+impl ProbeRequest<'_> {
+    fn ensure_latest(&self) -> Result<(), AppError> {
+        if self.controller.is_latest(self.req_id) {
+            Ok(())
+        } else {
+            Err(AppError::new("probe_cancelled", "Superseded by newer URL probe."))
+        }
+    }
+
+    fn remaining(&self) -> Duration {
+        self.deadline.saturating_duration_since(Instant::now())
+    }
+
+    /// Run yt-dlp once and collect its output. Kills the process tree on cancel or timeout.
+    fn run_ytdlp(&self, ytdlp_exe: &Path, args: &[String]) -> Result<StageOutput, AppError> {
+        let env_overrides = [("PYTHONUTF8", "1"), ("PYTHONIOENCODING", "utf-8")];
+        let child = spawn_in_job(self.job, ytdlp_exe, args, &env_overrides, None)?;
+
+        let mut stderr_pipe = child
+            .stderr
+            .try_clone()
+            .map_err(|e| AppError::io(format!("clone probe stderr failed: {e}")))?;
+        let stderr_handle = thread::spawn(move || {
+            let mut buf = String::new();
+            let _ = stderr_pipe.read_to_string(&mut buf);
+            buf
+        });
+        let mut stdout_pipe = child
+            .stdout
+            .try_clone()
+            .map_err(|e| AppError::io(format!("clone probe stdout failed: {e}")))?;
+        let stdout_handle = thread::spawn(move || {
+            let mut buf = String::new();
+            let _ = stdout_pipe.read_to_string(&mut buf);
+            buf
+        });
+
+        let outcome = loop {
+            if let Err(e) = self.ensure_latest() {
+                break Err(e);
+            }
+            let remaining = self.remaining();
+            if remaining.is_zero() {
+                break Err(AppError::new(
+                    "probe_timeout",
+                    format!(
+                        "Preview timed out after {}s. You can retry or download directly.",
+                        self.timeout.as_secs()
+                    ),
+                ));
+            }
+            match child.wait_timeout(remaining.min(Duration::from_millis(120))) {
+                Ok(Some(code)) => break Ok(code),
+                Ok(None) => continue,
+                Err(e) => break Err(e),
+            }
+        };
+        let _ = self.job.terminate();
+        if outcome.is_err() {
+            let _ = child.wait_timeout(Duration::from_secs(2));
+        }
+        let stdout_buf = stdout_handle.join().unwrap_or_default();
+        let stderr_buf = stderr_handle.join().unwrap_or_default();
+        let exit_code = outcome?;
+        self.ensure_latest()?;
+
+        Ok(StageOutput {
+            exit_code,
+            stdout: stdout_buf,
+            stderr: stderr_buf,
+        })
+    }
+
+    fn preview_from(
+        &self,
+        output: &StageOutput,
+        valid_url: &str,
+        prefs: &ProbePrefs<'_>,
+        video_in_playlist: bool,
+    ) -> Result<MediaPreview, AppError> {
+        if output.exit_code != 0 {
+            let first_err = output
+                .stderr
+                .lines()
+                .map(str::trim)
+                .find(|l| !l.is_empty())
+                .unwrap_or("Unable to inspect media URL.");
+            return Err(AppError::process(first_err));
+        }
+        let json: Value = serde_json::from_str(output.stdout.trim())
+            .map_err(|e| AppError::process(format!("Invalid metadata JSON from yt-dlp: {e}")))?;
+        Ok(build_preview_from_json(
+            self.req_id,
+            valid_url,
+            &json,
+            prefs,
+            video_in_playlist,
+        ))
+    }
+
+    /// YouTube URLs try the fast stage first and repeat with QuickJS only when that stage exits
+    /// non-zero or finds a video without usable formats. Other URLs always run the QuickJS stage.
+    fn run(
+        &self,
+        ytdlp_exe: &Path,
+        quickjs: Option<&Path>,
+        valid_url: &str,
+        prefs: &ProbePrefs<'_>,
+    ) -> Result<MediaPreview, AppError> {
+        let video_in_playlist = is_video_in_playlist_url(valid_url);
+        let run_stage = |fast: bool| -> Result<(u32, Result<MediaPreview, AppError>), AppError> {
+            let args = build_probe_args(valid_url, video_in_playlist, fast, quickjs);
+            let output = self.run_ytdlp(ytdlp_exe, &args)?;
+            let preview = self.preview_from(&output, valid_url, prefs, video_in_playlist);
+            Ok((output.exit_code, preview))
+        };
+
+        if is_youtube_url(valid_url) {
+            let (exit_code, preview) = run_stage(true)?;
+            let needs_quickjs = exit_code != 0
+                || matches!(&preview, Ok(p) if !p.is_playlist && !has_usable_formats(p));
+            if !needs_quickjs || self.remaining() <= MIN_FALLBACK_BUDGET {
+                return preview;
+            }
+            self.ensure_latest()?;
+        }
+        run_stage(false)?.1
+    }
+}
+
 /// Run yt-dlp metadata extraction inside a Windows Job Object and return structured MediaPreview.
 /// When a direct HTTP media file yields no duration/chapters from yt-dlp generic extractor,
 /// supplements metadata with a bounded ffprobe HTTP inspection.
@@ -133,123 +331,28 @@ pub fn probe_media_url(
 
     let job = Arc::new(JobHandle::new()?);
     let req_id = controller.begin_probe(Arc::clone(&job));
-    let video_in_playlist = is_video_in_playlist_url(&valid_url);
-
-    let mut args = vec![
-        "--ignore-config".to_string(),
-        "--encoding".to_string(),
-        "utf-8".to_string(),
-        "--no-colors".to_string(),
-        "--no-warnings".to_string(),
-        "--no-download".to_string(),
-        "--dump-single-json".to_string(),
-        "--flat-playlist".to_string(),
-        "--socket-timeout".to_string(),
-        "15".to_string(),
-    ];
-    if video_in_playlist {
-        args.push("--no-playlist".to_string());
-    }
-    if let Some(qjs) = &tools.quickjs {
-        args.push("--js-runtimes".to_string());
-        args.push(format!("quickjs:{}", qjs.to_string_lossy()));
-    }
-    args.push("--".to_string());
-    args.push(valid_url.clone());
-
-    let env_overrides = [("PYTHONUTF8", "1"), ("PYTHONIOENCODING", "utf-8")];
-    let child = match spawn_in_job(&job, ytdlp_exe, &args, &env_overrides, None) {
-        Ok(c) => c,
-        Err(e) => {
-            controller.finish_probe(req_id);
-            return Err(e);
-        }
-    };
-
     let timeout = resolve_probe_timeout();
     let deadline = Instant::now() + timeout;
-
-    let mut stderr_pipe = child
-        .stderr
-        .try_clone()
-        .map_err(|e| AppError::io(format!("clone probe stderr failed: {e}")))?;
-    let stderr_handle = thread::spawn(move || {
-        let mut buf = String::new();
-        let _ = stderr_pipe.read_to_string(&mut buf);
-        buf
-    });
-    let mut stdout_pipe = child
-        .stdout
-        .try_clone()
-        .map_err(|e| AppError::io(format!("clone probe stdout failed: {e}")))?;
-    let stdout_handle = thread::spawn(move || {
-        let mut buf = String::new();
-        let _ = stdout_pipe.read_to_string(&mut buf);
-        buf
-    });
-
-    let exit_code = loop {
-        if !controller.is_latest(req_id) {
-            let _ = job.terminate();
-            let _ = child.wait_timeout(Duration::from_secs(2));
-            let _ = stdout_handle.join();
-            let _ = stderr_handle.join();
-            controller.finish_probe(req_id);
-            return Err(AppError::new("probe_cancelled", "Superseded by newer URL probe."));
-        }
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            let _ = job.terminate();
-            let _ = child.wait_timeout(Duration::from_secs(2));
-            let _ = stdout_handle.join();
-            let _ = stderr_handle.join();
-            controller.finish_probe(req_id);
-            return Err(AppError::new(
-                "probe_timeout",
-                format!(
-                    "Preview timed out after {}s. You can retry or download directly.",
-                    timeout.as_secs()
-                ),
-            ));
-        }
-        let slice = remaining.min(Duration::from_millis(120));
-        match child.wait_timeout(slice)? {
-            Some(code) => break code,
-            None => continue,
-        }
-    };
-    let _ = job.terminate();
-    let stdout_buf = stdout_handle.join().unwrap_or_default();
-    let stderr_buf = stderr_handle.join().unwrap_or_default();
-    controller.finish_probe(req_id);
-
-    if !controller.is_latest(req_id) {
-        return Err(AppError::new("probe_cancelled", "Superseded by newer URL probe."));
-    }
-
-    if exit_code != 0 {
-        let first_err = stderr_buf
-            .lines()
-            .map(str::trim)
-            .find(|l| !l.is_empty())
-            .unwrap_or("Unable to inspect media URL.");
-        return Err(AppError::process(first_err));
-    }
-
-    let json: Value = serde_json::from_str(stdout_buf.trim())
-        .map_err(|e| AppError::process(format!("Invalid metadata JSON from yt-dlp: {e}")))?;
-
-    let mut preview = build_preview_from_json(
+    let request = ProbeRequest {
+        controller,
+        job: &job,
         req_id,
+        deadline,
+        timeout,
+    };
+    let outcome = request.run(
+        ytdlp_exe,
+        tools.quickjs.as_deref(),
         &valid_url,
-        &json,
         &ProbePrefs {
             preferred_quality,
             preferred_audio_lang,
             preferred_sub_langs,
         },
-        video_in_playlist,
     );
+    controller.finish_probe(req_id);
+    let mut preview = outcome?;
+    request.ensure_latest()?;
 
     if controller.is_latest(req_id)
         && !preview.is_playlist

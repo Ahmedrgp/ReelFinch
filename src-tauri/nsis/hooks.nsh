@@ -3,7 +3,7 @@
 ; - Runs bundled verified offline WebView2 Evergreen installer when missing (or /FORCEWEBVIEW2INSTALL)
 ; - Shows honest failure dialogs with Retry / Cancel (never silently succeeding)
 ; - Reports disk space requirement and preserves user downloads + app state across upgrades and uninstall
-; - Offers explicit legacy migration and companion extension pairing guidance (NEVER silently installs browser extensions)
+; - Finishes without post-install dialogs; the browser extension path goes to the install log only (NEVER silently installs browser extensions)
 
 !define RF_WV2_GUID "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 !define RF_WV2_MIN_VER "109.0.0.0"
@@ -19,7 +19,6 @@ Var RfDiskRoot
 Var RfFreeMB
 Var RfReqMB
 Var RfRelaunchFlag
-Var RfRunMigGuide
 
 !macro NSIS_HOOK_PREINSTALL
   StrCpy $RfForceWv2 0
@@ -108,17 +107,8 @@ Var RfRunMigGuide
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
-  ; Explicit interactive guidance ONLY (never silently installs browser extensions into Chrome/Edge!).
-  ${IfNot} ${Silent}
-  ${AndIf} $PassiveMode <> 1
-  ${AndIf} $UpdateMode <> 1
-    StrCpy $RfRunMigGuide 0
-    ${If} ${FileExists} "$LOCALAPPDATA\YouTubeDownloader\settings.json"
-      MessageBox MB_OK|MB_ICONINFORMATION "Legacy BYload data detected.$\r$\n$\r$\nReelFinch never modifies legacy folders automatically. Open Settings -> Migration inside ReelFinch to review and import optionally."
-    ${EndIf}
-    DetailPrint "Companion Chromium MV3 extension staged at: $INSTDIR\browser_extension (manual opt-in pairing only; never silently installed)."
-    MessageBox MB_OK|MB_ICONINFORMATION "ReelFinch setup complete.$\r$\n$\r$\n- User downloads and settings are preserved across upgrades and uninstall.$\r$\n- Companion browser extension files are in $INSTDIR\browser_extension (load manually in Chrome/Edge if desired; ReelFinch never installs browser extensions silently).$\r$\n- Windows Authenticode status: local release candidate (check website for verified releases)."
-  ${EndIf}
+  ; Log note only: a normal install finishes without extra dialogs, and browser extensions are never installed silently.
+  DetailPrint "Browser extension files: $INSTDIR\browser_extension (load them manually in Chrome or Edge)."
 
   ; Support /RF_RELAUNCH after silent app-updater upgrades (Exec preserves current-user env vars like REELFINCH_DATA_DIR).
   ${GetOptions} $InstallerArgs "/RF_RELAUNCH" $RfRelaunchFlag

@@ -58,40 +58,51 @@ pub fn resolve_theme_state(theme_mode: &str) -> ThemeState {
     }
 }
 
-/// Sync native Windows 10/11 titlebar light/dark chrome via DWMWA_USE_IMMERSIVE_DARK_MODE (20/19).
+/// Titlebar `(caption, text)` colors for a theme variant, as Windows COLORREF (`0x00BBGGRR`).
+/// `pure_variant` means OLED True Black when dark and Crisp Pure White when light.
+pub fn titlebar_colors_for_theme(dark: bool, pure_variant: bool) -> (u32, u32) {
+    match (dark, pure_variant) {
+        (true, false) => (0x0015_1515, 0x00EB_F6FF),
+        (true, true) => (0x0000_0000, 0x00EB_F6FF),
+        (false, false) => (0x00EB_F6FF, 0x0015_1515),
+        (false, true) => (0x00FF_FFFF, 0x0015_1515),
+    }
+}
+
+/// Sync the native titlebar: light/dark chrome via DWMWA_USE_IMMERSIVE_DARK_MODE (20/19), plus exact
+/// caption and text colors on Windows 11. Returns whether the light/dark attribute was accepted.
 #[cfg(windows)]
-pub fn apply_window_titlebar_theme(hwnd_isize: isize, dark: bool) -> bool {
-    use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
+pub fn apply_window_titlebar_theme(hwnd_isize: isize, dark: bool, pure_variant: bool) -> bool {
+    use windows_sys::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR,
+    };
 
     if hwnd_isize == 0 {
         return false;
     }
-    let hwnd = hwnd_isize as _;
-    let enabled: i32 = if dark { 1 } else { 0 };
+    let set_attr = |attr: u32, value: u32| -> bool {
+        let hr = unsafe {
+            DwmSetWindowAttribute(
+                hwnd_isize as _,
+                attr,
+                &value as *const u32 as *const _,
+                std::mem::size_of::<u32>() as u32,
+            )
+        };
+        hr == 0
+    };
+
     // Attribute 20 works on Win10 20H1+ and Win11; attribute 19 covers older Win10 builds.
-    let hr20 = unsafe {
-        DwmSetWindowAttribute(
-            hwnd,
-            20,
-            &enabled as *const i32 as *const _,
-            std::mem::size_of::<i32>() as u32,
-        )
-    };
-    if hr20 == 0 {
-        return true;
-    }
-    let hr19 = unsafe {
-        DwmSetWindowAttribute(
-            hwnd,
-            19,
-            &enabled as *const i32 as *const _,
-            std::mem::size_of::<i32>() as u32,
-        )
-    };
-    hr19 == 0
+    let dark_applied = set_attr(20, dark as u32) || set_attr(19, dark as u32);
+
+    // Windows 10 rejects these two attributes; it keeps the plain light/dark titlebar set above.
+    let (caption, text) = titlebar_colors_for_theme(dark, pure_variant);
+    let _ = set_attr(DWMWA_CAPTION_COLOR as u32, caption);
+    let _ = set_attr(DWMWA_TEXT_COLOR as u32, text);
+    dark_applied
 }
 
 #[cfg(not(windows))]
-pub fn apply_window_titlebar_theme(_hwnd_isize: isize, _dark: bool) -> bool {
+pub fn apply_window_titlebar_theme(_hwnd_isize: isize, _dark: bool, _pure_variant: bool) -> bool {
     false
 }

@@ -287,12 +287,21 @@ pub fn get_engine_update_state(
     if st.status.trim().is_empty() {
         st.status = "idle".to_string();
     }
+    clear_urls_if_installed(&mut st);
     st.active_ytdlp_path = tools.yt_dlp.as_ref().map(|p| p.to_string_lossy().to_string());
     st.bundled_ytdlp_path = tools
         .bundled_yt_dlp
         .as_ref()
         .map(|p| p.to_string_lossy().to_string());
     Ok(st)
+}
+
+/// State files saved by earlier versions kept asset URLs after the engine was already current.
+fn clear_urls_if_installed(st: &mut EngineUpdateState) {
+    if st.status == "up_to_date" || st.status == "applied" {
+        st.download_url = None;
+        st.checksums_url = None;
+    }
 }
 
 pub fn check_ytdlp_update(
@@ -325,6 +334,8 @@ pub fn check_ytdlp_update(
         // Keep deferred state intact if the same version is already staged.
     } else if current_ver.as_deref() == Some(info.version.as_str()) {
         st.status = "up_to_date".to_string();
+        st.download_url = None;
+        st.checksums_url = None;
         st.last_message = Some(format!("yt-dlp {} is up to date.", info.version));
     } else {
         st.status = "available".to_string();
@@ -347,8 +358,12 @@ pub fn download_and_stage_or_apply(
         .map_err(|_| AppError::internal("tools lock poisoned"))?
         .clone();
     let mut st = store.load_engine_state()?;
+    clear_urls_if_installed(&mut st);
     if st.download_url.is_none() || st.checksums_url.is_none() || st.latest_version.is_none() {
         st = check_ytdlp_update(store, &tools_snap)?;
+        if st.status == "up_to_date" {
+            return Ok(st);
+        }
     }
 
     let version = st
@@ -539,6 +554,8 @@ pub fn activate_pending_update(
     st.pending_version = None;
     st.pending_staged_path = None;
     st.pending_sha256 = None;
+    st.download_url = None;
+    st.checksums_url = None;
     st.rolled_back_from = None;
     st.last_message = Some(format!(
         "yt-dlp updated cleanly to {verified_ver} and verified with QuickJS."

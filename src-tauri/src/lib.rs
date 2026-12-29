@@ -1446,8 +1446,8 @@ fn update_settings(
         let _ = validate_dest_dir(d)?;
     }
     let updated = state.store.update_settings(patch)?;
-    let theme_state = theme::resolve_theme_state(&updated.theme_mode);
-    apply_main_window_theme(&app, theme_state.resolved_dark);
+    let (dark, pure_variant) = resolve_titlebar_theme(&updated);
+    apply_main_window_theme(&app, dark, pure_variant);
     Ok(updated)
 }
 
@@ -1458,22 +1458,33 @@ fn get_theme_state(state: State<'_, AppState>) -> Result<ThemeState, AppError> {
 }
 
 #[tauri::command]
-fn sync_window_theme(dark: bool, app: AppHandle) -> bool {
-    apply_main_window_theme(&app, dark)
+fn sync_window_theme(dark: bool, variant: Option<String>, app: AppHandle) -> bool {
+    apply_main_window_theme(&app, dark, variant.as_deref() == Some("pure"))
+}
+
+/// Resolve saved settings to the `(dark, pure_variant)` pair used by the native titlebar.
+fn resolve_titlebar_theme(settings: &AppSettings) -> (bool, bool) {
+    let dark = theme::resolve_theme_state(&settings.theme_mode).resolved_dark;
+    let pure_variant = if dark {
+        settings.dark_true_black
+    } else {
+        settings.light_pure_white
+    };
+    (dark, pure_variant)
 }
 
 #[cfg(windows)]
-fn apply_main_window_theme(app: &AppHandle, dark: bool) -> bool {
+fn apply_main_window_theme(app: &AppHandle, dark: bool, pure_variant: bool) -> bool {
     if let Some(win) = app.get_webview_window("main") {
         if let Ok(hwnd) = win.hwnd() {
-            return theme::apply_window_titlebar_theme(hwnd.0 as isize, dark);
+            return theme::apply_window_titlebar_theme(hwnd.0 as isize, dark, pure_variant);
         }
     }
     false
 }
 
 #[cfg(not(windows))]
-fn apply_main_window_theme(_app: &AppHandle, _dark: bool) -> bool {
+fn apply_main_window_theme(_app: &AppHandle, _dark: bool, _pure_variant: bool) -> bool {
     false
 }
 
@@ -5040,6 +5051,49 @@ fn open_downloads_folder(state: State<'_, AppState>) -> Result<(), AppError> {
     open_file_os(Path::new(&settings.default_dir))
 }
 
+/// Find the bundled browser extension folder (installed layout first, then a dev checkout).
+/// Only a directory containing `manifest.json` counts, so callers never open an incomplete folder.
+pub fn resolve_browser_extension_dir_from(exe_path: Option<&Path>) -> Option<PathBuf> {
+    let exe_dir = exe_path?.parent()?;
+    [
+        Some(exe_dir.join("browser_extension")),
+        Some(exe_dir.join("resources").join("browser_extension")),
+        exe_dir.ancestors().nth(2).map(|d| d.join("browser_extension")),
+        exe_dir.ancestors().nth(3).map(|d| d.join("browser_extension")),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|dir| dir.join("manifest.json").is_file())
+}
+
+fn locate_extension_folder() -> Result<PathBuf, AppError> {
+    let exe = std::env::current_exe()
+        .map_err(|e| AppError::io(format!("Could not locate the ReelFinch program folder: {e}")))?;
+    resolve_browser_extension_dir_from(Some(&exe))
+        .map(|dir| crate::verify::clean_display_path(&dir))
+        .ok_or_else(|| {
+            AppError::not_found(
+                "The browser_extension folder is missing. Reinstall ReelFinch to restore it.",
+            )
+        })
+}
+
+#[tauri::command]
+fn get_extension_folder_path() -> Result<String, AppError> {
+    Ok(locate_extension_folder()?.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn open_extension_folder() -> Result<String, AppError> {
+    let dir = locate_extension_folder()?;
+    // Explorer can exit non-zero even after opening the folder, so only a failed launch is an error.
+    std::process::Command::new("explorer.exe")
+        .arg(&dir)
+        .spawn()
+        .map_err(|e| AppError::io(format!("Could not open the browser extension folder: {e}")))?;
+    Ok(dir.to_string_lossy().to_string())
+}
+
 pub fn run() {
     let store = match AppStore::open_default() {
         Ok(s) => Arc::new(s),
@@ -5067,10 +5121,10 @@ pub fn run() {
         .as_ref()
         .map(|s| s.language)
         .unwrap_or(Language::Ar);
-    let initial_theme_dark = initial_settings
+    let (initial_theme_dark, initial_theme_pure) = initial_settings
         .as_ref()
-        .map(|s| theme::resolve_theme_state(&s.theme_mode).resolved_dark)
-        .unwrap_or(true);
+        .map(resolve_titlebar_theme)
+        .unwrap_or((true, false));
 
     let (next_id, restored_tasks) = store.load_queue().unwrap_or((1, Vec::new()));
     let scheduler = Arc::new(scheduler::ScheduleCoordinator::new());
@@ -5122,7 +5176,7 @@ pub fn run() {
         .manage(state)
         .setup(move |app| {
             let handle = app.handle().clone();
-            apply_main_window_theme(&handle, initial_theme_dark);
+            apply_main_window_theme(&handle, initial_theme_dark, initial_theme_pure);
 
             if start_minimized {
                 if let Some(win) = handle.get_webview_window("main") {
@@ -5452,6 +5506,8 @@ pub fn run() {
             dismiss_community_prompt,
             open_external_url,
             open_downloads_folder,
+            get_extension_folder_path,
+            open_extension_folder,
         ]);
 
     let app_result = builder.build(tauri::generate_context!());
