@@ -52,6 +52,7 @@
       "../browser_extension/popup.css": "browser_extension/popup.css",
       "../browser_extension/popup.js": "browser_extension/popup.js",
       "../browser_extension/icons/icon16.png": "browser_extension/icons/icon16.png",
+      "../browser_extension/icons/icon32.png": "browser_extension/icons/icon32.png",
       "../browser_extension/icons/icon48.png": "browser_extension/icons/icon48.png",
       "../browser_extension/icons/icon128.png": "browser_extension/icons/icon128.png",
       "../browser_extension/fonts/cairo-arabic.woff2": "browser_extension/fonts/cairo-arabic.woff2",
@@ -63,10 +64,15 @@
         "type": "skip"
       },
       "nsis": {
+        "template": "nsis/installer.nsi",
         "installerHooks": "nsis/hooks.nsh",
         "installerIcon": "icons/icon.ico",
         "uninstallerIcon": "icons/icon.ico",
+        "sidebarImage": "nsis/sidebar.bmp",
+        "headerImage": "nsis/header.bmp",
+        "uninstallerHeaderImage": "nsis/header.bmp",
         "installMode": "currentUser",
+        "languages": ["English", "Arabic"],
         "displayLanguageSelector": false
       }
     }

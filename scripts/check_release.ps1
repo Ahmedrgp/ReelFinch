@@ -264,6 +264,29 @@ if (Test-Path -LiteralPath $storeRsPath -PathType Leaf) {
     }
 }
 
+# 2c. Pinned NSIS template CLI version guard (RF21).
+$nsisTplPath = Join-Path $RepoRoot "src-tauri\nsis\installer.nsi"
+$cliPkgPath = Join-Path $RepoRoot "node_modules\@tauri-apps\cli\package.json"
+if ((Test-Path -LiteralPath $nsisTplPath -PathType Leaf) -and (Test-Path -LiteralPath $cliPkgPath -PathType Leaf)) {
+    $tplText = Read-Utf8Text $nsisTplPath
+    if ($tplText -notmatch 'PINNED_TAURI_CLI_VERSION\s*=\s*(\d+)\.(\d+)\.(\d+)') {
+        throw "src-tauri/nsis/installer.nsi is missing PINNED_TAURI_CLI_VERSION=X.Y.Z header."
+    }
+    $tplMajor = $Matches[1]
+    $tplMinor = $Matches[2]
+    $tplFull = "$tplMajor.$tplMinor.$($Matches[3])"
+    $cliVer = [string]((Read-Utf8Text $cliPkgPath | ConvertFrom-Json).version)
+    if ($cliVer -notmatch '^(\d+)\.(\d+)\.(\d+)') {
+        throw "Could not parse @tauri-apps/cli version '$cliVer'."
+    }
+    $cliMajor = $Matches[1]
+    $cliMinor = $Matches[2]
+    if ($tplMajor -ne $cliMajor -or $tplMinor -ne $cliMinor) {
+        throw "NSIS template pinned to @tauri-apps/cli $tplFull, but installed CLI is $cliVer. Review and update src-tauri/nsis/installer.nsi."
+    }
+    Write-Output "PASS: NSIS template pinned version ($tplFull) matches installed @tauri-apps/cli ($cliVer)."
+}
+
 # 3. Optional cryptographic + SHA-256 + size + core allow-list + manifest verification mode.
 if (-not [string]::IsNullOrWhiteSpace($VerifyReleaseDir)) {
     $dirFull = [System.IO.Path]::GetFullPath($VerifyReleaseDir)

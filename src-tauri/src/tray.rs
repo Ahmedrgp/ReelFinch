@@ -1,8 +1,44 @@
 use crate::error::AppError;
 use crate::models::{Language, TaskRecord, TaskStatus};
+use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager};
+
+const TRAY_ICON_16: &[u8] = include_bytes!("../icons/tray-16.png");
+const TRAY_ICON_24: &[u8] = include_bytes!("../icons/tray-24.png");
+const TRAY_ICON_32: &[u8] = include_bytes!("../icons/tray-32.png");
+const TRAY_ICON_48: &[u8] = include_bytes!("../icons/tray-48.png");
+
+/// Select the crisp triangle-free tray PNG bytes matching the current Windows small-icon DPI size.
+pub fn select_tray_icon_bytes(small_icon_px: i32) -> &'static [u8] {
+    if small_icon_px <= 16 {
+        TRAY_ICON_16
+    } else if small_icon_px <= 24 {
+        TRAY_ICON_24
+    } else if small_icon_px <= 32 {
+        TRAY_ICON_32
+    } else {
+        TRAY_ICON_48
+    }
+}
+
+fn current_small_icon_px() -> i32 {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON};
+        let px = unsafe { GetSystemMetrics(SM_CXSMICON) };
+        if px > 0 {
+            return px;
+        }
+    }
+    16
+}
+
+pub fn load_dpi_tray_icon() -> Option<Image<'static>> {
+    let bytes = select_tray_icon_bytes(current_small_icon_px());
+    Image::from_bytes(bytes).ok()
+}
 
 pub const MAIN_TRAY_ID: &str = "main-tray";
 pub const MENU_SHOW: &str = "tray_show";
@@ -199,8 +235,8 @@ where
             }
         });
 
-    if let Some(icon) = app.default_window_icon() {
-        builder = builder.icon(icon.clone());
+    if let Some(icon) = load_dpi_tray_icon().or_else(|| app.default_window_icon().cloned()) {
+        builder = builder.icon(icon);
     }
 
     builder
@@ -247,5 +283,16 @@ mod tests {
         assert!(should_hide_to_tray_on_close(false, true, false, false));
         assert!(should_hide_to_tray_on_close(false, false, true, false));
         assert!(should_hide_to_tray_on_close(false, false, false, true));
+    }
+
+    #[test]
+    fn tray_icon_selection_matches_dpi_buckets() {
+        assert_eq!(select_tray_icon_bytes(16), TRAY_ICON_16);
+        assert_eq!(select_tray_icon_bytes(20), TRAY_ICON_24);
+        assert_eq!(select_tray_icon_bytes(24), TRAY_ICON_24);
+        assert_eq!(select_tray_icon_bytes(32), TRAY_ICON_32);
+        assert_eq!(select_tray_icon_bytes(48), TRAY_ICON_48);
+        assert!(Image::from_bytes(TRAY_ICON_16).is_ok());
+        assert!(Image::from_bytes(TRAY_ICON_48).is_ok());
     }
 }

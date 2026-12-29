@@ -213,7 +213,6 @@ export interface LocaleStrings {
   groupNetwork: string;
   proxyLabel: string;
   proxyConfigured: string;
-  proxyNotConfigured: string;
   proxyPlaceholder: string;
   socketTimeoutLabel: string;
   retriesLabel: string;
@@ -338,32 +337,15 @@ export interface LocaleStrings {
   minimizeToTrayHint: string;
   startWithWindowsLabel: string;
   startWithWindowsHint: string;
-  startupRegisteredBadge: string;
-  startupNotRegisteredBadge: string;
-  protocolsLabel: string;
-  protocolsRegisteredBadge: string;
-  protocolsNotRegisteredBadge: string;
-  btnRegisterProtocols: string;
-  btnUnregisterProtocols: string;
   btnFullExit: string;
   fullExitHint: string;
   groupBridge: string;
-  bridgeRunningBadge: string;
   bridgeStoppedBadge: string;
   bridgeEndpointLabel: string;
-  bridgeTokenLabel: string;
-  bridgeTokenCopied: string;
   bridgeRequestsLabel: string;
   engineUpdaterTitle: string;
   engineCheckUpdateBtn: string;
   engineApplyUpdateBtn: string;
-  engineStatusIdle: string;
-  engineStatusUpToDate: string;
-  engineStatusAvailable: string;
-  engineStatusPendingApply: string;
-  engineStatusApplied: string;
-  engineStatusRolledBack: string;
-  engineStatusError: string;
   countdownModalTitle: string;
   countdownModalBody: string;
   countdownSecondsLabel: string;
@@ -427,13 +409,6 @@ export interface LocaleStrings {
   whatsNewTitle: string;
   whatsNewGotIt: string;
   whatsNewEmpty: string;
-  rf09PairingTitle: string;
-  rf09PairingHint: string;
-  rf09ApprovePair: string;
-  rf09DenyPair: string;
-  rf09RevokeClient: string;
-  rf09RevokeAll: string;
-  rf09NoPairedClients: string;
   rf09WinSectionTitle: string;
   rf09ClipboardToggle: string;
   rf09ClipboardHint: string;
@@ -471,7 +446,6 @@ export interface LocaleStrings {
   queueSaveRetryBtn: string;
   queueSaveRetriedOk: string;
   aboutTitle: string;
-  aboutLicenseLabel: string;
   aboutCopyrightText: string;
   aboutAttributionNote: string;
   aboutVerifiedCountLabel: string;
@@ -520,17 +494,10 @@ export interface LocaleStrings {
   appUpdaterMsgError: string;
   backupTitle: string;
   troubleshootingTitle: string;
-  protocolsHint: string;
   rf09HotkeyHint: string;
   btnOpenExtFolder: string;
   btnCopyExtUrl: string;
-  btnCopyBridgeToken: string;
   extFolderFailed: string;
-  extStep1Before: string;
-  extStep1Or: string;
-  extStep1After: string;
-  extStep2: string;
-  extStep3: string;
   tracksSubsOffHint: string;
   extAllowToggle: string;
   extAllowHint: string;
@@ -773,7 +740,6 @@ const AR: LocaleStrings = {
   groupNetwork: "الشبكة",
   proxyLabel: "رابط البروكسي",
   proxyConfigured: "محفوظ ومشفر",
-  proxyNotConfigured: "غير مضبوط",
   proxyPlaceholder: "http://127.0.0.1:8080",
   socketTimeoutLabel: "مهلة الاتصال (ثانية)",
   retriesLabel: "عدد المحاولات",
@@ -897,32 +863,15 @@ const AR: LocaleStrings = {
   minimizeToTrayHint: "يبقى في الشريط دائما أثناء وجود تنزيلات أو قنوات مراقبة أو جداول.",
   startWithWindowsLabel: "تشغيل ReelFinch مع بدء Windows",
   startWithWindowsHint: "متوقف افتراضيا.",
-  startupRegisteredBadge: "مفعل",
-  startupNotRegisteredBadge: "متوقف",
-  protocolsLabel: "روابط ReelFinch",
-  protocolsRegisteredBadge: "مسجل",
-  protocolsNotRegisteredBadge: "غير مسجل",
-  btnRegisterProtocols: "تسجيل",
-  btnUnregisterProtocols: "إلغاء التسجيل",
   btnFullExit: "إغلاق ReelFinch بالكامل",
   fullExitHint: "يوقف التنزيلات ويزيل الأيقونة من شريط النظام.",
   groupBridge: "إضافة المتصفح",
-  bridgeRunningBadge: "الاتصال يعمل",
   bridgeStoppedBadge: "الاتصال متوقف",
   bridgeEndpointLabel: "العنوان على هذا الجهاز",
-  bridgeTokenLabel: "رمز الربط",
-  bridgeTokenCopied: "تم النسخ",
   bridgeRequestsLabel: "الطلبات (مقبول / مرفوض)",
   engineUpdaterTitle: "محرك yt-dlp",
   engineCheckUpdateBtn: "فحص التحديثات",
   engineApplyUpdateBtn: "تنزيل وتطبيق التحديث",
-  engineStatusIdle: "لم يُفحص بعد",
-  engineStatusUpToDate: "محدث لأحدث إصدار",
-  engineStatusAvailable: "تحديث متاح",
-  engineStatusPendingApply: "بانتظار انتهاء التنزيلات",
-  engineStatusApplied: "تم التحديث",
-  engineStatusRolledBack: "رجعنا إلى الإصدار السابق",
-  engineStatusError: "فشل التحديث",
   countdownModalTitle: "تنفيذ إجراء الطاقة بعد انتهاء الطابور",
   countdownModalBody: "اكتمل الطابور بنجاح. سيُنفذ الإجراء التالي تلقائيا ما لم تلغِ العد التنازلي.",
   countdownSecondsLabel: "ثانية متبقية",
@@ -986,13 +935,6 @@ const AR: LocaleStrings = {
   whatsNewTitle: "ما الجديد في هذا التحديث",
   whatsNewGotIt: "تمام",
   whatsNewEmpty: "تم تحديث ReelFinch إلى الإصدار {version}.",
-  rf09PairingTitle: "المتصفحات المرتبطة",
-  rf09PairingHint: "يظهر هنا رمز من 6 أرقام عند طلب الربط من الإضافة.",
-  rf09ApprovePair: "موافقة",
-  rf09DenyPair: "رفض",
-  rf09RevokeClient: "إلغاء الربط",
-  rf09RevokeAll: "إلغاء ربط الكل",
-  rf09NoPairedClients: "لا توجد متصفحات مرتبطة.",
   rf09WinSectionTitle: "الحافظة والإشعارات والاختصارات",
   rf09ClipboardToggle: "مراقبة الحافظة لروابط YouTube",
   rf09ClipboardHint: "عند نسخ رابط YouTube يظهر سؤال لتنزيله. أي نص آخر يُتجاهل ولا يُحفظ.",
@@ -1030,7 +972,6 @@ const AR: LocaleStrings = {
   queueSaveRetryBtn: "إعادة محاولة الحفظ",
   queueSaveRetriedOk: "تم حفظ الطابور بنجاح.",
   aboutTitle: "عن ReelFinch",
-  aboutLicenseLabel: "الترخيص",
   aboutCopyrightText: "حقوق النشر (c) 2026 مشروع ReelFinch",
   aboutAttributionNote: "برنامج حر ومفتوح المصدر مرخص تحت GNU GPL-3.0-only. يجب الاحتفاظ بإشعارات حقوق النشر وملفي LICENSE وNOTICE وتوفير الشيفرة المصدرية الكاملة عند إعادة التوزيع أو التعديل.",
   aboutVerifiedCountLabel: "التنزيلات الموثقة محليا",
@@ -1079,17 +1020,10 @@ const AR: LocaleStrings = {
   appUpdaterMsgError: "تعذر فحص التحديث أو تثبيته. تأكد من الاتصال وحاول مرة أخرى.",
   backupTitle: "نسخة احتياطية",
   troubleshootingTitle: "سجل الأخطاء وحالة الأدوات",
-  protocolsHint: "تفتح الروابط التي تبدأ بهذا العنوان داخل التطبيق.",
   rf09HotkeyHint: "يعمل من أي برنامج مفتوح.",
   btnOpenExtFolder: "فتح مجلد الإضافة",
   btnCopyExtUrl: "نسخ رابط صفحة الإضافات",
-  btnCopyBridgeToken: "نسخ رمز الربط",
   extFolderFailed: "تعذر فتح مجلد الإضافة. أعد تثبيت ReelFinch ثم حاول مرة أخرى.",
-  extStep1Before: "افتح",
-  extStep1Or: "أو",
-  extStep1After: "وفعّل وضع المطور (Developer Mode).",
-  extStep2: "اضغط \"فتح مجلد الإضافة\" بالأعلى، ثم اختر Load unpacked وحدد المجلد.",
-  extStep3: "افتح الإضافة واضغط ربط، أو الصق رمز الربط.",
   tracksSubsOffHint: "الترجمة متوقفة. اختر التضمين أو ملف SRT لتنزيل هذه اللغات.",
   extAllowToggle: "السماح لإضافة المتصفح",
   extAllowHint: "يتصل تلقائيا عبر المتصفح بدون رموز ربط أو منافذ.",
@@ -1332,7 +1266,6 @@ const EN: LocaleStrings = {
   groupNetwork: "Network",
   proxyLabel: "Proxy URL",
   proxyConfigured: "Saved (encrypted)",
-  proxyNotConfigured: "Not configured",
   proxyPlaceholder: "http://127.0.0.1:8080",
   socketTimeoutLabel: "Socket timeout (seconds)",
   retriesLabel: "Retry count",
@@ -1456,32 +1389,15 @@ const EN: LocaleStrings = {
   minimizeToTrayHint: "It always stays in the tray while downloads, channels, or schedules are active.",
   startWithWindowsLabel: "Start ReelFinch with Windows",
   startWithWindowsHint: "Off by default.",
-  startupRegisteredBadge: "On",
-  startupNotRegisteredBadge: "Off",
-  protocolsLabel: "ReelFinch links",
-  protocolsRegisteredBadge: "Registered",
-  protocolsNotRegisteredBadge: "Not registered",
-  btnRegisterProtocols: "Register",
-  btnUnregisterProtocols: "Unregister",
   btnFullExit: "Exit ReelFinch completely",
   fullExitHint: "Stops downloads and removes the tray icon.",
   groupBridge: "Browser extension",
-  bridgeRunningBadge: "Connection on",
   bridgeStoppedBadge: "Connection off",
   bridgeEndpointLabel: "Address on this PC",
-  bridgeTokenLabel: "Pairing token",
-  bridgeTokenCopied: "Copied",
   bridgeRequestsLabel: "Requests (accepted / rejected)",
   engineUpdaterTitle: "yt-dlp engine",
   engineCheckUpdateBtn: "Check for update",
   engineApplyUpdateBtn: "Download and update",
-  engineStatusIdle: "Not checked yet",
-  engineStatusUpToDate: "Up to date",
-  engineStatusAvailable: "Update available",
-  engineStatusPendingApply: "Waiting for downloads",
-  engineStatusApplied: "Updated",
-  engineStatusRolledBack: "Previous version restored",
-  engineStatusError: "Update failed",
   countdownModalTitle: "Post-Queue Power Action Countdown",
   countdownModalBody: "Queue finished cleanly. The selected power action will run automatically unless cancelled.",
   countdownSecondsLabel: "seconds remaining",
@@ -1545,13 +1461,6 @@ const EN: LocaleStrings = {
   whatsNewTitle: "What's New in v{version}",
   whatsNewGotIt: "Got it",
   whatsNewEmpty: "ReelFinch was updated to v{version}.",
-  rf09PairingTitle: "Paired browsers",
-  rf09PairingHint: "A 6-digit code appears here when the extension asks to pair.",
-  rf09ApprovePair: "Approve",
-  rf09DenyPair: "Deny",
-  rf09RevokeClient: "Unpair",
-  rf09RevokeAll: "Unpair all",
-  rf09NoPairedClients: "No paired browsers.",
   rf09WinSectionTitle: "Clipboard, notifications, and shortcuts",
   rf09ClipboardToggle: "Monitor clipboard for YouTube links",
   rf09ClipboardHint: "Copying a YouTube link shows a download prompt. Any other text is ignored and not saved.",
@@ -1589,7 +1498,6 @@ const EN: LocaleStrings = {
   queueSaveRetryBtn: "Retry save",
   queueSaveRetriedOk: "Queue saved successfully.",
   aboutTitle: "About ReelFinch",
-  aboutLicenseLabel: "License",
   aboutCopyrightText: "Copyright (c) 2026 ReelFinch Project",
   aboutAttributionNote: "Free and open-source software licensed under GNU GPL-3.0-only. Keep copyright notices, LICENSE, and NOTICE intact and provide Corresponding Source when conveying modified copies.",
   aboutVerifiedCountLabel: "Verified local downloads",
@@ -1638,17 +1546,10 @@ const EN: LocaleStrings = {
   appUpdaterMsgError: "The update could not be checked or installed. Check your connection and try again.",
   backupTitle: "Backup",
   troubleshootingTitle: "Error log and tool status",
-  protocolsHint: "Links that start with this address open in the app.",
   rf09HotkeyHint: "Works from any open program.",
   btnOpenExtFolder: "Open extension folder",
   btnCopyExtUrl: "Copy chrome://extensions",
-  btnCopyBridgeToken: "Copy pairing token",
   extFolderFailed: "Could not open the extension folder. Reinstall ReelFinch and try again.",
-  extStep1Before: "Open",
-  extStep1Or: "or",
-  extStep1After: "and turn on Developer Mode.",
-  extStep2: "Click \"Open extension folder\" above, then choose \"Load unpacked\" and pick that folder.",
-  extStep3: "Open the extension and pair it, or paste the pairing token.",
   tracksSubsOffHint: "Subtitles are off. Choose embed or SRT to download these languages.",
   extAllowToggle: "Allow the browser extension",
   extAllowHint: "Connects directly through the browser with no pairing code or port.",

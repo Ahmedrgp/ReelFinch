@@ -757,7 +757,7 @@ export default function App() {
           setUpdateDialogOpen(true);
           return;
         }
-        // Seamless single-click hand-over once downloaded & verified.
+        // Single-click hand-over once downloaded & verified.
         const applied = await invoke<AppUpdateStatus>("apply_staged_app_update", {
           forceRestart: false,
         });
@@ -2973,12 +2973,7 @@ export default function App() {
               {settingsTab === "system" && (
                 <>
                   <section className="card stack" id="settings-windows-tray">
-                    <div className="settings-row-split">
-                      <h2 className="card-title"><IconMonitor /><span>{s.groupWindowsTray}</span></h2>
-                      <span id="runtime-mode-badge" className="badge">
-                        {runtimeMode?.is_portable ? s.portableModeBadge : s.installedModeBadge}
-                      </span>
-                    </div>
+                    <h2 className="card-title"><IconMonitor /><span>{s.groupWindowsTray}</span></h2>
 
                     {runtimeMode?.is_portable && (
                       <div className="stack-sm" id="portable-isolation-panel">
@@ -3010,16 +3005,24 @@ export default function App() {
                         id="chk-start-with-windows"
                         label={s.startWithWindowsLabel}
                         hint={s.startWithWindowsHint}
-                        checked={Boolean(winIntegration?.start_with_windows)}
-                        trailing={
-                          <span id="startup-reg-badge" className={`badge ${winIntegration?.startup_registry_present ? "finished" : ""}`}>
-                            {winIntegration?.startup_registry_present ? s.startupRegisteredBadge : s.startupNotRegisteredBadge}
-                          </span>
-                        }
+                        checked={Boolean(winIntegration?.startup_registry_present)}
                         onChange={(next) =>
-                          void runAction(async () => {
-                            setWinIntegration(await invoke<WindowsIntegrationStatus>("set_start_with_windows", { enabled: next }));
-                          })
+                          void (async () => {
+                            try {
+                              setWinIntegration(
+                                await invoke<WindowsIntegrationStatus>("set_start_with_windows", { enabled: next }),
+                              );
+                            } catch (err) {
+                              pushToast("err", extractError(err));
+                              try {
+                                setWinIntegration(
+                                  await invoke<WindowsIntegrationStatus>("get_windows_integration_status"),
+                                );
+                              } catch {
+                                // leave current state untouched if status query fails
+                              }
+                            }
+                          })()
                         }
                       />
                       <OptionRow
@@ -3234,7 +3237,7 @@ export default function App() {
                     <div className="form-grid">
                       <div className="field">
                         <label htmlFor="proxy-input">
-                          {s.proxyLabel} ({settings?.proxy_configured ? s.proxyConfigured : s.proxyNotConfigured})
+                          {settings?.proxy_configured ? `${s.proxyLabel} (${s.proxyConfigured})` : s.proxyLabel}
                         </label>
                         <div className="input-row">
                           <input id="proxy-input" type="password" className="mono" value={proxyDraft} onChange={(e) => setProxyDraft(e.target.value)} placeholder={s.proxyPlaceholder} />
@@ -3260,35 +3263,7 @@ export default function App() {
                   <section className="card stack" id="settings-updates">
                     <h2 className="card-title"><IconRefresh /><span>{s.groupUpdates}</span></h2>
                     <div className="card-section" id="engine-updater-card">
-                      <div className="settings-row-split">
-                        <h3 className="section-title">{s.engineUpdaterTitle}</h3>
-                        <span
-                          id="engine-update-status-badge"
-                          className={`badge ${
-                            engineUpdate?.status === "applied" || engineUpdate?.status === "up_to_date"
-                              ? "finished"
-                              : engineUpdate?.status === "pending_apply" || engineUpdate?.status === "rolled_back" || engineUpdate?.status === "available"
-                              ? "paused"
-                              : engineUpdate?.status === "error"
-                              ? "error"
-                              : ""
-                          }`}
-                        >
-                          {engineUpdate?.status === "up_to_date"
-                            ? s.engineStatusUpToDate
-                            : engineUpdate?.status === "available"
-                            ? s.engineStatusAvailable
-                            : engineUpdate?.status === "pending_apply"
-                            ? s.engineStatusPendingApply
-                            : engineUpdate?.status === "applied"
-                            ? s.engineStatusApplied
-                            : engineUpdate?.status === "rolled_back"
-                            ? s.engineStatusRolledBack
-                            : engineUpdate?.status === "error"
-                            ? s.engineStatusError
-                            : s.engineStatusIdle}
-                        </span>
-                      </div>
+                      <h3 className="section-title">{s.engineUpdaterTitle}</h3>
                       <div className="settings-row-split">
                         <p className="settings-hint" id="engine-update-message" role="status">
                           {withVersions(
@@ -3775,10 +3750,6 @@ export default function App() {
                       </div>
                       <p className="settings-hint" style={{ margin: 0 }}>{s.aboutAttributionNote}</p>
                       <div className="engine-grid">
-                        <div className="engine-tile">
-                          <span>{s.aboutLicenseLabel}</span>
-                          <span className="mono">{aboutInfo?.license ?? "GPL-3.0-only"}</span>
-                        </div>
                         <div className="engine-tile">
                           <span>{s.aboutVerifiedCountLabel}</span>
                           <span className="mono num">{aboutInfo?.completed_downloads_count ?? 0}</span>

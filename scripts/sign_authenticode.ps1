@@ -44,9 +44,9 @@ Write-Output ("Cert PFX env configured: {0}" -f (-not [string]::IsNullOrWhiteSpa
 if ($Targets.Count -eq 0) {
     $Targets = @(
         "src-tauri/target/release/reelfinch.exe",
-        "src-tauri/target/release/bundle/nsis/ReelFinch_1.0.0_x64-setup.exe",
-        "src-tauri/target/release/rf_portable_updater.exe",
-        "src-tauri/target/release/rf_verify_update.exe"
+        "src-tauri/target/release/bundle/nsis/ReelFinch_1.0.1_x64-setup.exe",
+        "src-tauri/target/release/rf_updater.exe",
+        "src-tauri/target/release/rf_native_host.exe"
     )
 }
 
