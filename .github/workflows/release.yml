@@ -1,0 +1,210 @@
+name: Build and Release ReelFinch
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (e.g. 1.0.0; defaults to Cargo.toml version)"
+        required: false
+        default: ""
+      prerelease:
+        description: "Mark GitHub Release as pre-release"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-x64:
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve release version and URLs
+        id: meta
+        shell: pwsh
+        run: |
+          $ver = "${{ inputs.version }}".Trim()
+          if ([string]::IsNullOrWhiteSpace($ver)) {
+            if ("${{ github.ref_type }}" -eq "tag") {
+              $ver = "${{ github.ref_name }}".TrimStart("v")
+            } else {
+              $cargo = Get-Content "src-tauri/Cargo.toml" -Raw
+              if ($cargo -match '(?m)^version\s*=\s*"([^"]+)"') {
+                $ver = $Matches[1]
+              } else {
+                throw "Could not determine version from src-tauri/Cargo.toml"
+              }
+            }
+          }
+          if ($ver -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
+            throw "Invalid version format: $ver"
+          }
+          $tag = "v$ver"
+          $repoUrl = "${{ github.server_url }}/${{ github.repository }}"
+          $downloadBase = "$repoUrl/releases/download/$tag"
+          $prodUpdateBase = "$repoUrl/releases/latest/download"
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "repo_url=$repoUrl" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "download_base=$downloadBase" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "prod_update_base=$prodUpdateBase" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Output "Resolved version=$ver tag=$tag repo=$repoUrl"
+
+      - name: Verify signing secrets are configured
+        shell: pwsh
+        env:
+          MINISIGN_PRIV: ${{ secrets.REELFINCH_MINISIGN_PRIVATE_KEY }}
+          MINISIGN_PUB: ${{ secrets.REELFINCH_MINISIGN_PUBLIC_KEY }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:MINISIGN_PRIV) -or [string]::IsNullOrWhiteSpace($env:MINISIGN_PUB)) {
+            throw "Missing required Actions secrets: REELFINCH_MINISIGN_PRIVATE_KEY and REELFINCH_MINISIGN_PUBLIC_KEY."
+          }
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: "10"
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo and Rust target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend dependencies
+        shell: pwsh
+        run: pnpm install --frozen-lockfile
+
+      - name: Fetch and verify pinned media tools
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\fetch_tools.ps1
+
+      - name: Download and verify official Microsoft WebView2 Evergreen offline installer
+        id: wv2
+        shell: pwsh
+        run: |
+          $wv2Dir = Join-Path $env:RUNNER_TEMP "rf-prereqs"
+          New-Item -ItemType Directory -Path $wv2Dir -Force | Out-Null
+          $wv2Path = Join-Path $wv2Dir "MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
+          Invoke-WebRequest -Uri "https://go.microsoft.com/fwlink/p/?LinkId=2124703" -OutFile $wv2Path -UseBasicParsing
+          $sig = Get-AuthenticodeSignature -FilePath $wv2Path
+          if ($sig.Status -ne "Valid" -or $sig.SignerCertificate.Subject -notlike "*Microsoft Corporation*") {
+            throw "WebView2 installer signature verification failed: status=$($sig.Status) subject=$($sig.SignerCertificate.Subject)"
+          }
+          Write-Output "Verified Microsoft WebView2 installer ($((Get-Item $wv2Path).Length) bytes)"
+          "path=$wv2Path" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Run test suite
+        shell: pwsh
+        run: |
+          pnpm build
+          node --test browser_extension/bridge-client.test.mjs
+          cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Package and sign Windows x64 release
+        shell: pwsh
+        env:
+          MINISIGN_PRIV: ${{ secrets.REELFINCH_MINISIGN_PRIVATE_KEY }}
+          MINISIGN_PUB: ${{ secrets.REELFINCH_MINISIGN_PUBLIC_KEY }}
+          MINISIGN_PW: ${{ secrets.REELFINCH_MINISIGN_PASSWORD }}
+        run: |
+          $keyDir = Join-Path $env:RUNNER_TEMP "rf-signing"
+          $outDir = Join-Path $env:RUNNER_TEMP "rf-release-out"
+          New-Item -ItemType Directory -Path $keyDir -Force | Out-Null
+          New-Item -ItemType Directory -Path $outDir -Force | Out-Null
+          $keyPath = Join-Path $keyDir "reelfinch.key"
+          [System.IO.File]::WriteAllText($keyPath, $env:MINISIGN_PRIV.Trim() + "`n", [System.Text.UTF8Encoding]::new($false))
+          try {
+            powershell -NoProfile -ExecutionPolicy Bypass -File scripts\package_release.ps1 `
+              -Version "${{ steps.meta.outputs.version }}" `
+              -OutDir $outDir `
+              -DownloadBaseUrl "${{ steps.meta.outputs.download_base }}" `
+              -ProdUpdateBaseUrl "${{ steps.meta.outputs.prod_update_base }}" `
+              -ProdUpdatePubkey $env:MINISIGN_PUB.Trim() `
+              -RepoUrl "${{ steps.meta.outputs.repo_url }}" `
+              -SignKeyPath $keyPath `
+              -SignPassword $env:MINISIGN_PW `
+              -WebView2InstallerPath "${{ steps.wv2.outputs.path }}"
+          } finally {
+            Remove-Item -LiteralPath $keyDir -Recurse -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: Verify signed artifacts and clean release output
+        shell: pwsh
+        run: |
+          $outDir = Join-Path $env:RUNNER_TEMP "rf-release-out"
+          $ver = "${{ steps.meta.outputs.version }}"
+          $required = @(
+            "ReelFinch_${ver}_x64-setup.exe",
+            "ReelFinch_${ver}_x64-setup.exe.sig",
+            "ReelFinch_${ver}_x64-portable.zip",
+            "ReelFinch_${ver}_x64-portable.zip.sig",
+            "ReelFinch_${ver}_source.zip",
+            "installer-latest.json",
+            "installer-latest.json.sig",
+            "portable-latest.json",
+            "portable-latest.json.sig",
+            "SHA256SUMS.txt",
+            "RELEASE_NOTES.md"
+          )
+          foreach ($f in $required) {
+            $p = Join-Path $outDir $f
+            if (-not (Test-Path -LiteralPath $p)) {
+              throw "Missing expected release artifact: $f"
+            }
+          }
+          Write-Output "All 11 signed release artifacts verified."
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $outDir = Join-Path $env:RUNNER_TEMP "rf-release-out"
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $ver = "${{ steps.meta.outputs.version }}"
+          $notes = Join-Path $outDir "RELEASE_NOTES.md"
+          $files = @(
+            (Join-Path $outDir "ReelFinch_${ver}_x64-setup.exe"),
+            (Join-Path $outDir "ReelFinch_${ver}_x64-setup.exe.sig"),
+            (Join-Path $outDir "ReelFinch_${ver}_x64-portable.zip"),
+            (Join-Path $outDir "ReelFinch_${ver}_x64-portable.zip.sig"),
+            (Join-Path $outDir "ReelFinch_${ver}_source.zip"),
+            (Join-Path $outDir "installer-latest.json"),
+            (Join-Path $outDir "installer-latest.json.sig"),
+            (Join-Path $outDir "portable-latest.json"),
+            (Join-Path $outDir "portable-latest.json.sig"),
+            (Join-Path $outDir "SHA256SUMS.txt")
+          )
+          $ErrorActionPreference = "Continue"
+          gh release view $tag 2>&1 | Out-Null
+          $releaseExists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = "Stop"
+          if ($releaseExists) {
+            gh release upload $tag @files --clobber
+            if ($LASTEXITCODE -ne 0) { throw "gh release upload failed ($LASTEXITCODE)" }
+            gh release edit $tag --notes-file $notes --title "ReelFinch $tag"
+            if ($LASTEXITCODE -ne 0) { throw "gh release edit failed ($LASTEXITCODE)" }
+          } else {
+            $pre = if ("${{ inputs.prerelease }}" -eq "true") { @("--prerelease") } else { @() }
+            gh release create $tag @files --target "${{ github.sha }}" --title "ReelFinch $tag" --notes-file $notes @pre
+            if ($LASTEXITCODE -ne 0) { throw "gh release create failed ($LASTEXITCODE)" }
+          }
