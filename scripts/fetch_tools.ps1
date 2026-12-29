@@ -1,10 +1,16 @@
 param(
-    [string]$TargetDir = (Join-Path (Resolve-Path (Join-Path $PSScriptRoot "..")).Path "src-tauri\binaries"),
+    [string]$TargetDir = "",
     [switch]$Force
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
+
+if ([string]::IsNullOrWhiteSpace($TargetDir)) {
+    $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+    $TargetDir = Join-Path (Resolve-Path (Join-Path $scriptDir "..")).Path "src-tauri\binaries"
+}
 
 # Pinned official Windows x64 tool releases and SHA-256 checksums (RF01).
 $pins = @{
@@ -92,7 +98,7 @@ $ffDest = Join-Path $TargetDir "ffmpeg.exe"
 $fpDest = Join-Path $TargetDir "ffprobe.exe"
 $needFf = $Force -or -not (Test-Path $ffDest) -or -not (Test-Path $fpDest)
 if ($needFf) {
-    $zipTmp = Join-Path $TargetDir "ffmpeg_archive.zip.tmp"
+    $zipTmp = Join-Path $TargetDir "_ffmpeg_archive_tmp.zip"
     $extractDir = Join-Path $TargetDir "_ffmpeg_extract_tmp"
     try {
         Invoke-WebRequest -Uri $pins.ffmpeg_archive.Url -OutFile $zipTmp -UseBasicParsing

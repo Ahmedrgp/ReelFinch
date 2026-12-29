@@ -101,6 +101,7 @@ jobs:
         id: wv2
         shell: pwsh
         run: |
+          $ProgressPreference = "SilentlyContinue"
           $wv2Dir = Join-Path $env:RUNNER_TEMP "rf-prereqs"
           New-Item -ItemType Directory -Path $wv2Dir -Force | Out-Null
           $wv2Path = Join-Path $wv2Dir "MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
