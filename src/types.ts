@@ -481,9 +481,18 @@ export interface AppUpdateProgress {
   percent: number;
 }
 
+export interface WhatsNewPayload {
+  version: string;
+  notes_en: string[];
+  notes_ar: string[];
+}
+
 export interface AppUpdateStatus {
   current_version: string;
   package_kind: "portable" | "installer";
+  selected_package_kind?: "core" | "installer" | "portable" | string | null;
+  fallback_reason?: string | null;
+  update_stage?: string | null;
   arch?: string;
   status: string;
   latest_version: string | null;
@@ -504,6 +513,12 @@ export interface AppUpdateStatus {
   metered_connection?: boolean;
   active_work_deferred?: boolean;
   deferred_version?: string | null;
+  snoozed_until_ms?: number | null;
+  is_snoozed?: boolean;
+  should_auto_prompt?: boolean;
+  rollback_restored_version?: string | null;
+  whats_new_version?: string | null;
+  whats_new_deferred?: boolean;
   just_updated_to?: string | null;
   test_overrides_active?: boolean;
   last_message: string | null;

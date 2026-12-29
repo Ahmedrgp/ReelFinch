@@ -182,6 +182,16 @@ Var RfRelaunchFlag
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL
+  ; Remove app-owned files that may have arrived via core updates (never touches user downloads).
+  Delete "$INSTDIR\rf_*.exe"
+  Delete "$INSTDIR\rf_*.json"
+  Delete "$INSTDIR\.rf_update_tx.json"
+  Delete "$INSTDIR\.rf_update_health_ok.json"
+  Delete "$INSTDIR\.rf_update_rollback_notice.json"
+  RMDir /r "$INSTDIR\.rf_update_backup"
+  RMDir /r "$INSTDIR\.rf_update_staging"
+  RMDir /r "$INSTDIR\browser_extension"
+
   ; Downloads are NEVER removed. App settings in %LOCALAPPDATA%\ReelFinch are preserved by default.
   ${If} $UpdateMode <> 1
     ${IfNot} ${Silent}

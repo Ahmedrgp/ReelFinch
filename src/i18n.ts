@@ -404,6 +404,29 @@ export interface LocaleStrings {
   appUpdaterStatusDeferred: string;
   appUpdaterStatusApplying: string;
   appUpdaterAuthenticodeNote: string;
+  appUpdaterDialogTitle: string;
+  appUpdaterDialogBody: string;
+  appUpdaterDialogUpdateNow: string;
+  appUpdaterDialogRemindLater: string;
+  appUpdaterDialogWaiting: string;
+  appUpdaterDialogRestartNow: string;
+  appUpdaterDialogRestartPauseNote: string;
+  appUpdaterDialogWaitBtn: string;
+  appUpdaterDialogFailedRestored: string;
+  appUpdaterDialogOkBtn: string;
+  appUpdaterStageCheckingSig: string;
+  appUpdaterStagePreparing: string;
+  appUpdaterStageRestarting: string;
+  appUpdaterMeteredConfirmTitle: string;
+  appUpdaterMeteredConfirmBody: string;
+  appUpdaterMeteredContinueBtn: string;
+  appUpdaterFallbackNotice: string;
+  appUpdaterSnoozedLine: string;
+  appUpdaterMeteredLine: string;
+  appUpdaterSecuritySectionTitle: string;
+  whatsNewTitle: string;
+  whatsNewGotIt: string;
+  whatsNewEmpty: string;
   rf09PairingTitle: string;
   rf09PairingHint: string;
   rf09ApprovePair: string;
@@ -914,6 +937,29 @@ const AR: LocaleStrings = {
   appUpdaterStatusDeferred: "مؤجل",
   appUpdaterStatusApplying: "جارٍ التطبيق وإعادة التشغيل",
   appUpdaterAuthenticodeNote: "توقيع Windows Authenticode منفصل، وقد لا يكون موجودا في هذه النسخة.",
+  appUpdaterDialogTitle: "يتوفر الإصدار {version} من ReelFinch",
+  appUpdaterDialogBody: "حجم التنزيل: {size}. سيعاد تشغيل ReelFinch عند الانتهاء.",
+  appUpdaterDialogUpdateNow: "تحديث الآن",
+  appUpdaterDialogRemindLater: "ذكرني لاحقا",
+  appUpdaterDialogWaiting: "سيثبت التحديث بعد انتهاء التنزيلات الجارية.",
+  appUpdaterDialogRestartNow: "إعادة التشغيل الآن",
+  appUpdaterDialogRestartPauseNote: "سيتم إيقاف التنزيلات الجارية مؤقتا حتى يعاد التشغيل.",
+  appUpdaterDialogWaitBtn: "انتظار",
+  appUpdaterDialogFailedRestored: "لم ينجح التحديث. تمت استعادة الإصدار {version} ولم تتغير بياناتك.",
+  appUpdaterDialogOkBtn: "تمام",
+  appUpdaterStageCheckingSig: "جاري التحقق من التوقيع",
+  appUpdaterStagePreparing: "جاري تجهيز التحديث",
+  appUpdaterStageRestarting: "جاري إعادة التشغيل",
+  appUpdaterMeteredConfirmTitle: "الاتصال محدود",
+  appUpdaterMeteredConfirmBody: "أنت على شبكة محدودة. هل تريد تنزيل هذا التحديث الآن ({size})؟",
+  appUpdaterMeteredContinueBtn: "تنزيل الآن",
+  appUpdaterFallbackNotice: "يحتاج هذا التحديث إلى الحزمة الكاملة لأن ملفات الأدوات المحلية مختلفة.",
+  appUpdaterSnoozedLine: "تم تأجيل التنبيه لمدة 7 أيام.",
+  appUpdaterMeteredLine: "الاتصال الحالي محدود؛ التنزيل التلقائي متوقف.",
+  appUpdaterSecuritySectionTitle: "توقيع التحديثات",
+  whatsNewTitle: "ما الجديد في هذا التحديث",
+  whatsNewGotIt: "تمام",
+  whatsNewEmpty: "تم تحديث ReelFinch إلى الإصدار {version}.",
   rf09PairingTitle: "المتصفحات المرتبطة",
   rf09PairingHint: "يظهر هنا رمز من 6 أرقام عند طلب الربط من الإضافة.",
   rf09ApprovePair: "موافقة",
@@ -1424,6 +1470,29 @@ const EN: LocaleStrings = {
   appUpdaterStatusDeferred: "Deferred",
   appUpdaterStatusApplying: "Applying & restarting",
   appUpdaterAuthenticodeNote: "Windows Authenticode signing is separate and may be missing from this build.",
+  appUpdaterDialogTitle: "ReelFinch {version} is available",
+  appUpdaterDialogBody: "Download size: {size}. ReelFinch will restart when it is ready.",
+  appUpdaterDialogUpdateNow: "Update now",
+  appUpdaterDialogRemindLater: "Remind me later",
+  appUpdaterDialogWaiting: "The update will install when your downloads finish.",
+  appUpdaterDialogRestartNow: "Restart now",
+  appUpdaterDialogRestartPauseNote: "Active downloads will be paused until ReelFinch restarts.",
+  appUpdaterDialogWaitBtn: "Wait",
+  appUpdaterDialogFailedRestored: "The update did not work. ReelFinch {version} was restored and your data was not changed.",
+  appUpdaterDialogOkBtn: "OK",
+  appUpdaterStageCheckingSig: "Checking signature",
+  appUpdaterStagePreparing: "Preparing update",
+  appUpdaterStageRestarting: "Restarting",
+  appUpdaterMeteredConfirmTitle: "Metered connection",
+  appUpdaterMeteredConfirmBody: "You are on a metered connection. Download this update now ({size})?",
+  appUpdaterMeteredContinueBtn: "Download now",
+  appUpdaterFallbackNotice: "This update needs the full package because local media tools differ.",
+  appUpdaterSnoozedLine: "Reminders are snoozed for 7 days.",
+  appUpdaterMeteredLine: "Current connection is metered; automatic downloads are paused.",
+  appUpdaterSecuritySectionTitle: "Update signing",
+  whatsNewTitle: "What's New in v{version}",
+  whatsNewGotIt: "Got it",
+  whatsNewEmpty: "ReelFinch was updated to v{version}.",
   rf09PairingTitle: "Paired browsers",
   rf09PairingHint: "A 6-digit code appears here when the extension asks to pair.",
   rf09ApprovePair: "Approve",

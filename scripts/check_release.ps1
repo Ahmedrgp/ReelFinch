@@ -34,6 +34,32 @@ function Read-Utf8Text([string]$Path) {
     return [System.IO.File]::ReadAllText($Path, [System.Text.Encoding]::UTF8)
 }
 
+function Test-CoreAllowedPath([string]$RawPath) {
+    if ([string]::IsNullOrWhiteSpace($RawPath)) { return $false }
+    if ($RawPath.StartsWith("/") -or $RawPath.StartsWith("\") -or $RawPath.Contains(":")) { return $false }
+    $norm = $RawPath.Replace('\', '/')
+    if ($norm.EndsWith("/") -or $norm.Contains("//")) { return $false }
+    $parts = $norm -split '/'
+    foreach ($p in $parts) {
+        if ($p -eq "" -or $p -eq "." -or $p -eq "..") { return $false }
+    }
+    if ($parts.Length -eq 1) {
+        $low = $parts[0].ToLowerInvariant()
+        return (
+            $low -eq "reelfinch.exe" -or
+            ($low.StartsWith("rf_") -and $low.EndsWith(".exe") -and $low.Length -gt 7) -or
+            ($low.StartsWith("rf_") -and $low.EndsWith(".json") -and $low.Length -gt 8) -or
+            $low -eq "license" -or
+            $low -eq "notice" -or
+            $low -eq "third_party_notices.md"
+        )
+    }
+    if ($parts[0].Equals("browser_extension", [System.StringComparison]::OrdinalIgnoreCase) -and $parts.Length -ge 2) {
+        return $true
+    }
+    return $false
+}
+
 function Test-ForbiddenCopy([string]$Text, [string]$Label) {
     $emDash = [char]0x2014
     $enDash = [char]0x2013
@@ -151,6 +177,18 @@ function Format-CleanPubkey([string]$Raw) {
     return ($trimmed -replace '\s', '')
 }
 
+function Get-PinnedToolHashesFromFetchScript([string]$FetchScriptPath) {
+    $result = @{}
+    if (-not (Test-Path -LiteralPath $FetchScriptPath -PathType Leaf)) {
+        return $result
+    }
+    $text = Read-Utf8Text $FetchScriptPath
+    if ($text -match 'FfmpegSha\s*=\s*"([0-9a-fA-F]{64})"') { $result["ffmpeg.exe"] = $Matches[1].ToLowerInvariant() }
+    if ($text -match 'FfprobeSha\s*=\s*"([0-9a-fA-F]{64})"') { $result["ffprobe.exe"] = $Matches[1].ToLowerInvariant() }
+    if ($text -match 'quickjs\s*=\s*@\{[\s\S]*?Sha256\s*=\s*"([0-9a-fA-F]{64})"') { $result["qjs.exe"] = $Matches[1].ToLowerInvariant() }
+    return $result
+}
+
 # 1. Version parity across all 4 project manifests.
 $cargoPath = Join-Path $RepoRoot "src-tauri\Cargo.toml"
 $tauriConfPath = Join-Path $RepoRoot "src-tauri\tauri.conf.json"
@@ -213,7 +251,20 @@ foreach ($langKey in @("notes_en", "notes_ar")) {
 }
 Write-Output "PASS: release_notes/$Version.json valid (EN=$($notesObj.notes_en.Count), AR=$($notesObj.notes_ar.Count))."
 
-# 3. Optional cryptographic + SHA-256 + size + manifest verification mode.
+# 2b. SETTINGS_VERSION schema-migration guard (MASTER_PLAN Section 5 & RF17-8).
+$storeRsPath = Join-Path $RepoRoot "src-tauri\src\store.rs"
+if (Test-Path -LiteralPath $storeRsPath -PathType Leaf) {
+    $storeRs = Read-Utf8Text $storeRsPath
+    if ($storeRs -match 'pub\s+const\s+SETTINGS_VERSION\s*:\s*u32\s*=\s*(\d+)\s*;') {
+        $settingsVer = [int]$Matches[1]
+        if ($settingsVer -ne 1) {
+            throw "SETTINGS_VERSION changed to $settingsVer. Add explicit data schema backup and rollback support before raising SETTINGS_VERSION."
+        }
+        Write-Output "PASS: SETTINGS_VERSION remains 1."
+    }
+}
+
+# 3. Optional cryptographic + SHA-256 + size + core allow-list + manifest verification mode.
 if (-not [string]::IsNullOrWhiteSpace($VerifyReleaseDir)) {
     $dirFull = [System.IO.Path]::GetFullPath($VerifyReleaseDir)
     if (-not (Test-Path -LiteralPath $dirFull -PathType Container)) {
@@ -242,21 +293,37 @@ if (-not [string]::IsNullOrWhiteSpace($VerifyReleaseDir)) {
     [System.IO.File]::WriteAllText($tmpPubPath, $cleanPub, [System.Text.UTF8Encoding]::new($false))
 
     try {
+        $coreName = "ReelFinch_${Version}_x64-core.zip"
         $setupName = "ReelFinch_${Version}_x64-setup.exe"
         $offlineSetupName = "ReelFinch_${Version}_x64-offline-setup.exe"
         $portableName = "ReelFinch_${Version}_x64-portable.zip"
         $sourceName = "ReelFinch_${Version}_source.zip"
 
+        $corePath = Join-Path $dirFull $coreName
         $setupPath = Join-Path $dirFull $setupName
         $offlineSetupPath = Join-Path $dirFull $offlineSetupName
         $portablePath = Join-Path $dirFull $portableName
         $sourcePath = Join-Path $dirFull $sourceName
+        $coreManifestPath = Join-Path $dirFull "core-latest.json"
         $instManifestPath = Join-Path $dirFull "installer-latest.json"
         $portManifestPath = Join-Path $dirFull "portable-latest.json"
         $sumsPath = Join-Path $dirFull "SHA256SUMS.txt"
         $relNotesMdPath = Join-Path $dirFull "RELEASE_NOTES.md"
 
-        foreach ($reqFile in @($setupName, "$setupName.sig", $portableName, "$portableName.sig", "installer-latest.json", "installer-latest.json.sig", "portable-latest.json", "portable-latest.json.sig", "SHA256SUMS.txt", "RELEASE_NOTES.md")) {
+        $hasCore = Test-Path -LiteralPath $corePath -PathType Leaf
+        $hasCoreManifest = Test-Path -LiteralPath $coreManifestPath -PathType Leaf
+        $requiredList = @(
+            $setupName, "$setupName.sig",
+            $portableName, "$portableName.sig",
+            "installer-latest.json", "installer-latest.json.sig",
+            "portable-latest.json", "portable-latest.json.sig",
+            "SHA256SUMS.txt", "RELEASE_NOTES.md"
+        )
+        if ($hasCore -or $hasCoreManifest) {
+            $requiredList += @($coreName, "$coreName.sig", "core-latest.json", "core-latest.json.sig")
+        }
+
+        foreach ($reqFile in $requiredList) {
             $p = Join-Path $dirFull $reqFile
             if (-not (Test-Path -LiteralPath $p -PathType Leaf)) {
                 throw "Missing required release artifact: $reqFile"
@@ -280,7 +347,7 @@ if (-not [string]::IsNullOrWhiteSpace($VerifyReleaseDir)) {
             throw "RELEASE_NOTES.md contains forbidden U+2013/U+2014 dash."
         }
 
-        # Verify size bounds (MiB, matching app_updater.rs MAX_PACKAGE_BYTES).
+        # Verify size bounds.
         $mb = 1024L * 1024L
         $setupSize = (Get-Item -LiteralPath $setupPath).Length
         if ($setupSize -le 0 -or $setupSize -gt (100L * $mb)) {
@@ -297,6 +364,40 @@ if (-not [string]::IsNullOrWhiteSpace($VerifyReleaseDir)) {
         $portableSize = (Get-Item -LiteralPath $portablePath).Length
         if ($portableSize -le 0 -or $portableSize -gt (120L * $mb)) {
             throw "Size out of bounds for ${portableName}: $portableSize bytes (expected > 0 and <= $(120L * $mb) bytes / 120 MB)."
+        }
+
+        $coreSize = 0L
+        if ($hasCore) {
+            $coreSize = (Get-Item -LiteralPath $corePath).Length
+            if ($coreSize -le 0 -or $coreSize -gt 8000000L) {
+                throw "Size out of bounds for ${coreName}: $coreSize bytes (expected > 0 and <= 8000000 bytes / 8 MB)."
+            }
+            if ($coreSize -gt 7200000L) {
+                Write-Warning "Core ZIP exceeds 7,200,000-byte warning threshold: $coreSize bytes."
+            }
+
+            # Verify strict allow-list inside core ZIP.
+            Add-Type -AssemblyName System.IO.Compression
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $cz = [System.IO.Compression.ZipFile]::OpenRead($corePath)
+            try {
+                $sawManifest = $false
+                foreach ($ent in $cz.Entries) {
+                    if ($ent.FullName.EndsWith("/") -or $ent.FullName.EndsWith("\")) { continue }
+                    if (-not (Test-CoreAllowedPath $ent.FullName)) {
+                        throw "Core ZIP contains disallowed entry outside allow-list: '$($ent.FullName)'."
+                    }
+                    if ($ent.FullName.Equals("rf_manifest.json", [System.StringComparison]::OrdinalIgnoreCase)) {
+                        $sawManifest = $true
+                    }
+                }
+                if (-not $sawManifest) {
+                    throw "Core ZIP is missing rf_manifest.json."
+                }
+            } finally {
+                $cz.Dispose()
+            }
+            Write-Output "PASS: Core ZIP allow-list and size budget verified ($coreSize bytes)."
         }
 
         # Verify SHA256SUMS.txt completeness and every listed hash.
@@ -332,6 +433,7 @@ if (-not [string]::IsNullOrWhiteSpace($VerifyReleaseDir)) {
         $requiredInSums = New-Object System.Collections.Generic.List[string]
         $requiredInSums.Add($setupName)
         $requiredInSums.Add($portableName)
+        if ($hasCore) { $requiredInSums.Add($coreName) }
         if ($hasOffline) { $requiredInSums.Add($offlineSetupName) }
         if (Test-Path -LiteralPath $sourcePath -PathType Leaf) { $requiredInSums.Add($sourceName) }
         foreach ($rf in $requiredInSums) {
@@ -366,7 +468,47 @@ if (-not [string]::IsNullOrWhiteSpace($VerifyReleaseDir)) {
             Write-Output "PASS: Verified signature for $payloadName."
         }
 
-        # Verify manifest metadata bindings.
+        # Verify core-latest.json schema if present.
+        $coreObj = $null
+        if ($hasCoreManifest) {
+            $coreObj = (Read-Utf8Text $coreManifestPath) | ConvertFrom-Json
+            if ([int]$coreObj.schema -ne 1) { throw "core-latest.json schema must be 1." }
+            if ([string]$coreObj.version -ne $Version) { throw "core-latest.json version mismatch." }
+            if ([string]$coreObj.package_kind -ne "core") { throw "core-latest.json package_kind must be 'core'." }
+            if ([string]$coreObj.arch -ne "x86_64") { throw "core-latest.json arch must be 'x86_64'." }
+            if (-not ([string]$coreObj.url).EndsWith("/$coreName")) { throw "core-latest.json url does not target $coreName." }
+            if ([long]$coreObj.size_bytes -ne [long]$coreSize) { throw "core-latest.json size_bytes mismatch." }
+            if (([string]$coreObj.sha256).ToLowerInvariant() -ne $sumMap[$coreName]) { throw "core-latest.json sha256 mismatch." }
+            $expCoreSig = (Read-Utf8Text "$corePath.sig").Trim()
+            if (([string]$coreObj.signature).Trim() -ne $expCoreSig) { throw "core-latest.json signature mismatch." }
+            if ($null -eq $coreObj.tools -or $null -eq $coreObj.full -or $null -eq $coreObj.full.installer -or $null -eq $coreObj.full.portable) {
+                throw "core-latest.json missing required tools or full fallback blocks."
+            }
+            if (-not ($coreObj.notes_en -is [System.Array]) -or $coreObj.notes_en.Count -lt 1) {
+                throw "core-latest.json notes_en must be a non-empty array."
+            }
+            if (-not ($coreObj.notes_ar -is [System.Array]) -or $coreObj.notes_ar.Count -lt 1) {
+                throw "core-latest.json notes_ar must be a non-empty array."
+            }
+            Write-Output "PASS: Manifest bindings verified for core-latest.json."
+        }
+
+        # Verify legacy installer-latest.json & portable-latest.json metadata bindings.
+        $portObj = (Read-Utf8Text $portManifestPath) | ConvertFrom-Json
+        $portBridgesCore = ([string]$portObj.url).EndsWith("/$coreName")
+        if ($portBridgesCore) {
+            if ($null -eq $coreObj) {
+                throw "portable-latest.json points to $coreName, but core-latest.json is missing."
+            }
+            $pinnedTools = Get-PinnedToolHashesFromFetchScript (Join-Path $RepoRoot "scripts\fetch_tools.ps1")
+            foreach ($tk in $pinnedTools.Keys) {
+                $tp = $coreObj.tools.PSObject.Properties[$tk]
+                if ($null -eq $tp -or ([string]$tp.Value).ToLowerInvariant() -ne $pinnedTools[$tk]) {
+                    throw "portable-latest.json cannot bridge to core ZIP because tool '$tk' hash does not match pinned v1.0.0 hash."
+                }
+            }
+        }
+
         $manifestChecks = @(
             @{
                 Name = "installer-latest.json"
@@ -381,10 +523,10 @@ if (-not [string]::IsNullOrWhiteSpace($VerifyReleaseDir)) {
                 Name = "portable-latest.json"
                 Path = $portManifestPath
                 Kind = "portable"
-                TargetName = $portableName
-                TargetSize = $portableSize
-                TargetHash = $sumMap[$portableName]
-                TargetSigPath = "$portablePath.sig"
+                TargetName = if ($portBridgesCore) { $coreName } else { $portableName }
+                TargetSize = if ($portBridgesCore) { $coreSize } else { $portableSize }
+                TargetHash = if ($portBridgesCore) { $sumMap[$coreName] } else { $sumMap[$portableName] }
+                TargetSigPath = if ($portBridgesCore) { "$corePath.sig" } else { "$portablePath.sig" }
             }
         )
 

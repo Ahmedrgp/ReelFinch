@@ -25,8 +25,8 @@ path = "src/bin/rf_verify_update.rs"
 required-features = ["dev-tools"]
 
 [[bin]]
-name = "rf_portable_updater"
-path = "src/bin/rf_portable_updater.rs"
+name = "rf_updater"
+path = "src/bin/rf_updater.rs"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

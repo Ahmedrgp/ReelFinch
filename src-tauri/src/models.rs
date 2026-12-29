@@ -350,6 +350,10 @@ pub struct PersistedSettings {
     pub completed_downloads_count: u32,
     #[serde(default)]
     pub community_prompt_dismissed: bool,
+    #[serde(default)]
+    pub update_snoozed_until_ms: Option<u64>,
+    #[serde(default)]
+    pub last_seen_whats_new_version: Option<String>,
 }
 
 fn default_hotkey_chord() -> String {
@@ -412,6 +416,8 @@ pub struct AppSettings {
     pub pinned_taskbar_task_id: Option<u64>,
     pub completed_downloads_count: u32,
     pub community_prompt_dismissed: bool,
+    pub update_snoozed_until_ms: Option<u64>,
+    pub last_seen_whats_new_version: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -478,6 +484,10 @@ pub struct SettingsPatch {
     pub pinned_taskbar_task_id: Option<u64>,
     pub completed_downloads_count: Option<u32>,
     pub community_prompt_dismissed: Option<bool>,
+    /// Provide `Some(0)` to clear snooze, or `Some(ms)` to persist snooze until epoch ms (clamped to 7 days).
+    pub update_snoozed_until_ms: Option<u64>,
+    /// Provide `Some("")` to clear, or `Some(version)` to record seen What's New version.
+    pub last_seen_whats_new_version: Option<String>,
 }
 
 fn default_settings_version() -> u32 {

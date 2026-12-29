@@ -65,6 +65,8 @@ fn sample_settings(smart_enabled: bool) -> AppSettings {
         pinned_taskbar_task_id: None,
         completed_downloads_count: 0,
         community_prompt_dismissed: false,
+        update_snoozed_until_ms: None,
+        last_seen_whats_new_version: None,
     }
 }
 

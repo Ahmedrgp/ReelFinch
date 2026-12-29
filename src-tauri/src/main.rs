@@ -6,16 +6,19 @@ fn main() {
         std::process::exit(reelfinch_lib::webview_check::EXIT_CODE_MISSING_WEBVIEW2);
     }
 
-    // 2. Pre-React Portable Lite isolation & read-only guard.
+    // 2. Pre-React interrupted update recovery for BOTH Installed and Portable modes.
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(exe_dir) = exe.parent() {
+            if let Err(e) = reelfinch_lib::update_tx::recover_interrupted_tx(exe_dir) {
+                eprintln!("[UPDATE_RECOVERY_WARN] {}", e.message);
+            }
+        }
+    }
+
+    // 3. Pre-React Portable Lite isolation & read-only guard.
     if let Some(pctx) = reelfinch_lib::portable::resolve_portable_context() {
         match reelfinch_lib::portable::check_portable_dir_writable(&pctx.exe_dir) {
             Ok(verified_ctx) => {
-                // Recover any interrupted portable update transaction BEFORE launching UI.
-                if let Err(e) =
-                    reelfinch_lib::app_updater::recover_interrupted_portable_tx(&verified_ctx.exe_dir)
-                {
-                    eprintln!("[PORTABLE_RECOVERY_WARN] {}", e.message);
-                }
                 reelfinch_lib::portable::apply_portable_webview2_env(&verified_ctx);
             }
             Err(_) => {

@@ -220,6 +220,8 @@ impl AppStore {
             pinned_taskbar_task_id: p.pinned_taskbar_task_id,
             completed_downloads_count: p.completed_downloads_count,
             community_prompt_dismissed: p.community_prompt_dismissed,
+            update_snoozed_until_ms: p.update_snoozed_until_ms,
+            last_seen_whats_new_version: p.last_seen_whats_new_version.clone(),
         }
     }
 
@@ -403,6 +405,21 @@ impl AppStore {
         }
         if let Some(v) = patch.community_prompt_dismissed {
             current.community_prompt_dismissed = v;
+        }
+        if let Some(v) = patch.update_snoozed_until_ms {
+            current.update_snoozed_until_ms = if v == 0 {
+                None
+            } else {
+                crate::app_updater::clamp_snooze_until(Some(v), now_ms())
+            };
+        }
+        if let Some(v) = patch.last_seen_whats_new_version {
+            let trimmed = v.trim();
+            current.last_seen_whats_new_version = if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            };
         }
         let fallback_dir = default_download_dir();
         normalize_persisted_settings(&mut current, &fallback_dir);
@@ -1103,11 +1120,14 @@ pub fn default_persisted_settings() -> PersistedSettings {
         pinned_taskbar_task_id: None,
         completed_downloads_count: 0,
         community_prompt_dismissed: false,
+        update_snoozed_until_ms: None,
+        last_seen_whats_new_version: None,
     }
 }
 
 fn normalize_persisted_settings(s: &mut PersistedSettings, fallback_dir: &str) {
     s.version = SETTINGS_VERSION;
+    s.update_snoozed_until_ms = crate::app_updater::clamp_snooze_until(s.update_snoozed_until_ms, now_ms());
     if s.default_dir.trim().is_empty() {
         s.default_dir = fallback_dir.to_string();
     }

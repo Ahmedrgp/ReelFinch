@@ -25,6 +25,7 @@ pub mod taskbar;
 pub mod theme;
 pub mod tools;
 pub mod tray;
+pub mod update_tx;
 pub mod updater;
 pub mod verify;
 pub mod webview_check;
@@ -3992,13 +3993,109 @@ fn get_queue_save_error(state: State<'_, AppState>) -> Option<String> {
     state.queue_save_error.lock().ok().and_then(|g| g.clone())
 }
 
+fn apply_persisted_snooze_fields(
+    st: &AppState,
+    status: &mut app_updater::AppUpdateStatus,
+    window_visible: bool,
+    manual_check: bool,
+) {
+    let cfg = st.store.load_persisted_settings().ok();
+    let now = now_ms();
+    let snoozed_until = cfg
+        .as_ref()
+        .and_then(|c| app_updater::clamp_snooze_until(c.update_snoozed_until_ms, now));
+    let auto_check = cfg.as_ref().map(|c| c.auto_check_app_updates).unwrap_or(true);
+    let skip_metered = cfg
+        .as_ref()
+        .map(|c| c.skip_update_download_on_metered)
+        .unwrap_or(true);
+    let metered = app_updater::is_connection_metered();
+    let snoozed = snoozed_until.is_some();
+
+    status.metered_connection = metered;
+    status.snoozed_until_ms = snoozed_until;
+    status.is_snoozed = snoozed;
+    if manual_check {
+        status.should_auto_prompt = false;
+    } else {
+        status.should_auto_prompt = app_updater::should_auto_show_update_dialog(
+            status.update_available && status.status != "verified_staged" && status.status != "applying",
+            auto_check,
+            skip_metered,
+            metered,
+            window_visible,
+            false,
+            clipboard::is_fullscreen_or_busy(),
+            snoozed_until,
+            now,
+        );
+    }
+}
+
 #[tauri::command]
-fn get_app_update_status(state: tauri::State<'_, AppState>) -> app_updater::AppUpdateStatus {
-    state
+fn get_app_update_status(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> app_updater::AppUpdateStatus {
+    let win_visible = app
+        .get_webview_window("main")
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(!state.in_tray.load(Ordering::Acquire));
+    let mut snap = state
         .app_update_state
         .lock()
         .map(|g| g.clone())
-        .unwrap_or_else(|_| app_updater::get_app_update_status())
+        .unwrap_or_else(|_| app_updater::get_app_update_status());
+    if win_visible && snap.whats_new_deferred && snap.whats_new_version.is_some() {
+        snap.whats_new_deferred = false;
+        if let Ok(mut g) = state.app_update_state.lock() {
+            g.whats_new_deferred = false;
+        }
+    }
+    apply_persisted_snooze_fields(&state, &mut snap, win_visible, false);
+    if let Ok(mut g) = state.app_update_state.lock() {
+        g.metered_connection = snap.metered_connection;
+        g.snoozed_until_ms = snap.snoozed_until_ms;
+        g.is_snoozed = snap.is_snoozed;
+        g.should_auto_prompt = snap.should_auto_prompt;
+    }
+    snap
+}
+
+#[tauri::command]
+fn get_whats_new_notes() -> app_updater::WhatsNewPayload {
+    app_updater::get_compiled_whats_new()
+}
+
+#[tauri::command]
+fn mark_whats_new_seen(app: AppHandle, state: State<'_, AppState>, version: String) {
+    let clean = version.trim().to_string();
+    if clean.is_empty() {
+        return;
+    }
+    let _ = state.store.update_settings(SettingsPatch {
+        last_seen_whats_new_version: Some(clean),
+        ..SettingsPatch::default()
+    });
+    if let Ok(mut g) = state.app_update_state.lock() {
+        g.whats_new_version = None;
+        g.whats_new_deferred = false;
+        let _ = app.emit("rf-app-update-changed", g.clone());
+    }
+}
+
+#[tauri::command]
+fn dismiss_rollback_notice(app: AppHandle, state: State<'_, AppState>) {
+    if let Ok(mut g) = state.app_update_state.lock() {
+        g.rollback_restored_version = None;
+        if g.update_stage.as_deref() == Some("rolled_back") {
+            g.update_stage = None;
+        }
+        if g.status == "rolled_back" {
+            g.status = "idle".to_string();
+        }
+        let _ = app.emit("rf-app-update-changed", g.clone());
+    }
 }
 
 #[tauri::command]
@@ -4007,14 +4104,24 @@ async fn check_app_update(app: AppHandle) -> Result<app_updater::AppUpdateStatus
     let res = tauri::async_runtime::spawn_blocking(move || {
         let st = app_bg.state::<AppState>();
         let pkg = portable::current_package_kind();
-        match app_updater::check_app_update(pkg) {
+        let exe_dir = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(Path::to_path_buf))
+            .unwrap_or_default();
+        let tools = st.current_tools();
+        match app_updater::check_app_update_with_tools(pkg, &exe_dir, &tools) {
             Ok(mut updated) => {
                 if let Ok(mut g) = st.app_update_state.lock() {
                     if let Some(ref j) = g.just_updated_to {
                         updated.just_updated_to = Some(j.clone());
                     }
+                    if let Some(ref wv) = g.whats_new_version {
+                        updated.whats_new_version = Some(wv.clone());
+                        updated.whats_new_deferred = g.whats_new_deferred;
+                    }
                     updated.consecutive_failures = 0;
                     updated.next_check_backoff_secs = Some(app_updater::compute_backoff_secs(0));
+                    apply_persisted_snooze_fields(&st, &mut updated, true, true);
                     *g = updated.clone();
                 }
                 let _ = app_bg.emit("rf-app-update-changed", updated.clone());
@@ -4032,6 +4139,7 @@ async fn check_app_update(app: AppHandle) -> Result<app_updater::AppUpdateStatus
                     Some(app_updater::compute_backoff_secs(snap.consecutive_failures));
                 snap.last_message = Some(crate::error::sanitize_sensitive_text(&e.message));
                 snap.error_code = Some(e.code.clone());
+                apply_persisted_snooze_fields(&st, &mut snap, true, true);
                 if let Ok(mut g) = st.app_update_state.lock() {
                     *g = snap.clone();
                 }
@@ -4051,18 +4159,43 @@ async fn download_and_verify_app_update(
     app: AppHandle,
     manifest_url: Option<String>,
     pubkey_override: Option<String>,
+    allow_metered: Option<bool>,
 ) -> Result<app_updater::AppUpdateStatus, AppError> {
     let app_bg = app.clone();
     let res = tauri::async_runtime::spawn_blocking(move || {
         let st = app_bg.state::<AppState>();
+        let skip_metered = st
+            .store
+            .load_persisted_settings()
+            .map(|c| c.skip_update_download_on_metered)
+            .unwrap_or(true);
+        if skip_metered && app_updater::is_connection_metered() && !allow_metered.unwrap_or(false) {
+            let size_hint = st
+                .app_update_state
+                .lock()
+                .ok()
+                .and_then(|g| g.artifact_size_bytes)
+                .unwrap_or(0);
+            return Err(AppError::new(
+                "metered_confirmation_required",
+                format!("Connection is metered. Confirm downloading {size_hint} bytes before continuing."),
+            ));
+        }
+
         st.app_update_cancel.store(false, Ordering::Release);
         let cancel_flag = Arc::clone(&st.app_update_cancel);
         let staging_dir = st.store.data_dir().join("app_updates");
         let pkg = portable::current_package_kind();
+        let exe_dir = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(Path::to_path_buf))
+            .unwrap_or_default();
+        let tools = st.current_tools();
 
         {
             if let Ok(mut g) = st.app_update_state.lock() {
                 g.status = "downloading".to_string();
+                g.update_stage = Some("downloading".to_string());
                 g.error_code = None;
                 g.last_message = None;
                 g.progress = Some(app_updater::AppUpdateProgress {
@@ -4106,18 +4239,34 @@ async fn download_and_verify_app_update(
             }
         };
 
-        let result = app_updater::download_and_verify_app_update_with_progress(
+        let app_stage = app_bg.clone();
+        let state_stage = Arc::clone(&st.app_update_state);
+        let stage_cb = move |stage_name: &str| {
+            if let Ok(mut g) = state_stage.lock() {
+                g.update_stage = Some(stage_name.to_string());
+                let _ = app_stage.emit("rf-app-update-changed", g.clone());
+            }
+        };
+
+        let result = app_updater::download_and_verify_app_update_full(
             manifest_url.as_deref(),
             pkg,
             pubkey_override.as_deref(),
             &staging_dir,
+            &exe_dir,
+            &tools,
             Some(&cancel_flag),
             Some(&progress_cb),
+            Some(&stage_cb),
         );
         match result {
             Ok(mut ok_st) => {
                 let active = st.queue.lock().map(|q| q.summary().active).unwrap_or(0);
                 ok_st.active_work_deferred = active > 0;
+                if active > 0 {
+                    ok_st.update_stage = Some("waiting_for_downloads".to_string());
+                }
+                apply_persisted_snooze_fields(&st, &mut ok_st, true, true);
                 if let Ok(mut g) = st.app_update_state.lock() {
                     *g = ok_st.clone();
                 }
@@ -4126,6 +4275,9 @@ async fn download_and_verify_app_update(
             }
             Err(e) => {
                 let _ = st.store.append_error_log("app_updater", &e.message);
+                if e.code == "update_cancelled" {
+                    let _ = fs::remove_dir_all(&staging_dir);
+                }
                 let mut snap = st
                     .app_update_state
                     .lock()
@@ -4136,9 +4288,11 @@ async fn download_and_verify_app_update(
                 } else {
                     "error".to_string()
                 };
+                snap.update_stage = None;
                 snap.progress = None;
                 snap.last_message = Some(crate::error::sanitize_sensitive_text(&e.message));
                 snap.error_code = Some(e.code.clone());
+                apply_persisted_snooze_fields(&st, &mut snap, true, true);
                 if let Ok(mut g) = st.app_update_state.lock() {
                     *g = snap.clone();
                 }
@@ -4154,11 +4308,24 @@ async fn download_and_verify_app_update(
 
 #[tauri::command]
 fn cancel_app_update_download(app: AppHandle, state: State<'_, AppState>) {
+    let can_cancel = state
+        .app_update_state
+        .lock()
+        .map(|g| g.status != "applying" && g.update_stage.as_deref() != Some("restarting"))
+        .unwrap_or(false);
+    if !can_cancel {
+        return;
+    }
     state.app_update_cancel.store(true, Ordering::Release);
+    let staging_dir = state.store.data_dir().join("app_updates");
+    let _ = fs::remove_dir_all(&staging_dir);
     if let Ok(mut g) = state.app_update_state.lock() {
-        if g.status == "downloading" {
+        if g.status == "downloading" || g.status == "verified_staged" {
             g.status = "available".to_string();
+            g.update_stage = None;
+            g.staged_path = None;
             g.progress = None;
+            g.active_work_deferred = false;
             let _ = app.emit("rf-app-update-changed", g.clone());
         }
     }
@@ -4166,8 +4333,16 @@ fn cancel_app_update_download(app: AppHandle, state: State<'_, AppState>) {
 
 #[tauri::command]
 fn defer_app_update(app: AppHandle, state: State<'_, AppState>) -> app_updater::AppUpdateStatus {
+    let snooze_until = now_ms().saturating_add(app_updater::UPDATE_SNOOZE_MS);
+    let _ = state.store.update_settings(SettingsPatch {
+        update_snoozed_until_ms: Some(snooze_until),
+        ..SettingsPatch::default()
+    });
     let updated = if let Ok(mut g) = state.app_update_state.lock() {
         g.deferred_version = g.latest_version.clone();
+        g.snoozed_until_ms = Some(snooze_until);
+        g.is_snoozed = true;
+        g.should_auto_prompt = false;
         g.status = "deferred".to_string();
         g.clone()
     } else {
@@ -4181,11 +4356,13 @@ fn defer_app_update(app: AppHandle, state: State<'_, AppState>) -> app_updater::
 fn apply_staged_app_update(
     app: AppHandle,
     state: State<'_, AppState>,
+    force_restart: Option<bool>,
 ) -> Result<app_updater::AppUpdateStatus, AppError> {
     let active_count = state.queue.lock().map(|q| q.summary().active).unwrap_or(0);
-    if active_count > 0 {
+    if active_count > 0 && !force_restart.unwrap_or(false) {
         let updated = if let Ok(mut g) = state.app_update_state.lock() {
             g.active_work_deferred = true;
+            g.update_stage = Some("waiting_for_downloads".to_string());
             g.last_message = Some(format!(
                 "Update ready. Waiting for {active_count} active download(s) to finish before restarting."
             ));
@@ -4195,6 +4372,27 @@ fn apply_staged_app_update(
         };
         let _ = app.emit("rf-app-update-changed", updated.clone());
         return Ok(updated);
+    }
+
+    if active_count > 0 && force_restart.unwrap_or(false) {
+        state.terminate_all_jobs();
+        if let Ok(mut q) = state.queue.lock() {
+            let active_ids: Vec<u64> = q
+                .tasks()
+                .iter()
+                .filter(|t| !t.is_parent && t.status.is_active())
+                .map(|t| t.task_id)
+                .collect();
+            for tid in active_ids {
+                let _ = q.update_task(tid, |t| {
+                    t.status = TaskStatus::Paused;
+                    t.speed_bps = None;
+                    t.eta_secs = None;
+                    t.updated_at_ms = now_ms();
+                });
+            }
+        }
+        let _ = state.persist_queue_with_notify(&app);
     }
 
     let snap = state
@@ -4226,6 +4424,10 @@ fn apply_staged_app_update(
     )?;
 
     let pkg = portable::current_package_kind();
+    let selected_kind = snap
+        .selected_package_kind
+        .as_deref()
+        .unwrap_or(if pkg == "portable" { "portable" } else { "installer" });
     app_updater::write_pending_upgrade_marker(state.store.data_dir(), &target_version, pkg)?;
 
     let current_exe = std::env::current_exe()
@@ -4236,12 +4438,104 @@ fn apply_staged_app_update(
         .to_path_buf();
     let my_pid = std::process::id();
 
-    if pkg == "portable" {
-        let helper = exe_dir.join("rf_portable_updater.exe");
-        if !helper.is_file() {
-            return Err(AppError::io("rf_portable_updater.exe is missing beside reelfinch.exe."));
+    let cfg = state.store.load_settings().ok();
+    let lang_arg = match cfg.as_ref().map(|c| c.language).unwrap_or(Language::Ar) {
+        Language::Ar => "ar",
+        Language::En => "en",
+    };
+    let dark_theme = match cfg.as_ref().map(|c| c.theme_mode.as_str()).unwrap_or("system") {
+        "light" => false,
+        "dark" => true,
+        _ => theme::system_prefers_dark(),
+    };
+    let theme_arg = if dark_theme { "dark" } else { "light" };
+
+    if selected_kind == "core" {
+        let staging_dir = staged_path
+            .parent()
+            .ok_or_else(|| AppError::io("Staged package has no parent directory."))?
+            .join("extracted");
+        if !staging_dir.is_dir() {
+            update_tx::stage_core_zip_verified(&staged_path, &staging_dir, &exe_dir)?;
+        } else {
+            let _ = update_tx::verify_staging_dir(&staging_dir)?;
         }
-        std::process::Command::new(&helper)
+
+        // Launch a staged copy of rf_updater.exe from %TEMP% so the target folder's helper is never locked.
+        let run_dir = std::env::temp_dir().join(format!("rf_updater_run_{}", uuid::Uuid::new_v4().simple()));
+        fs::create_dir_all(&run_dir)
+            .map_err(|e| AppError::io(format!("Create helper run dir failed: {e}")))?;
+        let src_helper = {
+            let staged_h = staging_dir.join("rf_updater.exe");
+            if staged_h.is_file() {
+                staged_h
+            } else {
+                exe_dir.join("rf_updater.exe")
+            }
+        };
+        if !src_helper.is_file() {
+            return Err(AppError::io("rf_updater.exe is missing from staged update and app directory."));
+        }
+        let staged_helper_copy = run_dir.join("rf_updater.exe");
+        fs::copy(&src_helper, &staged_helper_copy)
+            .map_err(|e| AppError::io(format!("Copy staged rf_updater.exe failed: {e}")))?;
+        let pub_file = run_dir.join("reelfinch.pub");
+        fs::write(&pub_file, pubkey.trim().as_bytes())
+            .map_err(|e| AppError::io(format!("Write temp pubkey file failed: {e}")))?;
+        let sig_file = run_dir.join("package.sig");
+        fs::write(&sig_file, expected_sig.trim().as_bytes())
+            .map_err(|e| AppError::io(format!("Write temp sig file failed: {e}")))?;
+
+        let mut cmd = std::process::Command::new(&staged_helper_copy);
+        cmd.arg("--apply")
+            .arg("--package")
+            .arg(&staged_path)
+            .arg("--expected-sig")
+            .arg(&sig_file)
+            .arg("--pubkey")
+            .arg(&pub_file)
+            .arg("--expected-sha256")
+            .arg(&expected_sha);
+        if let Some(sz) = snap.artifact_size_bytes {
+            cmd.arg("--expected-size").arg(sz.to_string());
+        }
+        cmd.arg("--staging")
+            .arg(&staging_dir)
+            .arg("--target")
+            .arg(&exe_dir)
+            .arg("--mode")
+            .arg(pkg)
+            .arg("--from-version")
+            .arg(app_updater::APP_VERSION)
+            .arg("--to-version")
+            .arg(&target_version)
+            .arg("--wait-pid")
+            .arg(my_pid.to_string())
+            .arg("--relaunch")
+            .arg(&current_exe)
+            .arg("--lang")
+            .arg(lang_arg)
+            .arg("--theme")
+            .arg(theme_arg)
+            .current_dir(&run_dir)
+            .spawn()
+            .map_err(|e| AppError::process(format!("Failed to launch rf_updater.exe: {e}")))?;
+    } else if selected_kind == "portable" {
+        let helper = if exe_dir.join("rf_updater.exe").is_file() {
+            exe_dir.join("rf_updater.exe")
+        } else {
+            exe_dir.join("rf_portable_updater.exe")
+        };
+        if !helper.is_file() {
+            return Err(AppError::io("rf_updater.exe is missing beside reelfinch.exe."));
+        }
+        let run_dir = std::env::temp_dir().join(format!("rf_updater_run_{}", uuid::Uuid::new_v4().simple()));
+        fs::create_dir_all(&run_dir)
+            .map_err(|e| AppError::io(format!("Create helper run dir failed: {e}")))?;
+        let staged_helper_copy = run_dir.join("rf_updater.exe");
+        fs::copy(&helper, &staged_helper_copy)
+            .map_err(|e| AppError::io(format!("Copy staged updater helper failed: {e}")))?;
+        std::process::Command::new(&staged_helper_copy)
             .arg("--zip")
             .arg(&staged_path)
             .arg("--target")
@@ -4250,7 +4544,7 @@ fn apply_staged_app_update(
             .arg(my_pid.to_string())
             .arg("--relaunch")
             .arg(&current_exe)
-            .current_dir(&exe_dir)
+            .current_dir(&run_dir)
             .spawn()
             .map_err(|e| AppError::process(format!("Failed to launch portable updater: {e}")))?;
     } else {
@@ -4265,6 +4559,7 @@ fn apply_staged_app_update(
 
     let mut applied = snap;
     applied.status = "applying".to_string();
+    applied.update_stage = Some("restarting".to_string());
     applied.active_work_deferred = false;
     applied.last_message = Some(format!("Applying update v{target_version} and restarting..."));
     if let Ok(mut g) = state.app_update_state.lock() {
@@ -5151,6 +5446,7 @@ pub fn run() {
         }
     };
 
+    let is_fresh_install = !store.settings_path.is_file();
     let initial_settings = store.load_settings().ok();
     let initial_lang = initial_settings
         .as_ref()
@@ -5253,10 +5549,27 @@ pub fn run() {
                 dispatch_inbound_cli_args(&handle, &startup_args, false);
             }
 
-            // Post-restart upgrade health & data-compatibility self-check.
+            // Post-restart upgrade health & data-compatibility self-check + health-ok signal commit.
             {
                 let st_hc = handle.state::<AppState>();
-                match app_updater::run_post_upgrade_health_check(st_hc.store.data_dir()) {
+                let pkg = portable::current_package_kind();
+                let exe_dir = std::env::current_exe()
+                    .ok()
+                    .and_then(|p| p.parent().map(Path::to_path_buf));
+                let mut rolled_back_notice = None;
+                let mut settings_and_queue_ok = st_hc.store.load_settings().is_ok()
+                    && st_hc.store.load_queue().is_ok();
+
+                if let Some(ref edir) = exe_dir {
+                    rolled_back_notice = update_tx::take_rollback_notice(edir);
+                    if settings_and_queue_ok && rolled_back_notice.is_none() {
+                        let _ = update_tx::write_health_ok_signal(edir, app_updater::APP_VERSION);
+                        let _ = update_tx::commit_update_tx(edir, pkg, app_updater::APP_VERSION);
+                    }
+                }
+
+                let check = app_updater::run_post_upgrade_health_check(st_hc.store.data_dir());
+                match check {
                     app_updater::PostUpgradeCheck::None => {}
                     app_updater::PostUpgradeCheck::Passed { from_version, to_version } => {
                         if let Ok(mut g) = st_hc.app_update_state.lock() {
@@ -5265,7 +5578,6 @@ pub fn run() {
                             g.last_message = Some(format!(
                                 "Updated successfully from v{from_version} to v{to_version}."
                             ));
-                            let _ = handle.emit("rf-app-update-changed", g.clone());
                         }
                     }
                     app_updater::PostUpgradeCheck::Failed {
@@ -5273,6 +5585,7 @@ pub fn run() {
                         actual_version,
                         detail,
                     } => {
+                        settings_and_queue_ok = false;
                         let msg = format!(
                             "Post-upgrade check failed (expected v{expected_version}, got v{actual_version}): {detail}"
                         );
@@ -5281,10 +5594,54 @@ pub fn run() {
                             g.status = "error".to_string();
                             g.error_code = Some("post_upgrade_health_failed".to_string());
                             g.last_message = Some(msg);
-                            let _ = handle.emit("rf-app-update-changed", g.clone());
                         }
                     }
                 }
+
+                if let Some(rb) = rolled_back_notice {
+                    if let Ok(mut g) = st_hc.app_update_state.lock() {
+                        g.status = "rolled_back".to_string();
+                        g.update_stage = Some("rolled_back".to_string());
+                        g.rollback_restored_version = Some(rb.restored_version.clone());
+                        g.last_message = Some(rb.detail);
+                        let _ = handle.emit("rf-app-update-changed", g.clone());
+                    }
+                } else {
+                    let last_seen = initial_settings
+                        .as_ref()
+                        .and_then(|s| s.last_seen_whats_new_version.as_deref());
+                    let decision = app_updater::evaluate_whats_new_on_launch(
+                        last_seen,
+                        app_updater::APP_VERSION,
+                        is_fresh_install,
+                        false,
+                        start_minimized,
+                    );
+                    match decision {
+                        app_updater::WhatsNewDecision::SeedOnly => {
+                            let _ = st_hc.store.update_settings(SettingsPatch {
+                                last_seen_whats_new_version: Some(app_updater::APP_VERSION.to_string()),
+                                ..SettingsPatch::default()
+                            });
+                        }
+                        app_updater::WhatsNewDecision::ShowNow => {
+                            if let Ok(mut g) = st_hc.app_update_state.lock() {
+                                g.whats_new_version = Some(app_updater::APP_VERSION.to_string());
+                                g.whats_new_deferred = false;
+                                let _ = handle.emit("rf-app-update-changed", g.clone());
+                            }
+                        }
+                        app_updater::WhatsNewDecision::DeferUntilShown => {
+                            if let Ok(mut g) = st_hc.app_update_state.lock() {
+                                g.whats_new_version = Some(app_updater::APP_VERSION.to_string());
+                                g.whats_new_deferred = true;
+                            }
+                        }
+                        app_updater::WhatsNewDecision::Suppress
+                        | app_updater::WhatsNewDecision::AlreadySeen => {}
+                    }
+                }
+                let _ = settings_and_queue_ok;
             }
 
             // Start Local Authenticated HTTP Bridge, Single-Instance IPC, WM_POWERBROADCAST,
@@ -5368,18 +5725,44 @@ pub fn run() {
                     if tick_count >= next_update_check_tick {
                         let cfg = st.store.load_persisted_settings().ok();
                         let auto_ok = cfg.as_ref().map(|c| c.auto_check_app_updates).unwrap_or(true);
+                        let skip_metered = cfg
+                            .as_ref()
+                            .map(|c| c.skip_update_download_on_metered)
+                            .unwrap_or(true);
+                        let metered_now = app_updater::is_connection_metered();
                         let pkg = portable::current_package_kind();
                         let has_endpoint = app_updater::resolve_app_update_url(pkg)
                             .ok()
                             .flatten()
                             .is_some();
-                        if auto_ok && has_endpoint && app_updater::resolve_trusted_pubkey().is_ok() {
-                            match app_updater::check_app_update(pkg) {
+                        if auto_ok
+                            && !(skip_metered && metered_now)
+                            && has_endpoint
+                            && app_updater::resolve_trusted_pubkey().is_ok()
+                        {
+                            let exe_dir = std::env::current_exe()
+                                .ok()
+                                .and_then(|p| p.parent().map(Path::to_path_buf))
+                                .unwrap_or_default();
+                            let tools = st.current_tools();
+                            match app_updater::check_app_update_with_tools(pkg, &exe_dir, &tools) {
                                 Ok(mut upd) => {
                                     upd.consecutive_failures = 0;
                                     upd.next_check_backoff_secs =
                                         Some(app_updater::compute_backoff_secs(0));
+                                    let win_vis = handle_bg
+                                        .get_webview_window("main")
+                                        .and_then(|w| w.is_visible().ok())
+                                        .unwrap_or(!st.in_tray.load(Ordering::Acquire));
+                                    apply_persisted_snooze_fields(&st, &mut upd, win_vis, false);
                                     if let Ok(mut g) = st.app_update_state.lock() {
+                                        if let Some(ref wv) = g.whats_new_version {
+                                            upd.whats_new_version = Some(wv.clone());
+                                            upd.whats_new_deferred = g.whats_new_deferred;
+                                        }
+                                        if let Some(ref rb) = g.rollback_restored_version {
+                                            upd.rollback_restored_version = Some(rb.clone());
+                                        }
                                         if g.status != "verified_staged" && g.status != "downloading" {
                                             *g = upd.clone();
                                         }
@@ -5516,6 +5899,9 @@ pub fn run() {
             // RF06 Commands
             get_runtime_mode,
             get_app_update_status,
+            get_whats_new_notes,
+            mark_whats_new_seen,
+            dismiss_rollback_notice,
             check_app_update,
             download_and_verify_app_update,
             cancel_app_update_download,

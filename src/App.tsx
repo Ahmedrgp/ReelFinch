@@ -51,6 +51,8 @@ import { AudioLangSelect, SubtitleLangChips } from "./components/LanguagePickers
 import { MediaTools, parseHms, type MediaToolTab } from "./components/MediaTools";
 import { PlaylistPickerModal } from "./components/PlaylistPickerModal";
 import { PowerCountdownModal } from "./components/PowerCountdownModal";
+import { UpdateDialog, type UpdateDialogViewMode } from "./components/UpdateDialog";
+import { WhatsNewDialog } from "./components/WhatsNewDialog";
 import { SearchView } from "./components/SearchView";
 import { OptionRow, Segmented, SettingsTabs, type SettingsTab } from "./components/SettingsControls";
 import {
@@ -94,6 +96,7 @@ import type {
   QueueSnapshot,
   RuntimeModeInfo,
   ScheduledDownload,
+  WhatsNewPayload,
   SponsorBlockMode,
   SubsMode,
   TaskRecord,
@@ -337,6 +340,10 @@ export default function App() {
   const [runtimeMode, setRuntimeMode] = useState<RuntimeModeInfo | null>(null);
   const [appUpdate, setAppUpdate] = useState<AppUpdateStatus | null>(null);
   const [appUpdateBusy, setAppUpdateBusy] = useState(false);
+  const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
+  const [updateDialogMode, setUpdateDialogMode] = useState<UpdateDialogViewMode>("available");
+  const [whatsNewPayload, setWhatsNewPayload] = useState<WhatsNewPayload | null>(null);
+  const [whatsNewOpen, setWhatsNewOpen] = useState(false);
   const [queueSaveError, setQueueSaveError] = useState<string | null>(null);
   const [retryingQueueSave, setRetryingQueueSave] = useState(false);
 
@@ -721,20 +728,138 @@ export default function App() {
   }, [libFilter, libSearch, refreshAutomation, refreshDataPanel, refreshLibrary, view]);
 
   // Modal focus trap & Escape close with focus return
-  const hasModal =
+  const otherModalOpen =
     queue.pending_conflicts.length > 0 ||
     deleteTarget !== null ||
     playlistModal !== null ||
     duplicatePrompt !== null ||
     Boolean(powerCountdown?.active);
+  const hasModal = otherModalOpen || updateDialogOpen || whatsNewOpen;
+
+  const handleSnoozeUpdate = useCallback(() => {
+    setUpdateDialogOpen(false);
+    void invoke<AppUpdateStatus>("defer_app_update")
+      .then((res) => setAppUpdate(res))
+      .catch((err) => pushToast("err", extractError(err)));
+  }, [pushToast]);
+
+  const handleCloseWhatsNew = useCallback(() => {
+    const ver = whatsNewPayload?.version ?? appUpdate?.whats_new_version ?? "";
+    setWhatsNewOpen(false);
+    if (ver) {
+      void invoke("mark_whats_new_seen", { version: ver }).catch(() => {});
+    }
+  }, [appUpdate?.whats_new_version, whatsNewPayload?.version]);
+
+  const handleStartUpdateDownload = useCallback(
+    async (allowMetered: boolean) => {
+      setAppUpdateBusy(true);
+      setUpdateDialogMode("progress");
+      setUpdateDialogOpen(true);
+      try {
+        const res = await invoke<AppUpdateStatus>("download_and_verify_app_update", {
+          manifestUrl: null,
+          pubkeyOverride: null,
+          allowMetered,
+        });
+        setAppUpdate(res);
+        if (res.active_work_deferred || queue.summary.active > 0) {
+          setUpdateDialogMode("waiting_for_downloads");
+          setUpdateDialogOpen(true);
+          return;
+        }
+        // Seamless single-click hand-over once downloaded & verified.
+        const applied = await invoke<AppUpdateStatus>("apply_staged_app_update", {
+          forceRestart: false,
+        });
+        setAppUpdate(applied);
+        if (applied.active_work_deferred) {
+          setUpdateDialogMode("waiting_for_downloads");
+        }
+      } catch (err) {
+        const msg = extractError(err);
+        if (msg.includes("metered_confirmation_required") || msg.toLowerCase().includes("metered")) {
+          setUpdateDialogMode("metered_confirm");
+          setUpdateDialogOpen(true);
+        } else if (msg.toLowerCase().includes("cancel")) {
+          setUpdateDialogOpen(false);
+        } else {
+          setUpdateDialogMode("error");
+          setUpdateDialogOpen(true);
+          pushToast("err", msg);
+        }
+      } finally {
+        setAppUpdateBusy(false);
+      }
+    },
+    [pushToast, queue.summary.active]
+  );
+
+  // Sync automatic dialogs (rollback notice, What's New, and respectful update prompt).
+  useEffect(() => {
+    if (!appUpdate) return;
+    if (appUpdate.rollback_restored_version) {
+      setUpdateDialogMode("rolled_back");
+      setUpdateDialogOpen(true);
+      return;
+    }
+    if (
+      appUpdate.whats_new_version &&
+      !appUpdate.whats_new_deferred &&
+      !otherModalOpen &&
+      !updateDialogOpen
+    ) {
+      void invoke<WhatsNewPayload>("get_whats_new_notes")
+        .then((payload) => {
+          setWhatsNewPayload(payload);
+          setWhatsNewOpen(true);
+        })
+        .catch(() => {});
+      return;
+    }
+    if (
+      appUpdate.should_auto_prompt &&
+      appUpdate.update_available &&
+      !appUpdate.is_snoozed &&
+      !otherModalOpen &&
+      !whatsNewOpen &&
+      !updateDialogOpen
+    ) {
+      setUpdateDialogMode("available");
+      setUpdateDialogOpen(true);
+    }
+  }, [appUpdate, otherModalOpen, updateDialogOpen, whatsNewOpen]);
+
   useEffect(() => {
     if (hasModal) {
       lastFocusedRef.current = document.activeElement as HTMLElement | null;
       window.setTimeout(() => {
-        const firstBtn = modalRef.current?.querySelector<HTMLElement>("button:not(:disabled), input:not(:disabled), [tabindex='0']");
+        const autoEl = modalRef.current?.querySelector<HTMLElement>("[autofocus], button.btn-cta:not(:disabled)");
+        const firstBtn =
+          autoEl ??
+          modalRef.current?.querySelector<HTMLElement>("button:not(:disabled), input:not(:disabled), [tabindex='0']");
         firstBtn?.focus();
       }, 20);
       const onTrap = (e: KeyboardEvent) => {
+        if (e.key === "Escape") {
+          if (whatsNewOpen) {
+            e.preventDefault();
+            handleCloseWhatsNew();
+            return;
+          }
+          if (updateDialogOpen) {
+            e.preventDefault();
+            if (updateDialogMode === "available" || updateDialogMode === "metered_confirm") {
+              handleSnoozeUpdate();
+            } else if (updateDialogMode === "rolled_back" || updateDialogMode === "error") {
+              setUpdateDialogOpen(false);
+              void invoke("dismiss_rollback_notice").catch(() => {});
+            } else if (updateDialogMode === "waiting_for_downloads") {
+              setUpdateDialogOpen(false);
+            }
+            return;
+          }
+        }
         if (e.key !== "Tab" || !modalRef.current) return;
         const focusables = Array.from(
           modalRef.current.querySelectorAll<HTMLElement>(
@@ -760,7 +885,7 @@ export default function App() {
       lastFocusedRef.current = null;
     }
     return undefined;
-  }, [hasModal]);
+  }, [handleCloseWhatsNew, handleSnoozeUpdate, hasModal, updateDialogMode, updateDialogOpen, whatsNewOpen]);
 
   const parsedUrls = useMemo(
     () =>
@@ -1527,7 +1652,7 @@ export default function App() {
                 {key === "queue" && sum.active + sum.queued > 0 && (
                   <span className="nav-badge">{sum.active + sum.queued}</span>
                 )}
-                {key === "settings" && appUpdate?.update_available && (
+                {key === "settings" && appUpdate?.update_available && !appUpdate?.is_snoozed && (
                   <span className="nav-badge" id="nav-update-badge" aria-label={s.appUpdaterStatusAvailable}>1</span>
                 )}
               </button>
@@ -3364,51 +3489,44 @@ export default function App() {
                     </div>
 
                     <div className="card-section" id="app-updater-card">
-                      <div className="settings-row-split">
-                        <h3 className="section-title">{s.appUpdaterTitle}</h3>
-                        <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-                          {appUpdate?.metered_connection && (
-                            <span className="badge paused" id="app-update-metered-badge">
-                              {s.appUpdaterMeteredBadge}
+                      <h3 className="section-title">{s.appUpdaterTitle}</h3>
+
+                      <div className="rf-update-meta-line" id="app-update-version-mode">
+                        <span className="mono num" id="app-update-version">
+                          v{appUpdate?.current_version ?? runtimeMode?.app_version ?? "1.0.1"}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span id="app-update-pkg-kind">
+                          {runtimeMode?.is_portable ? s.portableModeBadge : s.installedModeBadge}
+                        </span>
+                        {appUpdate?.update_available && appUpdate.latest_version && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="mono num" id="app-update-latest-version">
+                              v{appUpdate.latest_version}
                             </span>
-                          )}
-                          <span
-                            id="app-update-status-badge"
-                            className={`badge ${
-                              appUpdate?.status === "up_to_date" || appUpdate?.status === "verified_staged"
-                                ? "finished"
-                                : appUpdate?.status === "available" ||
-                                  appUpdate?.status === "deferred" ||
-                                  appUpdate?.status === "downloading" ||
-                                  appUpdate?.status === "applying"
-                                ? "paused"
-                                : appUpdate?.status === "error"
-                                ? "error"
-                                : ""
-                            }`}
-                          >
-                            {appUpdate?.status === "unconfigured"
-                              ? s.appUpdaterStatusUnconfigured
-                              : appUpdate?.status === "available"
-                              ? s.appUpdaterStatusAvailable
-                              : appUpdate?.status === "up_to_date"
-                              ? s.appUpdaterStatusUpToDate
-                              : appUpdate?.status === "verified_staged"
-                              ? s.appUpdaterStatusStaged
-                              : appUpdate?.status === "downloading"
-                              ? s.appUpdaterStatusDownloading
-                              : appUpdate?.status === "deferred"
-                              ? s.appUpdaterStatusDeferred
-                              : appUpdate?.status === "applying"
-                              ? s.appUpdaterStatusApplying
-                              : appUpdate?.status === "error"
-                              ? s.appUpdaterStatusError
-                              : s.appUpdaterStatusIdle}
-                          </span>
-                        </div>
+                          </>
+                        )}
+                        {appUpdate?.update_available && appUpdate.artifact_size_bytes && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="mono num" id="app-update-artifact-size">
+                              {formatBytes(appUpdate.artifact_size_bytes, "--")}
+                            </span>
+                          </>
+                        )}
                       </div>
 
-                      {appUpdate?.just_updated_to && (
+                      {appUpdate?.rollback_restored_version && (
+                        <div className="notice err" id="app-update-rollback-banner" role="alert">
+                          <IconAlert />
+                          <span>
+                            {s.appUpdaterDialogFailedRestored.replace("{version}", appUpdate.rollback_restored_version)}
+                          </span>
+                        </div>
+                      )}
+
+                      {appUpdate?.just_updated_to && !appUpdate?.rollback_restored_version && (
                         <div className="notice ok" id="app-update-post-restart-ok" role="status">
                           <IconCheck />
                           <span>
@@ -3417,38 +3535,7 @@ export default function App() {
                         </div>
                       )}
 
-                      <div className="engine-grid">
-                        <div className="engine-tile">
-                          <span>{s.appUpdaterPackageLabel}</span>
-                          <span id="app-update-pkg-kind">
-                            {runtimeMode?.is_portable ? s.portableModeBadge : s.installedModeBadge}
-                          </span>
-                        </div>
-                        <div className="engine-tile">
-                          <span>{s.appUpdaterVersionLabel}</span>
-                          <span className="mono num" id="app-update-version">
-                            v{appUpdate?.current_version ?? runtimeMode?.app_version ?? "1.0.0"}
-                          </span>
-                        </div>
-                        {appUpdate?.latest_version && (
-                          <div className="engine-tile">
-                            <span>{s.appUpdaterNewVersionLabel}</span>
-                            <span className="mono num" id="app-update-latest-version">
-                              v{appUpdate.latest_version}
-                            </span>
-                          </div>
-                        )}
-                        {appUpdate?.artifact_size_bytes && (
-                          <div className="engine-tile">
-                            <span>{s.appUpdaterSizeLabel}</span>
-                            <span className="mono num" id="app-update-artifact-size">
-                              {formatBytes(appUpdate.artifact_size_bytes, "--")}
-                            </span>
-                          </div>
-                        )}
-                      </div>
-
-                      {appUpdateMessage && !appUpdate?.just_updated_to && (
+                      {appUpdateMessage && !appUpdate?.just_updated_to && !appUpdate?.rollback_restored_version && (
                         <div id="app-update-message" className={`notice ${appUpdate?.status === "error" ? "err" : ""}`}>
                           {appUpdate?.status === "error" ? <IconAlert /> : <IconInfo />}
                           <span>
@@ -3457,6 +3544,8 @@ export default function App() {
                               { current: appUpdate?.current_version, latest: appUpdate?.latest_version },
                               s.unitUnknown
                             )}
+                            {appUpdate?.is_snoozed ? ` ${s.appUpdaterSnoozedLine}` : ""}
+                            {appUpdate?.metered_connection ? ` ${s.appUpdaterMeteredLine}` : ""}
                             {appUpdate?.status === "error" && appUpdate.last_message && (
                               <bdi dir="ltr" className="mono selectable" style={{ display: "block", fontSize: 12, color: "var(--text-secondary)" }}>
                                 {appUpdate.last_message}
@@ -3469,7 +3558,7 @@ export default function App() {
                       {(appUpdate?.notes_ar || appUpdate?.notes_en || appUpdate?.notes) && (
                         <div className="card-subtle stack-sm" id="app-update-notes">
                           <strong style={{ fontSize: 13 }}>{s.appUpdaterNotesLabel}</strong>
-                          <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>
+                          <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)", whiteSpace: "pre-line" }}>
                             <bdi dir="auto">
                               {lang === "ar"
                                 ? (appUpdate.notes_ar || appUpdate.notes || appUpdate.notes_en)
@@ -3483,7 +3572,7 @@ export default function App() {
                         <div className="stack-sm" id="app-update-progress-wrap">
                           <div className="progress-track">
                             <div
-                              className="progress-fill"
+                              className="progress-fill rf-update-progress-fill"
                               style={{ width: `${Math.min(100, Math.max(0, appUpdate.progress.percent))}%` }}
                             />
                           </div>
@@ -3513,11 +3602,17 @@ export default function App() {
                           onClick={() => {
                             setAppUpdateBusy(true);
                             void invoke<AppUpdateStatus>("check_app_update")
-                              .then((res) => setAppUpdate(res))
+                              .then((res) => {
+                                setAppUpdate(res);
+                                if (res.update_available) {
+                                  setUpdateDialogMode("available");
+                                  setUpdateDialogOpen(true);
+                                }
+                              })
                               .catch((err) => {
                                 const msg = extractError(err);
                                 setAppUpdate((prev) => ({
-                                  current_version: prev?.current_version ?? runtimeMode?.app_version ?? "1.0.0",
+                                  current_version: prev?.current_version ?? runtimeMode?.app_version ?? "1.0.1",
                                   package_kind: prev?.package_kind ?? (runtimeMode?.is_portable ? "portable" : "installer"),
                                   status: "error",
                                   latest_version: prev?.latest_version ?? null,
@@ -3544,33 +3639,28 @@ export default function App() {
                                 className="btn btn-cta"
                                 disabled={appUpdateBusy}
                                 onClick={() => {
-                                  setAppUpdateBusy(true);
-                                  void invoke<AppUpdateStatus>("download_and_verify_app_update", {
-                                    manifestUrl: null,
-                                    pubkeyOverride: null,
-                                  })
-                                    .then((res) => setAppUpdate(res))
-                                    .catch((err) => {
-                                      pushToast("err", extractError(err));
-                                    })
-                                    .finally(() => setAppUpdateBusy(false));
+                                  if (
+                                    (settings?.skip_update_download_on_metered ?? true) &&
+                                    appUpdate.metered_connection
+                                  ) {
+                                    setUpdateDialogMode("metered_confirm");
+                                    setUpdateDialogOpen(true);
+                                    return;
+                                  }
+                                  void handleStartUpdateDownload(false);
                                 }}
                               >
                                 <IconDownload />
-                                <span>{s.appUpdaterDownloadBtn}</span>
+                                <span>{s.appUpdaterDialogUpdateNow}</span>
                               </button>
                               <button
                                 type="button"
                                 id="btn-defer-app-update"
                                 className="btn"
-                                onClick={() => {
-                                  void invoke<AppUpdateStatus>("defer_app_update")
-                                    .then((res) => setAppUpdate(res))
-                                    .catch((err) => pushToast("err", extractError(err)));
-                                }}
+                                onClick={handleSnoozeUpdate}
                               >
                                 <IconClock />
-                                <span>{s.appUpdaterDeferBtn}</span>
+                                <span>{s.appUpdaterDialogRemindLater}</span>
                               </button>
                             </>
                           )}
@@ -3595,16 +3685,7 @@ export default function App() {
                             id="btn-retry-app-update"
                             className="btn"
                             disabled={appUpdateBusy}
-                            onClick={() => {
-                              setAppUpdateBusy(true);
-                              void invoke<AppUpdateStatus>("download_and_verify_app_update", {
-                                manifestUrl: null,
-                                pubkeyOverride: null,
-                              })
-                                .then((res) => setAppUpdate(res))
-                                .catch((err) => pushToast("err", extractError(err)))
-                                .finally(() => setAppUpdateBusy(false));
-                            }}
+                            onClick={() => void handleStartUpdateDownload(true)}
                           >
                             <IconRefresh />
                             <span>{s.appUpdaterRetryBtn}</span>
@@ -3616,10 +3697,15 @@ export default function App() {
                             type="button"
                             id="btn-apply-app-update"
                             className="btn btn-cta"
-                            disabled={appUpdateBusy || sum.active > 0}
+                            disabled={appUpdateBusy}
                             onClick={() => {
+                              if (sum.active > 0) {
+                                setUpdateDialogMode("waiting_for_downloads");
+                                setUpdateDialogOpen(true);
+                                return;
+                              }
                               setAppUpdateBusy(true);
-                              void invoke<AppUpdateStatus>("apply_staged_app_update")
+                              void invoke<AppUpdateStatus>("apply_staged_app_update", { forceRestart: false })
                                 .then((res) => setAppUpdate(res))
                                 .catch((err) => pushToast("err", extractError(err)))
                                 .finally(() => setAppUpdateBusy(false));
@@ -3645,9 +3731,6 @@ export default function App() {
                           onChange={(next) => savePatch({ skip_update_download_on_metered: next })}
                         />
                       </div>
-                      <p className="settings-hint" id="app-update-authenticode-note">
-                        {s.appUpdaterMinisignHint} {s.appUpdaterAuthenticodeNote}
-                      </p>
                     </div>
                   </section>
 
@@ -3775,6 +3858,10 @@ export default function App() {
                             </div>
                           </>
                         )}
+                        <h3 className="section-title">{s.appUpdaterSecuritySectionTitle}</h3>
+                        <p className="settings-hint" id="app-update-authenticode-note">
+                          {s.appUpdaterMinisignHint} {s.appUpdaterAuthenticodeNote}
+                        </p>
                       </div>
                     </details>
 
@@ -4015,6 +4102,60 @@ export default function App() {
             void invoke("execute_power_countdown_now");
             setPowerCountdown(null);
           }}
+        />
+      )}
+
+      {/* App Update Modal (available / metered confirm / progress / waiting / rollback notice) */}
+      {updateDialogOpen && !otherModalOpen && appUpdate && (
+        <UpdateDialog
+          s={s}
+          lang={lang}
+          status={appUpdate}
+          mode={updateDialogMode}
+          activeDownloadsCount={sum.active}
+          sizeLabel={formatBytes(appUpdate.artifact_size_bytes ?? null, "--")}
+          downloadedLabel={formatBytes(appUpdate.progress?.bytes_downloaded ?? 0, "0 B")}
+          totalLabel={formatBytes(appUpdate.progress?.total_bytes ?? appUpdate.artifact_size_bytes ?? null, "--")}
+          modalRef={modalRef}
+          onUpdateNow={() => {
+            if ((settings?.skip_update_download_on_metered ?? true) && appUpdate.metered_connection) {
+              setUpdateDialogMode("metered_confirm");
+              return;
+            }
+            void handleStartUpdateDownload(false);
+          }}
+          onConfirmMetered={() => void handleStartUpdateDownload(true)}
+          onRemindLater={handleSnoozeUpdate}
+          onCancelProgress={() => {
+            void invoke("cancel_app_update_download").catch(() => {});
+            setUpdateDialogOpen(false);
+          }}
+          onRestartNow={() => {
+            setAppUpdateBusy(true);
+            void invoke<AppUpdateStatus>("apply_staged_app_update", { forceRestart: true })
+              .then((res) => setAppUpdate(res))
+              .catch((err) => {
+                setUpdateDialogMode("error");
+                pushToast("err", extractError(err));
+              })
+              .finally(() => setAppUpdateBusy(false));
+          }}
+          onWaitDownloads={() => setUpdateDialogOpen(false)}
+          onDismissNotice={() => {
+            setUpdateDialogOpen(false);
+            void invoke("dismiss_rollback_notice").catch(() => {});
+          }}
+        />
+      )}
+
+      {/* Offline What's New Modal */}
+      {whatsNewOpen && !otherModalOpen && !updateDialogOpen && whatsNewPayload && (
+        <WhatsNewDialog
+          s={s}
+          lang={lang}
+          payload={whatsNewPayload}
+          modalRef={modalRef}
+          onClose={handleCloseWhatsNew}
         />
       )}
 

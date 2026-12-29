@@ -314,6 +314,8 @@ jobs:
           $ver = "${{ steps.meta.outputs.version }}"
           $notes = Join-Path $outDir "RELEASE_NOTES.md"
           $files = @(
+            (Join-Path $outDir "ReelFinch_${ver}_x64-core.zip"),
+            (Join-Path $outDir "ReelFinch_${ver}_x64-core.zip.sig"),
             (Join-Path $outDir "ReelFinch_${ver}_x64-setup.exe"),
             (Join-Path $outDir "ReelFinch_${ver}_x64-setup.exe.sig"),
             (Join-Path $outDir "ReelFinch_${ver}_x64-offline-setup.exe"),
@@ -321,6 +323,8 @@ jobs:
             (Join-Path $outDir "ReelFinch_${ver}_x64-portable.zip"),
             (Join-Path $outDir "ReelFinch_${ver}_x64-portable.zip.sig"),
             (Join-Path $outDir "ReelFinch_${ver}_source.zip"),
+            (Join-Path $outDir "core-latest.json"),
+            (Join-Path $outDir "core-latest.json.sig"),
             (Join-Path $outDir "installer-latest.json"),
             (Join-Path $outDir "installer-latest.json.sig"),
             (Join-Path $outDir "portable-latest.json"),

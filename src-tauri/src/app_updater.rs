@@ -1,8 +1,10 @@
 use crate::error::{sanitize_sensitive_text, AppError};
 use crate::portable::current_package_kind;
 use crate::store::{atomic_write, now_ms, SETTINGS_VERSION};
+use crate::tools::ToolPaths;
+use crate::update_tx::{self, MAX_CORE_PACKAGE_BYTES};
 use crate::updater::verify_update_payload;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::Read;
@@ -17,10 +19,43 @@ use zip::ZipArchive;
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const EXPECTED_ARCH: &str = "x86_64";
 pub const CURRENT_DATA_VERSION: u32 = SETTINGS_VERSION;
+pub const UPDATE_SNOOZE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 const MAX_MANIFEST_BYTES: usize = 256 * 1024;
 const MAX_SIG_BYTES: usize = 16 * 1024;
 const MAX_PACKAGE_BYTES: usize = 450 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 5;
+
+const COMPILED_RELEASE_NOTES_JSON: &str =
+    include_str!(concat!("../../release_notes/", env!("CARGO_PKG_VERSION"), ".json"));
+
+/// Accept either a JSON string or a JSON array of strings (joining arrays with `\n`).
+fn deserialize_notes_opt<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum RawNotes {
+        Text(String),
+        List(Vec<String>),
+    }
+    let opt = Option::<RawNotes>::deserialize(deserializer)?;
+    Ok(match opt {
+        None => None,
+        Some(RawNotes::Text(s)) => {
+            if s.trim().is_empty() { None } else { Some(s) }
+        }
+        Some(RawNotes::List(items)) => {
+            let joined = items
+                .into_iter()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n");
+            if joined.is_empty() { None } else { Some(joined) }
+        }
+    })
+}
 
 /// Compile-time embedded production update base URL (overridable at build time via env).
 /// Must point to HTTPS hosting with `installer-latest.json` and `portable-latest.json`.
@@ -60,12 +95,93 @@ pub struct AppUpdateManifest {
     pub signature: Option<String>,
     #[serde(default)]
     pub min_compatible_data_version: Option<u32>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_notes_opt")]
     pub notes: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_notes_opt")]
     pub notes_ar: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_notes_opt")]
     pub notes_en: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FullPackageRef {
+    pub url: String,
+    pub size_bytes: u64,
+    pub sha256: String,
+    pub signature: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CoreToolsRequirements {
+    #[serde(rename = "ffmpeg.exe", default)]
+    pub ffmpeg_exe: String,
+    #[serde(rename = "ffprobe.exe", default)]
+    pub ffprobe_exe: String,
+    #[serde(rename = "qjs.exe", default)]
+    pub qjs_exe: String,
+    #[serde(default)]
+    pub yt_dlp_min_version: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CoreFullFallbacks {
+    pub installer: FullPackageRef,
+    pub portable: FullPackageRef,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CoreUpdateManifest {
+    #[serde(default)]
+    pub schema: u32,
+    pub version: String,
+    pub package_kind: String,
+    #[serde(default)]
+    pub arch: String,
+    pub url: String,
+    #[serde(default)]
+    pub size_bytes: u64,
+    #[serde(default)]
+    pub sha256: String,
+    #[serde(default)]
+    pub signature: String,
+    #[serde(default)]
+    pub min_compatible_data_version: Option<u32>,
+    #[serde(default)]
+    pub min_updater_version: Option<String>,
+    pub tools: CoreToolsRequirements,
+    pub full: CoreFullFallbacks,
+    #[serde(default, deserialize_with = "deserialize_notes_opt")]
+    pub notes: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_notes_opt")]
+    pub notes_ar: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_notes_opt")]
+    pub notes_en: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectedUpdatePackage {
+    pub selected_kind: String, // "core" | "installer" | "portable"
+    pub url: String,
+    pub size_bytes: u64,
+    pub sha256: String,
+    pub signature: String,
+    pub fallback_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WhatsNewPayload {
+    pub version: String,
+    pub notes_en: Vec<String>,
+    pub notes_ar: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WhatsNewDecision {
+    SeedOnly,
+    Suppress,
+    AlreadySeen,
+    DeferUntilShown,
+    ShowNow,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -79,6 +195,12 @@ pub struct AppUpdateProgress {
 pub struct AppUpdateStatus {
     pub current_version: String,
     pub package_kind: String,
+    #[serde(default)]
+    pub selected_package_kind: Option<String>,
+    #[serde(default)]
+    pub fallback_reason: Option<String>,
+    #[serde(default)]
+    pub update_stage: Option<String>,
     pub arch: String,
     pub status: String,
     pub latest_version: Option<String>,
@@ -99,6 +221,18 @@ pub struct AppUpdateStatus {
     pub metered_connection: bool,
     pub active_work_deferred: bool,
     pub deferred_version: Option<String>,
+    #[serde(default)]
+    pub snoozed_until_ms: Option<u64>,
+    #[serde(default)]
+    pub is_snoozed: bool,
+    #[serde(default)]
+    pub should_auto_prompt: bool,
+    #[serde(default)]
+    pub rollback_restored_version: Option<String>,
+    #[serde(default)]
+    pub whats_new_version: Option<String>,
+    #[serde(default)]
+    pub whats_new_deferred: bool,
     pub just_updated_to: Option<String>,
     pub test_overrides_active: bool,
     pub last_message: Option<String>,
@@ -112,6 +246,9 @@ impl AppUpdateStatus {
         Self {
             current_version: APP_VERSION.to_string(),
             package_kind: package_kind.to_string(),
+            selected_package_kind: None,
+            fallback_reason: None,
+            update_stage: None,
             arch: EXPECTED_ARCH.to_string(),
             status: if configured || manifest_url.is_some() {
                 "idle"
@@ -137,12 +274,274 @@ impl AppUpdateStatus {
             metered_connection: is_connection_metered(),
             active_work_deferred: false,
             deferred_version: None,
+            snoozed_until_ms: None,
+            is_snoozed: false,
+            should_auto_prompt: false,
+            rollback_restored_version: None,
+            whats_new_version: None,
+            whats_new_deferred: false,
             just_updated_to: None,
             test_overrides_active: test_overrides_enabled(),
             last_message: None,
             error_code: None,
         }
     }
+}
+
+/// Clamp any persisted snooze timestamp into `[now, now + 7 days]`, returning `None` if expired.
+pub fn clamp_snooze_until(saved_until: Option<u64>, current_ms: u64) -> Option<u64> {
+    let raw = saved_until?;
+    if raw <= current_ms {
+        return None;
+    }
+    let max_until = current_ms.saturating_add(UPDATE_SNOOZE_MS);
+    Some(raw.min(max_until))
+}
+
+pub fn is_update_snoozed(saved_until: Option<u64>, current_ms: u64) -> bool {
+    clamp_snooze_until(saved_until, current_ms).is_some()
+}
+
+/// Pure display gate checking all 6 conditions before auto-opening `UpdateDialog`.
+#[allow(clippy::too_many_arguments)]
+pub fn should_auto_show_update_dialog(
+    update_available: bool,
+    auto_check_enabled: bool,
+    skip_metered: bool,
+    is_metered: bool,
+    window_visible: bool,
+    other_modal_open: bool,
+    fullscreen_busy: bool,
+    snoozed_until_ms: Option<u64>,
+    current_ms: u64,
+) -> bool {
+    update_available
+        && auto_check_enabled
+        && !(skip_metered && is_metered)
+        && window_visible
+        && !other_modal_open
+        && !fullscreen_busy
+        && !is_update_snoozed(snoozed_until_ms, current_ms)
+}
+
+/// Pure state machine deciding whether to display offline-compiled What's New notes.
+pub fn evaluate_whats_new_on_launch(
+    last_seen: Option<&str>,
+    current_version: &str,
+    is_fresh_install: bool,
+    rolled_back: bool,
+    started_minimized: bool,
+) -> WhatsNewDecision {
+    if is_fresh_install {
+        return WhatsNewDecision::SeedOnly;
+    }
+    if rolled_back {
+        return WhatsNewDecision::Suppress;
+    }
+    if last_seen.map(str::trim) == Some(current_version.trim()) {
+        return WhatsNewDecision::AlreadySeen;
+    }
+    if started_minimized {
+        return WhatsNewDecision::DeferUntilShown;
+    }
+    WhatsNewDecision::ShowNow
+}
+
+/// Offline-compiled release notes matching `CARGO_PKG_VERSION`.
+pub fn get_compiled_whats_new() -> WhatsNewPayload {
+    serde_json::from_str::<WhatsNewPayload>(COMPILED_RELEASE_NOTES_JSON).unwrap_or_else(|_| {
+        WhatsNewPayload {
+            version: APP_VERSION.to_string(),
+            notes_en: Vec::new(),
+            notes_ar: Vec::new(),
+        }
+    })
+}
+
+/// Parse dotted version tokens (handles both SemVer `1.0.1` and yt-dlp dates `2026.12.12`).
+pub fn is_dotted_version_at_least(current: &str, min_required: &str) -> bool {
+    fn parse_parts(v: &str) -> Option<Vec<u64>> {
+        let clean = v.trim().trim_start_matches(['v', 'V']);
+        let core = clean.split(['-', ' ']).next().unwrap_or(clean);
+        let parts: Vec<u64> = core
+            .split('.')
+            .map(|p| p.parse::<u64>().ok())
+            .collect::<Option<Vec<_>>>()?;
+        if parts.is_empty() { None } else { Some(parts) }
+    }
+    let Some(cur) = parse_parts(current) else {
+        return false;
+    };
+    let Some(req) = parse_parts(min_required) else {
+        return true;
+    };
+    let max_len = cur.len().max(req.len());
+    for i in 0..max_len {
+        let a = cur.get(i).copied().unwrap_or(0);
+        let b = req.get(i).copied().unwrap_or(0);
+        if a != b {
+            return a > b;
+        }
+    }
+    true
+}
+
+fn sha256_file_hex(path: &Path) -> Result<String, AppError> {
+    let bytes = fs::read(path)
+        .map_err(|e| AppError::io(format!("Failed reading {}: {e}", path.display())))?;
+    Ok(sha256_hex(&bytes))
+}
+
+fn resolve_tool_file(exe_dir: &Path, filename: &str, fallback: &Option<PathBuf>) -> Option<PathBuf> {
+    let direct = exe_dir.join("binaries").join(filename);
+    if direct.is_file() {
+        return Some(direct);
+    }
+    fallback.clone().filter(|p| p.is_file())
+}
+
+/// Choose the ~6.3 MB core ZIP when every required tool & minimum version matches;
+/// otherwise automatically fall back to the mode-appropriate full package with its real size.
+pub fn select_core_or_full_package(
+    manifest: &CoreUpdateManifest,
+    install_mode: &str,
+    exe_dir: &Path,
+    tools: &ToolPaths,
+    yt_dlp_version_override: Option<&str>,
+) -> Result<SelectedUpdatePackage, AppError> {
+    if manifest.schema != 1 {
+        return Err(AppError::verification(format!(
+            "rejected: unsupported core manifest schema {}.",
+            manifest.schema
+        )));
+    }
+    if manifest.arch.trim().to_ascii_lowercase() != EXPECTED_ARCH {
+        return Err(AppError::security(format!(
+            "rejected: architecture mismatch (expected '{EXPECTED_ARCH}', got '{}').",
+            manifest.arch
+        )));
+    }
+    if let Some(min_dv) = manifest.min_compatible_data_version {
+        if min_dv > CURRENT_DATA_VERSION {
+            return Err(AppError::verification(format!(
+                "rejected: update requires data schema v{min_dv}, current app schema is v{CURRENT_DATA_VERSION}."
+            )));
+        }
+    }
+
+    let make_full = |reason: String| -> Result<SelectedUpdatePackage, AppError> {
+        let (kind, ref_pkg) = if install_mode.eq_ignore_ascii_case("portable") {
+            ("portable", &manifest.full.portable)
+        } else {
+            ("installer", &manifest.full.installer)
+        };
+        if ref_pkg.size_bytes == 0 || ref_pkg.size_bytes > MAX_PACKAGE_BYTES as u64 {
+            return Err(AppError::verification(format!(
+                "rejected: invalid full fallback size_bytes ({}) for {kind}.",
+                ref_pkg.size_bytes
+            )));
+        }
+        let parsed = Url::parse(&ref_pkg.url)
+            .map_err(|_| AppError::security("Malformed full fallback URL."))?;
+        validate_url_scheme_policy(&parsed)?;
+        if ref_pkg.sha256.trim().len() != 64
+            || !ref_pkg.sha256.trim().bytes().all(|b| b.is_ascii_hexdigit())
+            || ref_pkg.signature.trim().is_empty()
+        {
+            return Err(AppError::verification(
+                "rejected: full fallback manifest entry is missing sha256 or signature.",
+            ));
+        }
+        Ok(SelectedUpdatePackage {
+            selected_kind: kind.to_string(),
+            url: ref_pkg.url.clone(),
+            size_bytes: ref_pkg.size_bytes,
+            sha256: ref_pkg.sha256.trim().to_ascii_lowercase(),
+            signature: ref_pkg.signature.trim().to_string(),
+            fallback_reason: Some(reason),
+        })
+    };
+
+    if let Some(ref min_upd) = manifest.min_updater_version {
+        if !min_upd.trim().is_empty() && !is_dotted_version_at_least(APP_VERSION, min_upd) {
+            return make_full(format!("updater_older_than:{min_upd}"));
+        }
+    }
+
+    let tool_checks = [
+        ("ffmpeg.exe", &manifest.tools.ffmpeg_exe, &tools.ffmpeg),
+        ("ffprobe.exe", &manifest.tools.ffprobe_exe, &tools.ffprobe),
+        ("qjs.exe", &manifest.tools.qjs_exe, &tools.quickjs),
+    ];
+    for (name, expected_sha, fallback_path) in tool_checks {
+        let want = expected_sha.trim().to_ascii_lowercase();
+        if want.is_empty() {
+            continue;
+        }
+        let Some(tool_path) = resolve_tool_file(exe_dir, name, fallback_path) else {
+            return make_full(format!("tool_missing:{name}"));
+        };
+        let actual_sha = match sha256_file_hex(&tool_path) {
+            Ok(h) => h,
+            Err(_) => return make_full(format!("tool_unreadable:{name}")),
+        };
+        if actual_sha != want {
+            return make_full(format!("tool_hash_mismatch:{name}"));
+        }
+    }
+
+    if !manifest.tools.yt_dlp_min_version.trim().is_empty() {
+        let discovered_ver = yt_dlp_version_override
+            .map(str::to_string)
+            .or_else(|| {
+                let yt_path = resolve_tool_file(exe_dir, "yt-dlp.exe", &tools.yt_dlp)?;
+                let mut cmd = std::process::Command::new(yt_path);
+                cmd.arg("--version");
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    cmd.creation_flags(0x0800_0000);
+                }
+                let out = cmd.output().ok()?;
+                if !out.status.success() {
+                    return None;
+                }
+                Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+            });
+        match discovered_ver {
+            Some(ref v) if is_dotted_version_at_least(v, &manifest.tools.yt_dlp_min_version) => {}
+            Some(v) => return make_full(format!("yt_dlp_outdated:{v}")),
+            None => return make_full("tool_missing:yt-dlp.exe".to_string()),
+        }
+    }
+
+    // Core package itself must obey the 8 MB hard limit.
+    if manifest.size_bytes == 0 || manifest.size_bytes > MAX_CORE_PACKAGE_BYTES {
+        return Err(AppError::verification(format!(
+            "rejected: core package size_bytes ({}) exceeds 8 MB limit ({MAX_CORE_PACKAGE_BYTES}).",
+            manifest.size_bytes
+        )));
+    }
+    let parsed_core = Url::parse(&manifest.url)
+        .map_err(|_| AppError::security("Malformed core update URL."))?;
+    validate_url_scheme_policy(&parsed_core)?;
+    if manifest.sha256.trim().len() != 64
+        || !manifest.sha256.trim().bytes().all(|b| b.is_ascii_hexdigit())
+        || manifest.signature.trim().is_empty()
+    {
+        return Err(AppError::verification(
+            "rejected: core manifest is missing sha256 or signature.",
+        ));
+    }
+
+    Ok(SelectedUpdatePackage {
+        selected_kind: "core".to_string(),
+        url: manifest.url.clone(),
+        size_bytes: manifest.size_bytes,
+        sha256: manifest.sha256.trim().to_ascii_lowercase(),
+        signature: manifest.signature.trim().to_string(),
+        fallback_reason: None,
+    })
 }
 
 /// Compute exponential backoff delay (seconds) after network check failures:
@@ -178,17 +577,12 @@ pub fn resolve_app_update_url(package_kind: &str) -> Result<Option<String>, AppE
     resolve_prod_update_url(package_kind)
 }
 
-fn resolve_prod_update_url(package_kind: &str) -> Result<Option<String>, AppError> {
+fn resolve_prod_update_url(_package_kind: &str) -> Result<Option<String>, AppError> {
     let base = PROD_UPDATE_BASE_URL.trim().trim_end_matches('/');
     if base.is_empty() {
         return Ok(None);
     }
-    let filename = if package_kind.eq_ignore_ascii_case("portable") {
-        "portable-latest.json"
-    } else {
-        "installer-latest.json"
-    };
-    let full = format!("{base}/{filename}");
+    let full = format!("{base}/core-latest.json");
     let parsed =
         Url::parse(&full).map_err(|_| AppError::security("Invalid embedded update endpoint."))?;
     if parsed.scheme() != "https" {
@@ -471,11 +865,18 @@ pub fn manifest_signature_url(manifest_url: &str) -> String {
     }
 }
 
-fn fetch_and_verify_manifest(
+/// Any verified manifest fetched from the server (either unified `core` or legacy single-channel).
+#[derive(Debug, Clone)]
+pub enum FetchedUpdateManifest {
+    Core(CoreUpdateManifest),
+    Legacy(AppUpdateManifest),
+}
+
+fn fetch_and_verify_manifest_bytes(
     manifest_url: &str,
     trusted_pubkey: &str,
     cancel: Option<&AtomicBool>,
-) -> Result<AppUpdateManifest, AppError> {
+) -> Result<FetchedUpdateManifest, AppError> {
     let manifest_bytes = fetch_url_bytes(manifest_url, MAX_MANIFEST_BYTES, cancel, None)?;
     let sig_url = manifest_signature_url(manifest_url);
     let sig_bytes = fetch_url_bytes(&sig_url, MAX_SIG_BYTES, cancel, None).map_err(|e| {
@@ -491,12 +892,40 @@ fn fetch_and_verify_manifest(
     })?;
 
     let trimmed = manifest_bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&manifest_bytes);
-    serde_json::from_slice::<AppUpdateManifest>(trimmed)
-        .map_err(|e| AppError::verification(format!("Invalid app update manifest JSON: {e}")))
+    let val: serde_json::Value = serde_json::from_slice(trimmed)
+        .map_err(|e| AppError::verification(format!("Invalid app update manifest JSON: {e}")))?;
+    let kind = val
+        .get("package_kind")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if kind == "core" {
+        let m: CoreUpdateManifest = serde_json::from_value(val)
+            .map_err(|e| AppError::verification(format!("Invalid core update manifest JSON: {e}")))?;
+        Ok(FetchedUpdateManifest::Core(m))
+    } else {
+        let m: AppUpdateManifest = serde_json::from_value(val)
+            .map_err(|e| AppError::verification(format!("Invalid app update manifest JSON: {e}")))?;
+        Ok(FetchedUpdateManifest::Legacy(m))
+    }
 }
 
 /// Check signed update manifest for the current package channel.
 pub fn check_app_update(package_kind: &str) -> Result<AppUpdateStatus, AppError> {
+    let tools = ToolPaths::discover();
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+        .unwrap_or_default();
+    check_app_update_with_tools(package_kind, &exe_dir, &tools)
+}
+
+pub fn check_app_update_with_tools(
+    package_kind: &str,
+    exe_dir: &Path,
+    tools: &ToolPaths,
+) -> Result<AppUpdateStatus, AppError> {
     let Some(manifest_url) = resolve_app_update_url(package_kind)? else {
         let mut st = AppUpdateStatus::initial(package_kind);
         st.status = "unconfigured".to_string();
@@ -506,7 +935,7 @@ pub fn check_app_update(package_kind: &str) -> Result<AppUpdateStatus, AppError>
         return Ok(st);
     };
     let pubkey = resolve_trusted_pubkey()?;
-    check_app_update_with_override(&manifest_url, package_kind, &pubkey)
+    check_app_update_with_override_and_tools(&manifest_url, package_kind, &pubkey, exe_dir, tools)
 }
 
 pub fn check_app_update_with_override(
@@ -514,36 +943,77 @@ pub fn check_app_update_with_override(
     package_kind: &str,
     trusted_pubkey: &str,
 ) -> Result<AppUpdateStatus, AppError> {
+    let tools = ToolPaths::discover();
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+        .unwrap_or_default();
+    check_app_update_with_override_and_tools(manifest_url, package_kind, trusted_pubkey, &exe_dir, &tools)
+}
+
+pub fn check_app_update_with_override_and_tools(
+    manifest_url: &str,
+    package_kind: &str,
+    trusted_pubkey: &str,
+    exe_dir: &Path,
+    tools: &ToolPaths,
+) -> Result<AppUpdateStatus, AppError> {
     let parsed = Url::parse(manifest_url)
         .map_err(|_| AppError::invalid_input("Malformed update manifest URL."))?;
     validate_url_scheme_policy(&parsed)?;
 
-    let manifest = fetch_and_verify_manifest(manifest_url, trusted_pubkey, None)?;
-    // Validate channel, arch, size, digest/sig presence, and schema compatibility.
-    // On check we compare SemVer so equal/older versions honestly report "up_to_date"
-    // unless someone tries to download/apply an older version (hard-rejected in download_and_verify).
-    validate_manifest_bindings(&manifest, package_kind, APP_VERSION, false)?;
-    let newer = is_version_newer(APP_VERSION, &manifest.version);
+    let fetched = fetch_and_verify_manifest_bytes(manifest_url, trusted_pubkey, None)?;
     let mut st = AppUpdateStatus::initial(package_kind);
     st.manifest_url = Some(manifest_url.to_string());
-    st.download_url = Some(manifest.url.clone());
-    st.latest_version = Some(manifest.version.clone());
-    st.update_available = newer;
-    st.artifact_size_bytes = Some(manifest.size_bytes);
-    st.notes = manifest.notes.clone();
-    st.notes_ar = manifest.notes_ar.clone();
-    st.notes_en = manifest.notes_en.clone();
     st.last_checked_at_ms = Some(now_ms());
     st.next_check_backoff_secs = Some(compute_backoff_secs(0));
-    st.status = if newer { "available" } else { "up_to_date" }.to_string();
-    st.last_message = Some(if newer {
-        format!(
-            "Signed {} update {} ({} bytes) is available.",
-            package_kind, manifest.version, manifest.size_bytes
-        )
-    } else {
-        format!("ReelFinch {} is up to date.", APP_VERSION)
-    });
+
+    match fetched {
+        FetchedUpdateManifest::Core(core_m) => {
+            let selected = select_core_or_full_package(&core_m, package_kind, exe_dir, tools, None)?;
+            let newer = is_version_newer(APP_VERSION, &core_m.version);
+            st.download_url = Some(selected.url.clone());
+            st.latest_version = Some(core_m.version.clone());
+            st.update_available = newer;
+            st.selected_package_kind = Some(selected.selected_kind.clone());
+            st.fallback_reason = selected.fallback_reason.clone();
+            st.artifact_size_bytes = Some(selected.size_bytes);
+            st.notes = core_m.notes.clone();
+            st.notes_ar = core_m.notes_ar.clone();
+            st.notes_en = core_m.notes_en.clone();
+            st.status = if newer { "available" } else { "up_to_date" }.to_string();
+            st.last_message = Some(if newer {
+                format!(
+                    "Signed {} update {} ({} bytes) is available.",
+                    selected.selected_kind, core_m.version, selected.size_bytes
+                )
+            } else {
+                format!("ReelFinch {} is up to date.", APP_VERSION)
+            });
+        }
+        FetchedUpdateManifest::Legacy(manifest) => {
+            validate_manifest_bindings(&manifest, package_kind, APP_VERSION, false)?;
+            let newer = is_version_newer(APP_VERSION, &manifest.version);
+            st.download_url = Some(manifest.url.clone());
+            st.latest_version = Some(manifest.version.clone());
+            st.update_available = newer;
+            st.selected_package_kind = Some(manifest.package_kind.clone());
+            st.fallback_reason = None;
+            st.artifact_size_bytes = Some(manifest.size_bytes);
+            st.notes = manifest.notes.clone();
+            st.notes_ar = manifest.notes_ar.clone();
+            st.notes_en = manifest.notes_en.clone();
+            st.status = if newer { "available" } else { "up_to_date" }.to_string();
+            st.last_message = Some(if newer {
+                format!(
+                    "Signed {} update {} ({} bytes) is available.",
+                    package_kind, manifest.version, manifest.size_bytes
+                )
+            } else {
+                format!("ReelFinch {} is up to date.", APP_VERSION)
+            });
+        }
+    }
     Ok(st)
 }
 
@@ -574,6 +1044,42 @@ pub fn download_and_verify_app_update_with_progress(
     cancel: Option<&AtomicBool>,
     progress_cb: Option<&(dyn Fn(u64, Option<u64>) + Send + Sync)>,
 ) -> Result<AppUpdateStatus, AppError> {
+    let tools = ToolPaths::discover();
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+        .unwrap_or_default();
+    download_and_verify_app_update_full(
+        manifest_url_opt,
+        package_kind,
+        trusted_pubkey_override,
+        staging_dir,
+        &exe_dir,
+        &tools,
+        cancel,
+        progress_cb,
+        None,
+    )
+}
+
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+pub fn download_and_verify_app_update_full(
+    manifest_url_opt: Option<&str>,
+    package_kind: &str,
+    trusted_pubkey_override: Option<&str>,
+    staging_dir: &Path,
+    exe_dir: &Path,
+    tools: &ToolPaths,
+    cancel: Option<&AtomicBool>,
+    progress_cb: Option<&(dyn Fn(u64, Option<u64>) + Send + Sync)>,
+    stage_cb: Option<&(dyn Fn(&str) + Send + Sync)>,
+) -> Result<AppUpdateStatus, AppError> {
+    let notify_stage = |stage: &str| {
+        if let Some(cb) = stage_cb {
+            cb(stage);
+        }
+    };
+
     let manifest_url = match manifest_url_opt.map(str::trim).filter(|s| !s.is_empty()) {
         Some(u) => {
             let parsed = Url::parse(u)
@@ -614,59 +1120,124 @@ pub fn download_and_verify_app_update_with_progress(
     };
 
     // 1. Fetch & cryptographically verify detached manifest signature BEFORE trusting any field.
-    let manifest = fetch_and_verify_manifest(&manifest_url, &pubkey, cancel)?;
+    let fetched = fetch_and_verify_manifest_bytes(&manifest_url, &pubkey, cancel)?;
 
-    // 2. Validate package kind, arch, SemVer replay protection, size, data schema, digest/sig presence.
-    validate_manifest_bindings(&manifest, package_kind, APP_VERSION, true)?;
+    let (
+        version,
+        selected_kind,
+        fallback_reason,
+        download_url,
+        expected_size,
+        expected_sha,
+        expected_sig,
+        notes,
+        notes_ar,
+        notes_en,
+    ) = match fetched {
+        FetchedUpdateManifest::Core(core_m) => {
+            if !is_version_newer(APP_VERSION, &core_m.version) {
+                return Err(AppError::security(format!(
+                    "rejected: version replay/downgrade blocked (current={APP_VERSION}, candidate={}).",
+                    core_m.version
+                )));
+            }
+            let sel = select_core_or_full_package(&core_m, package_kind, exe_dir, tools, None)?;
+            (
+                core_m.version,
+                sel.selected_kind,
+                sel.fallback_reason,
+                sel.url,
+                sel.size_bytes,
+                sel.sha256,
+                sel.signature,
+                core_m.notes,
+                core_m.notes_ar,
+                core_m.notes_en,
+            )
+        }
+        FetchedUpdateManifest::Legacy(m) => {
+            validate_manifest_bindings(&m, package_kind, APP_VERSION, true)?;
+            (
+                m.version,
+                m.package_kind,
+                None,
+                m.url,
+                m.size_bytes,
+                m.sha256.unwrap_or_default(),
+                m.signature.unwrap_or_default(),
+                m.notes,
+                m.notes_ar,
+                m.notes_en,
+            )
+        }
+    };
 
-    // 3. Download payload with streaming progress & cancellation.
-    let expected_size = manifest.size_bytes;
-    let payload = fetch_url_bytes(&manifest.url, MAX_PACKAGE_BYTES, cancel, progress_cb)?;
+    // 2. Download payload with streaming progress & cancellation.
+    notify_stage("downloading");
+    let max_cap = if selected_kind == "core" {
+        MAX_CORE_PACKAGE_BYTES as usize
+    } else {
+        MAX_PACKAGE_BYTES
+    };
+    let payload = fetch_url_bytes(&download_url, max_cap, cancel, progress_cb)?;
 
-    // 4. Exact byte length check (catches truncated/interrupted or oversized downloads).
+    if cancel.map(|c| c.load(Ordering::Acquire)).unwrap_or(false) {
+        return Err(AppError::new("update_cancelled", "Update download cancelled."));
+    }
+
+    // 3. Exact byte length check, constant-time SHA-256 & Minisign signature check.
+    notify_stage("checking_signature");
     if payload.len() as u64 != expected_size {
         return Err(AppError::verification(format!(
             "rejected: download size mismatch (expected {expected_size} bytes, got {} bytes).",
             payload.len()
         )));
     }
+    sha256_verify_hex(&payload, &expected_sha)?;
+    verify_update_payload(&pubkey, Some(expected_sig.as_str()), &payload)?;
 
-    // 5. Constant-time SHA-256 verification.
-    let expected_sha = manifest.sha256.as_deref().unwrap_or("");
-    sha256_verify_hex(&payload, expected_sha)?;
+    if cancel.map(|c| c.load(Ordering::Acquire)).unwrap_or(false) {
+        return Err(AppError::new("update_cancelled", "Update download cancelled."));
+    }
 
-    // 6. Mandatory Minisign cryptographic signature check on actual package bytes.
-    verify_update_payload(&pubkey, manifest.signature.as_deref(), &payload)?;
-
-    // 7. Stage verified artifact safely.
+    // 4. Stage verified artifact (and extract + verify core ZIP against strict allow-list + rf_manifest.json).
+    notify_stage("preparing");
     fs::create_dir_all(staging_dir)
         .map_err(|e| AppError::io(format!("Create app update staging dir failed: {e}")))?;
-    let ext = if package_kind.eq_ignore_ascii_case("portable") {
-        "zip"
-    } else {
-        "exe"
-    };
-    let safe_ver: String = manifest
-        .version
+    let ext = if selected_kind == "installer" { "exe" } else { "zip" };
+    let safe_ver: String = version
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '_' || *c == '-')
         .collect();
-    let staged_file = staging_dir.join(format!("ReelFinch_{safe_ver}_{package_kind}.{ext}"));
+    let staged_file = staging_dir.join(format!("ReelFinch_{safe_ver}_{selected_kind}.{ext}"));
     atomic_write(&staged_file, &payload)?;
+
+    if selected_kind == "core" {
+        let extracted_dir = staging_dir.join("extracted");
+        let space_target = if exe_dir.exists() { exe_dir } else { staging_dir };
+        if let Err(e) = update_tx::stage_core_zip_verified(&staged_file, &extracted_dir, space_target) {
+            let _ = fs::remove_file(&staged_file);
+            let _ = fs::remove_dir_all(&extracted_dir);
+            return Err(e);
+        }
+    }
 
     let mut st = AppUpdateStatus::initial(package_kind);
     st.status = "verified_staged".to_string();
-    st.latest_version = Some(manifest.version.clone());
+    st.update_stage = None;
+    st.selected_package_kind = Some(selected_kind.clone());
+    st.fallback_reason = fallback_reason;
+    st.latest_version = Some(version.clone());
     st.update_available = true;
     st.artifact_size_bytes = Some(expected_size);
-    st.notes = manifest.notes.clone();
-    st.notes_ar = manifest.notes_ar.clone();
-    st.notes_en = manifest.notes_en.clone();
+    st.notes = notes;
+    st.notes_ar = notes_ar;
+    st.notes_en = notes_en;
     st.staged_path = Some(staged_file.to_string_lossy().to_string());
     st.staged_sha256 = Some(expected_sha.to_ascii_lowercase());
-    st.staged_signature = manifest.signature.clone();
+    st.staged_signature = Some(expected_sig);
     st.manifest_url = Some(manifest_url);
-    st.download_url = Some(manifest.url.clone());
+    st.download_url = Some(download_url);
     st.progress = Some(AppUpdateProgress {
         bytes_downloaded: expected_size,
         total_bytes: Some(expected_size),
@@ -674,8 +1245,7 @@ pub fn download_and_verify_app_update_with_progress(
     });
     st.last_checked_at_ms = Some(now_ms());
     st.last_message = Some(format!(
-        "Verified Minisign signature and SHA-256 for {} {} and staged cleanly.",
-        package_kind, manifest.version
+        "Verified Minisign signature and SHA-256 for {selected_kind} {version} and staged cleanly."
     ));
     Ok(st)
 }

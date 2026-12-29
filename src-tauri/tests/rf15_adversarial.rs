@@ -169,8 +169,8 @@ fn rf15_cargo_gates_dev_tools_and_keeps_runtime_bins() {
         "reelfinch must remain a default binary"
     );
     assert!(
-        !bin_block("rf_portable_updater").contains("required-features"),
-        "rf_portable_updater must remain a default binary"
+        !bin_block("rf_updater").contains("required-features"),
+        "rf_updater must remain a default binary"
     );
 }
 
