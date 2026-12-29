@@ -18,6 +18,7 @@ import {
   IconClose,
   IconDownload,
   IconExternal,
+  IconFileImport,
   IconFolder,
   IconGlobe,
   IconInfo,
@@ -140,6 +141,31 @@ function formatDuration(secs: number | null, fallback: string): string {
   const s = total % 60;
   if (h > 0) return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+function isValidSingleHttpUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed || /\s/.test(trimmed)) return false;
+  if (!/^https?:\/\//i.test(trimmed)) return false;
+  try {
+    const u = new URL(trimmed);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return false;
+    const host = u.hostname;
+    if (!host) return false;
+    if (host !== "localhost" && !host.includes(".")) return false;
+    if (host.endsWith(".")) return false;
+    const lastLabel = host.split(".").pop() ?? "";
+    if (host !== "localhost" && lastLabel.length < 2) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const POPULAR_HEIGHTS = new Set([1080, 720, 480]);
+
+function isPopularQuality(q: MediaPreview["available_qualities"][number]): boolean {
+  return q.is_audio_only || (q.height !== null && POPULAR_HEIGHTS.has(q.height));
 }
 
 function normalizePreviewUrl(raw: string): string {
@@ -265,6 +291,10 @@ export default function App() {
   const probeGenRef = useRef(0);
   const probeBoundUrlRef = useRef("");
   const probeStartedAtRef = useRef<number | null>(null);
+  const lastAutoProbedUrlRef = useRef("");
+  const autoProbeTimerRef = useRef<number | null>(null);
+  const handleInspectUrlRef = useRef<(explicitUrl?: string) => Promise<void>>(async () => {});
+  const [showAllQualities, setShowAllQualities] = useState(false);
   const [toolTab, setToolTab] = useState<MediaToolTab>("none");
   const [conflictPolicy, setConflictPolicy] = useState<ConflictPolicy>("rename");
   const [useArchive, setUseArchive] = useState(false);
@@ -561,6 +591,10 @@ export default function App() {
             if (last.mode === "audio" || last.mode === "mp3") setWantedFormat("mp3");
             if (last.quality) setWantedQuality(last.quality);
             setView("download");
+            if (isValidSingleHttpUrl(last.url)) {
+              lastAutoProbedUrlRef.current = normalizePreviewUrl(last.url);
+              void handleInspectUrlRef.current(last.url);
+            }
           }
         }
         await refreshLibrary("", "all");
@@ -623,14 +657,20 @@ export default function App() {
     void refreshExtensionStatus();
     void listen<InboundHandoffEvent>("rf-inbound-handoff", (ev) => {
       const p = ev.payload;
+      if (autoProbeTimerRef.current !== null) {
+        window.clearTimeout(autoProbeTimerRef.current);
+        autoProbeTimerRef.current = null;
+      }
       if (p.kind === "batch_file" && p.urls.length > 0) {
         probeGenRef.current += 1;
         probeBoundUrlRef.current = "";
+        lastAutoProbedUrlRef.current = "";
         void invoke("cancel_media_probe").catch(() => {});
         setPreview(null);
         setPreviewBoundUrl("");
         setProbeError(null);
         setProbing(false);
+        setShowAllQualities(false);
         setSelectedChapterIds([]);
         setTrimStartText("");
         setTrimEndText("");
@@ -639,13 +679,15 @@ export default function App() {
         setUrlInput(p.urls.join("\n"));
         setView("download");
       } else if (p.url) {
+        const norm = normalizePreviewUrl(p.url);
         probeGenRef.current += 1;
-        probeBoundUrlRef.current = normalizePreviewUrl(p.url);
+        probeBoundUrlRef.current = norm;
         void invoke("cancel_media_probe").catch(() => {});
         setPreview(null);
         setPreviewBoundUrl("");
         setProbeError(null);
         setProbing(false);
+        setShowAllQualities(false);
         setSelectedChapterIds([]);
         setTrimStartText("");
         setTrimEndText("");
@@ -655,6 +697,10 @@ export default function App() {
         if (p.mode === "audio" || p.mode === "mp3") setWantedFormat("mp3");
         if (p.quality) setWantedQuality(p.quality);
         setView("download");
+        if (isValidSingleHttpUrl(p.url)) {
+          lastAutoProbedUrlRef.current = norm;
+          void handleInspectUrlRef.current(p.url);
+        }
       }
       pushToast("info", LOCALES[document.documentElement.lang === "en" ? "en" : "ar"].handoffReceivedToast);
     }).then((fn) => unsubs.push(fn));
@@ -668,13 +714,20 @@ export default function App() {
   useEffect(() => {
     const applyDroppedUrls = (urls: string[]) => {
       if (urls.length === 0) return;
+      if (autoProbeTimerRef.current !== null) {
+        window.clearTimeout(autoProbeTimerRef.current);
+        autoProbeTimerRef.current = null;
+      }
+      const singleUrl = urls.length === 1 ? urls[0].trim() : "";
+      const norm = singleUrl ? normalizePreviewUrl(singleUrl) : "";
       probeGenRef.current += 1;
-      probeBoundUrlRef.current = urls.length === 1 ? normalizePreviewUrl(urls[0]) : "";
+      probeBoundUrlRef.current = norm;
       void invoke("cancel_media_probe").catch(() => {});
       setPreview(null);
       setPreviewBoundUrl("");
       setProbeError(null);
       setProbing(false);
+      setShowAllQualities(false);
       setSelectedChapterIds([]);
       setTrimStartText("");
       setTrimEndText("");
@@ -682,6 +735,12 @@ export default function App() {
       setPlaylistScope("single");
       setUrlInput(urls.join("\n"));
       setView("download");
+      if (singleUrl && isValidSingleHttpUrl(singleUrl)) {
+        lastAutoProbedUrlRef.current = norm;
+        void handleInspectUrlRef.current(singleUrl);
+      } else {
+        lastAutoProbedUrlRef.current = "";
+      }
     };
 
     const isBatchFileName = (name: string) => /\.(txt|byload|ytdn)$/i.test(name.trim());
@@ -958,6 +1017,13 @@ export default function App() {
     [parsedUrls]
   );
 
+  const clearAutoProbeTimer = useCallback(() => {
+    if (autoProbeTimerRef.current !== null) {
+      window.clearTimeout(autoProbeTimerRef.current);
+      autoProbeTimerRef.current = null;
+    }
+  }, []);
+
   // Immediately invalidate and clear preview-bound media state whenever the normalized URL changes,
   // while preserving saved global preferences (destDir, conflictPolicy, theme, lang). When smart
   // defaults are enabled, reset per-video quality/subtitle overrides back to saved defaults.
@@ -971,6 +1037,7 @@ export default function App() {
     setProbeError(null);
     setProbing(false);
     setProbeElapsedSecs(0);
+    setShowAllQualities(false);
     setSelectedChapterIds([]);
     setTrimStartText("");
     setTrimEndText("");
@@ -1018,18 +1085,21 @@ export default function App() {
   }, [probing]);
 
   const handleCancelProbe = useCallback(() => {
+    clearAutoProbeTimer();
     probeGenRef.current += 1;
     probeStartedAtRef.current = null;
     void invoke("cancel_media_probe").catch(() => {});
     setProbing(false);
     setProbeElapsedSecs(0);
-  }, []);
+  }, [clearAutoProbeTimer]);
 
   const handleInspectUrl = useCallback(
     async (explicitUrl?: string) => {
       const target = (explicitUrl ?? parsedUrls[0] ?? "").trim();
       if (!target || (!explicitUrl && isBatchInput)) return;
+      clearAutoProbeTimer();
       const norm = normalizePreviewUrl(target);
+      lastAutoProbedUrlRef.current = norm;
       resetPreviewBinding(norm);
       const myGen = probeGenRef.current;
       probeStartedAtRef.current = Date.now();
@@ -1090,6 +1160,7 @@ export default function App() {
       }
     },
     [
+      clearAutoProbeTimer,
       isBatchInput,
       parsedUrls,
       resetPreviewBinding,
@@ -1100,14 +1171,57 @@ export default function App() {
     ]
   );
 
+  handleInspectUrlRef.current = handleInspectUrl;
+
+  // Debounced auto-preview (350ms) when typing or editing a single valid URL.
+  // Instant 0ms probes (paste, button, drop, search, handoff) set lastAutoProbedUrlRef first so they never double-probe.
+  useEffect(() => {
+    clearAutoProbeTimer();
+    if (isBatchInput || parsedUrls.length !== 1) {
+      if (parsedUrls.length === 0) {
+        lastAutoProbedUrlRef.current = "";
+      }
+      return;
+    }
+    const raw = parsedUrls[0];
+    if (!isValidSingleHttpUrl(raw)) return;
+    const norm = normalizePreviewUrl(raw);
+    if (norm === lastAutoProbedUrlRef.current) return;
+    autoProbeTimerRef.current = window.setTimeout(() => {
+      autoProbeTimerRef.current = null;
+      lastAutoProbedUrlRef.current = norm;
+      void handleInspectUrl(raw);
+    }, 350);
+    return () => clearAutoProbeTimer();
+  }, [clearAutoProbeTimer, handleInspectUrl, isBatchInput, parsedUrls]);
+
   const previewMatchesCurrent = Boolean(
     preview && normalizedActiveUrl && previewBoundUrl === normalizedActiveUrl
   );
   const activePreview = previewMatchesCurrent ? preview : null;
+  const isIdleDownload = urlInput.trim() === "" && !probing && !activePreview && !probeError;
   const showDownloadControls = Boolean(activePreview || isBatchInput || probeError);
   const audioOnlyPreview = Boolean(activePreview?.is_audio_only);
   const format: DownloadFormat = audioOnlyPreview ? "mp3" : wantedFormat;
   const selectedQuality = activePreview ? pickQuality(activePreview, wantedQuality) : wantedQuality;
+
+  const qualityDisplay = useMemo(() => {
+    const all = activePreview?.available_qualities ?? [];
+    if (all.length <= 4) {
+      return { visible: all, hiddenCount: 0, needsExpander: false };
+    }
+    const popular = all.filter((q) => {
+      const selected = (q.is_audio_only && format === "mp3") || (!q.is_audio_only && format === "mp4" && selectedQuality === q.id);
+      return isPopularQuality(q) || selected;
+    });
+    const hiddenCount = all.length - popular.length;
+    const needsExpander = hiddenCount > 0;
+    return {
+      visible: showAllQualities || !needsExpander ? all : popular,
+      hiddenCount,
+      needsExpander,
+    };
+  }, [activePreview?.available_qualities, format, selectedQuality, showAllQualities]);
 
   const handlePasteUrl = useCallback(async () => {
     let text: string;
@@ -1121,9 +1235,15 @@ export default function App() {
       pushToast("warn", s.pasteEmpty);
       return;
     }
+    clearAutoProbeTimer();
     updateUrlInput(text);
-    if (/^https?:\/\/\S+$/i.test(text)) void handleInspectUrl(text);
-  }, [handleInspectUrl, pushToast, s.pasteEmpty, s.pasteFailed, updateUrlInput]);
+    if (!text.includes("\n") && isValidSingleHttpUrl(text)) {
+      lastAutoProbedUrlRef.current = normalizePreviewUrl(text);
+      void handleInspectUrl(text);
+    } else {
+      lastAutoProbedUrlRef.current = "";
+    }
+  }, [clearAutoProbeTimer, handleInspectUrl, pushToast, s.pasteEmpty, s.pasteFailed, updateUrlInput]);
 
   const buildCurrentOptions = useCallback((): DownloadOptions => {
     const startSecs = trimStartText.trim() ? parseHms(trimStartText) : null;
@@ -1186,12 +1306,15 @@ export default function App() {
       const picked = await invoke<string | null>("pick_batch_file");
       if (!picked) return;
       const urls = await invoke<string[]>("import_batch_file", { filePath: picked });
-      setUrlInput(urls.join("\n"));
+      clearAutoProbeTimer();
+      lastAutoProbedUrlRef.current = "";
+      updateUrlInput(urls.join("\n"));
+      setView("download");
       pushToast("ok", `${s.batchImportedToast} (${urls.length})`);
     } catch (err) {
       pushToast("err", extractError(err));
     }
-  }, [pushToast, s.batchImportedToast]);
+  }, [clearAutoProbeTimer, pushToast, s.batchImportedToast, updateUrlInput]);
 
   const handleEnqueue = useCallback(async (forceDuplicate = false) => {
     if (parsedUrls.length === 0) return;
@@ -1833,16 +1956,9 @@ export default function App() {
 
         {/* ================= DOWNLOAD VIEW ================= */}
         {view === "download" && (
-          <>
-            <header className="view-header">
-              <div>
-                <h1 className="view-title">{s.downloadTitle}</h1>
-                <p className="view-lead">{s.downloadLead}</p>
-              </div>
-            </header>
-
+          <div className={`download-stage ${isIdleDownload ? "is-idle" : "is-active"}`}>
             {aboutInfo?.show_community_prompt && sum.failed === 0 && !queueSaveError && (
-              <section className="card card-subtle" id="community-support-banner" role="region" aria-label={s.supportPromptTitle}>
+              <section className="card card-subtle" id="community-support-banner" role="region" aria-label={s.supportPromptTitle} style={{ width: "100%" }}>
                 <div className="settings-row-split">
                   <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0, flex: "1 1 260px" }}>
                     <FinchMark size={34} />
@@ -1886,22 +2002,50 @@ export default function App() {
               </section>
             )}
 
-            <section className="card stack">
-              <div className="field">
-                <label htmlFor="url-input">{s.urlLabel}</label>
+            {!isIdleDownload && (
+              <header className="view-header">
+                <div>
+                  <h1 className="view-title">{s.downloadTitle}</h1>
+                  <p className="view-lead">{s.downloadLead}</p>
+                </div>
+              </header>
+            )}
+
+            <section key="download-card" className={isIdleDownload ? "download-idle-hero" : "card stack"}>
+              {isIdleDownload && (
+                <>
+                  <div className="download-idle-brand">
+                    <FinchMark size={56} />
+                  </div>
+                  <div className="download-idle-copy">
+                    <h1 className="download-idle-title">{s.homeIdleTitle}</h1>
+                    <p className="download-idle-sub">{s.homeIdleSub}</p>
+                  </div>
+                </>
+              )}
+
+              <div className={isIdleDownload ? "field download-idle-bar" : "field"}>
+                <label htmlFor="url-input" className={isIdleDownload ? "sr-only" : undefined}>{s.urlLabel}</label>
                 <div className="input-row">
                   <textarea
                     id="url-input"
                     ref={urlInputRef}
-                    className="mono"
+                    rows={isBatchInput ? Math.min(5, Math.max(2, parsedUrls.length)) : 1}
+                    className="mono url-input-single"
                     value={urlInput}
                     onChange={(e) => updateUrlInput(e.target.value)}
                     onPaste={(e) => {
                       const pasted = e.clipboardData.getData("text").trim();
-                      if (pasted && !pasted.includes("\n") && /^https?:\/\//i.test(pasted)) {
+                      if (!pasted || pasted.includes("\n") || !isValidSingleHttpUrl(pasted)) return;
+                      const el = e.currentTarget;
+                      const replacesAll = !el.value.trim() || (el.selectionStart === 0 && el.selectionEnd === el.value.length);
+                      if (replacesAll) {
+                        e.preventDefault();
+                        clearAutoProbeTimer();
                         const norm = normalizePreviewUrl(pasted);
-                        resetPreviewBinding(norm);
-                        window.setTimeout(() => void handleInspectUrl(pasted), 60);
+                        lastAutoProbedUrlRef.current = norm;
+                        setUrlInput(pasted);
+                        void handleInspectUrl(pasted);
                       }
                     }}
                     placeholder={s.urlPlaceholder}
@@ -1909,21 +2053,22 @@ export default function App() {
                   <button
                     type="button"
                     id="btn-paste-url"
-                    className="btn"
+                    className={isIdleDownload ? "btn btn-cta" : "btn"}
                     onClick={() => void handlePasteUrl()}
                   >
                     <IconPaste />
                     <span>{s.btnPasteUrl}</span>
                   </button>
-                  {!isBatchInput && parsedUrls.length === 1 && (
+                  {!isBatchInput && parsedUrls.length === 1 && !probing && (
                     <button
                       type="button"
-                      id="btn-inspect"
-                      className="btn"
+                      id="btn-refresh-probe"
+                      className="btn btn-icon"
+                      aria-label={s.btnRefreshPreview}
+                      title={s.btnRefreshPreview}
                       onClick={() => void handleInspectUrl()}
                     >
-                      <IconSearch size={16} />
-                      <span>{s.btnInspect}</span>
+                      <IconRefresh size={16} />
                     </button>
                   )}
                 </div>
@@ -1937,7 +2082,7 @@ export default function App() {
                 )}
               </div>
 
-              {/* Real URL Preview Card or Skeleton Shimmer or Idle Finch */}
+              {/* Real URL Preview Card or Skeleton Shimmer */}
               {probing ? (
                 <div className="preview-card" id="preview-skeleton" aria-busy="true" aria-label={s.previewLoading}>
                   <div className="preview-thumb skeleton-block" />
@@ -2058,16 +2203,17 @@ export default function App() {
                       </div>
                     )}
                     <div className="qual-chips" role="group" aria-label={s.previewQualitiesLabel}>
-                      {activePreview.available_qualities.map((q) => {
+                      {qualityDisplay.visible.map((q) => {
                         const isSelected = (q.is_audio_only && format === "mp3") || (!q.is_audio_only && format === "mp4" && selectedQuality === q.id);
                         const sizeText = formatCompactBytes(q.filesize_approx);
+                        const isExpandedExtra = showAllQualities && !isPopularQuality(q) && !isSelected;
                         return (
                           <button
                             key={q.id}
                             type="button"
                             data-quality={q.id}
                             aria-pressed={isSelected}
-                            className={`chip-btn qual-chip ${isSelected ? "active" : ""}`}
+                            className={`chip-btn qual-chip ${isSelected ? "active" : ""} ${isExpandedExtra ? "qual-chip-reveal" : ""}`}
                             onClick={() => {
                               if (q.is_audio_only) {
                                 setWantedFormat("mp3");
@@ -2077,7 +2223,7 @@ export default function App() {
                               }
                             }}
                           >
-                            {q.is_audio_only ? <IconAudio /> : <IconVideo />}
+                            {q.is_audio_only ? <IconAudio size={13} /> : <IconVideo size={13} />}
                             <span className="num">{q.label}</span>
                             {sizeText && (
                               <>
@@ -2088,31 +2234,30 @@ export default function App() {
                           </button>
                         );
                       })}
+                      {qualityDisplay.needsExpander && (
+                        <button
+                          type="button"
+                          id="btn-more-qualities"
+                          className={`chip-btn qual-chip qual-more-btn ${showAllQualities ? "expanded" : ""}`}
+                          aria-expanded={showAllQualities}
+                          aria-label={showAllQualities ? s.fewerQualitiesLabel : s.moreQualitiesLabel}
+                          title={showAllQualities ? s.fewerQualitiesLabel : s.moreQualitiesLabel}
+                          onClick={() => setShowAllQualities((prev) => !prev)}
+                        >
+                          {showAllQualities ? (
+                            <>
+                              <IconChevron size={14} className="qual-more-chevron" />
+                              <span>{s.fewerQualitiesShort}</span>
+                            </>
+                          ) : (
+                            <span className="qual-more-dots" aria-hidden="true">...</span>
+                          )}
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
-              ) : (
-                <div className="card-subtle" id="download-idle-card" style={{ display: "flex", alignItems: "center", gap: 16 }}>
-                  <FinchIdle size={116} />
-                  <div className="stack-sm">
-                    <strong style={{ fontSize: 14 }}>{s.previewPlaceholderTitle}</strong>
-                    <span style={{ fontSize: 13, color: "var(--text-secondary)" }}>{s.downloadLead}</span>
-                    {!isBatchInput && (
-                      <div className="idle-hint-line" style={{ fontSize: 12.5, color: "var(--text-secondary)" }}>
-                        <span>{s.idleDropHintPrefix}</span>
-                        <button
-                          type="button"
-                          id="btn-idle-import-batch"
-                          className="btn-inline-link"
-                          onClick={() => void handleImportBatchFile()}
-                        >
-                          {s.btnImportBatch}
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
+              ) : null}
 
               {/* Progressive disclosure: keep default options hidden until preview, batch URLs, or probe error */}
               {showDownloadControls && (
@@ -2287,12 +2432,11 @@ export default function App() {
                     onEmbedChaptersChange={setEmbedChapters}
                     embedThumbnail={embedThumbnail}
                     onEmbedThumbnailChange={setEmbedThumbnail}
-                    onImportBatchFile={() => void handleImportBatchFile()}
                   />
                 </div>
               )}
             </section>
-          </>
+          </div>
         )}
 
         {/* ================= SEARCH VIEW ================= */}
@@ -2301,11 +2445,15 @@ export default function App() {
             s={s}
             lang={lang}
             onPreviewResult={(u) => {
+              clearAutoProbeTimer();
               const norm = normalizePreviewUrl(u);
+              lastAutoProbedUrlRef.current = norm;
               resetPreviewBinding(norm);
               setUrlInput(u);
               setView("download");
-              window.setTimeout(() => void handleInspectUrl(u), 80);
+              if (isValidSingleHttpUrl(u)) {
+                void handleInspectUrl(u);
+              }
             }}
             onQuickAdd={(u) => {
               void runAction(async () => {
@@ -3702,6 +3850,24 @@ export default function App() {
                             <span>{s.btnImportBackup}</span>
                           </button>
                         </div>
+                      </div>
+                    </div>
+
+                    <div className="card-section" id="settings-import-batch">
+                      <div className="settings-row-split">
+                        <div className="stack-sm">
+                          <h3 className="section-title">{s.settingsImportBatchTitle}</h3>
+                          <p className="settings-hint">{s.settingsImportBatchHint}</p>
+                        </div>
+                        <button
+                          type="button"
+                          id="btn-settings-import-batch"
+                          className="btn"
+                          onClick={() => void handleImportBatchFile()}
+                        >
+                          <IconFileImport />
+                          <span>{s.btnImportBatchTxt}</span>
+                        </button>
                       </div>
                     </div>
 

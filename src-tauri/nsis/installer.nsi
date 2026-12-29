@@ -79,6 +79,8 @@ ${StrLoc}
 ; Dark Glass theme constants (hex strings for SetCtlColors; 0x00BBGGRR for DWM)
 !define RF_HEX_BG "151515"
 !define RF_HEX_SURFACE "1F1F1F"
+!define RF_HEX_BORDER "2B2B2B"
+!define RF_HEX_DIVIDER "262626"
 !define RF_HEX_INK "FFF6EB"
 !define RF_HEX_MUTED "C8BCB0"
 !define RF_HEX_SUBTLE "8E857D"
@@ -97,6 +99,66 @@ ${StrLoc}
 !ifndef SPI_GETHIGHCONTRAST
 !define SPI_GETHIGHCONTRAST 0x0042
 !endif
+!ifndef GWL_STYLE
+!define GWL_STYLE -16
+!endif
+!ifndef GWL_EXSTYLE
+!define GWL_EXSTYLE -20
+!endif
+!ifndef WS_EX_CLIENTEDGE
+!define WS_EX_CLIENTEDGE 0x00000200
+!endif
+!ifndef WS_BORDER
+!define WS_BORDER 0x00800000
+!endif
+!ifndef WS_CHILD
+!define WS_CHILD 0x40000000
+!endif
+!ifndef WS_VISIBLE
+!define WS_VISIBLE 0x10000000
+!endif
+!ifndef SS_ETCHEDHORZ
+!define SS_ETCHEDHORZ 0x00000010
+!endif
+!ifndef SS_LEFT
+!define SS_LEFT 0x00000000
+!endif
+!ifndef SS_RIGHT
+!define SS_RIGHT 0x00000002
+!endif
+!ifndef EM_SETSEL
+!define EM_SETSEL 0x00B1
+!endif
+!ifndef EM_SETMARGINS
+!define EM_SETMARGINS 0x00D3
+!endif
+!ifndef WM_NEXTDLGCTL
+!define WM_NEXTDLGCTL 0x0028
+!endif
+!ifndef WM_GETTEXT
+!define WM_GETTEXT 0x000D
+!endif
+!ifndef WM_GETFONT
+!define WM_GETFONT 0x0031
+!endif
+!ifndef WM_SETFONT
+!define WM_SETFONT 0x0030
+!endif
+!ifndef SWP_NOZORDER
+!define SWP_NOZORDER 0x0004
+!endif
+!ifndef SWP_NOACTIVATE
+!define SWP_NOACTIVATE 0x0010
+!endif
+!ifndef SWP_FRAMECHANGED
+!define SWP_FRAMECHANGED 0x0020
+!endif
+!ifndef SWP_NOMOVE
+!define SWP_NOMOVE 0x0002
+!endif
+!ifndef SWP_NOSIZE
+!define SWP_NOSIZE 0x0001
+!endif
 
 Var InstallerArgs
 Var PassiveMode
@@ -114,11 +176,65 @@ Var RfForcedLang
 Var RfTmpWnd
 Var RfTmpHwnd
 Var RfTmpUILang
+Var RfDirLabel
+Var RfDirBorderT
+Var RfDirBorderB
+Var RfDirBorderL
+Var RfDirBorderR
+Var RfDirText
+Var RfDirFont
+Var RfHeaderDivider
+Var RfRectBuf
+Var RfTmpLeft
+Var RfTmpTop
+Var RfTmpRight
+Var RfTmpBottom
+Var RfTmpW
+Var RfTmpH
+Var RfShiftY
+Var RfParentW
 Var un.RfHighContrast
 Var un.RfTmpWnd
 Var un.RfTmpHwnd
 Var un.RfForcedLang
 Var un.RfTmpUILang
+Var un.RfHeaderDivider
+Var un.RfRectBuf
+Var un.RfParentW
+Var un.RfEditBorderT
+Var un.RfEditBorderB
+Var un.RfEditBorderL
+Var un.RfEditBorderR
+Var un.RfTmpLeft
+Var un.RfTmpTop
+Var un.RfTmpRight
+Var un.RfTmpBottom
+Var un.RfTmpW
+Var un.RfTmpH
+
+; Inlined reinstall page state (replaces pages\reinstall.nsh to apply dark theme styling)
+Var ReinstallPageCheck
+Var ReinstallMessage
+Var ReinstallFirstOptionText
+Var ReinstallSecondOptionText
+Var ChooseHowToInstallText
+Var ReinstallDialog
+Var ReinstallLabel
+Var ReinstallFirstOption
+Var ReinstallSecondOption
+Var ReinstallSelection
+Var WixSearchIndex
+Var WixSearchKey
+Var WixDisplayName
+Var WixPublisher
+Var WixUninstallString
+Var WixMsiexecOffset
+Var WixSearchResult
+Var ExistingUninstallKeyValue
+Var ExistingUninstallString
+Var ExistingVersionKind
+Var UninstallCommand
+Var UninstallExitCode
 
 !include "console.nsh"
 !include "context.nsh"
@@ -211,7 +327,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 ;   Screen 1: Destination folder (Welcome + Folder + Install button)
 ;   Screen 2: Install progress -> Finish state (Launch ReelFinch + Desktop shortcut)
 ; Reinstall/upgrade options page shows ONLY when a previous installation already exists.
-!include "pages\reinstall.nsh"
+; Inlined below (instead of !include "pages\reinstall.nsh") so dark styling covers every control.
 Page custom PageReinstall PageLeaveReinstall
 
 !define MUI_DIRECTORYPAGE_TEXT_TOP "$(RF_DIR_SUBTITLE)"
@@ -292,6 +408,12 @@ LangString choowHowToInstall 0 ""
   ${EndIf}
 !macroend
 
+!macro RF_ENABLE_DARK_APP
+  ; Enable real Windows 10 1903+ / Windows 11 dark mode BEFORE applying DarkMode_Explorer to controls.
+  System::Call 'uxtheme::#135(i 2)'
+  System::Call 'uxtheme::#136()'
+!macroend
+
 !macro RF_APPLY_DWM_DARK HWND_VAR
   System::Call 'dwmapi::DwmSetWindowAttribute(p ${HWND_VAR}, i 20, *i ${RF_DWM_DARK}, i 4)'
   System::Call 'dwmapi::DwmSetWindowAttribute(p ${HWND_VAR}, i 19, *i ${RF_DWM_DARK}, i 4)'
@@ -302,7 +424,33 @@ LangString choowHowToInstall 0 ""
 
 !macro RF_APPLY_DARK_BUTTON HWND_VAR
   ${If} ${HWND_VAR} <> 0
+    SetCtlColors ${HWND_VAR} "${RF_HEX_INK}" "${RF_HEX_BG}"
+    System::Call 'uxtheme::#133(p ${HWND_VAR}, i 1)'
     System::Call 'uxtheme::SetWindowTheme(p ${HWND_VAR}, w "DarkMode_Explorer", p 0)'
+    ; Strip BS_DEFPUSHBUTTON thick white ring and clip outer light-theme frame via rounded region.
+    System::Call 'user32::GetWindowLongW(p ${HWND_VAR}, i ${GWL_STYLE}) i .R0'
+    IntOp $R0 $R0 & 0xFFFFFFFE
+    System::Call 'user32::SetWindowLongW(p ${HWND_VAR}, i ${GWL_STYLE}, i R0)'
+    System::Alloc 16
+    Pop $R1
+    ${If} $R1 <> 0
+      System::Call 'user32::GetClientRect(p ${HWND_VAR}, p $R1)'
+      System::Call '*$R1(i, i, i .R2, i .R3)'
+      System::Free $R1
+      System::Call 'user32::GetDpiForWindow(p ${HWND_VAR}) i .R4'
+      IntOp $R4 $R4 + 36
+      IntOp $R4 $R4 / 48
+      ${If} $R4 < 2
+        StrCpy $R4 2
+      ${EndIf}
+      IntOp $R2 $R2 - $R4
+      IntOp $R3 $R3 - $R4
+      System::Call 'gdi32::CreateRoundRectRgn(i $R4, i $R4, i $R2, i $R3, i 6, i 6) p .R5'
+      ${If} $R5 <> 0
+        System::Call 'user32::SetWindowRgn(p ${HWND_VAR}, p $R5, i 1)'
+      ${EndIf}
+    ${EndIf}
+    System::Call 'user32::InvalidateRect(p ${HWND_VAR}, p 0, i 1)'
   ${EndIf}
 !macroend
 
@@ -312,9 +460,94 @@ LangString choowHowToInstall 0 ""
   ${EndIf}
 !macroend
 
-!macro RF_STYLE_CHROME HC_VAR TMP_VAR
+!macro RF_APPLY_DARK_CHECKBOX HWND_VAR
+  ${If} ${HWND_VAR} <> 0
+    SetCtlColors ${HWND_VAR} "${RF_HEX_INK}" "${RF_HEX_BG}"
+    System::Call 'uxtheme::#133(p ${HWND_VAR}, i 1)'
+    System::Call 'uxtheme::SetWindowTheme(p ${HWND_VAR}, w "DarkMode_Explorer", p 0)'
+    System::Call 'user32::InvalidateRect(p ${HWND_VAR}, p 0, i 1)'
+  ${EndIf}
+!macroend
+
+!macro RF_GET_CHILD_RECT PARENT_HWND CHILD_HWND OUT_L OUT_T OUT_R OUT_B BUF_VAR
+  System::Alloc 16
+  Pop ${BUF_VAR}
+  ${If} ${BUF_VAR} <> 0
+    System::Call 'user32::GetWindowRect(p ${CHILD_HWND}, p ${BUF_VAR})'
+    System::Call 'user32::MapWindowPoints(p 0, p ${PARENT_HWND}, p ${BUF_VAR}, i 2)'
+    System::Call '*${BUF_VAR}(i .r0, i .r1, i .r2, i .r3)'
+    StrCpy ${OUT_L} $0
+    StrCpy ${OUT_T} $1
+    StrCpy ${OUT_R} $2
+    StrCpy ${OUT_B} $3
+    System::Free ${BUF_VAR}
+  ${EndIf}
+!macroend
+
+!macro RF_STYLE_FLAT_EDIT EDIT_HWND
+  ${If} ${EDIT_HWND} <> 0
+    ; Strip WS_EX_CLIENTEDGE (3D white bevel) and WS_BORDER, apply dark surface + inner margin.
+    System::Call 'user32::GetWindowLongW(p ${EDIT_HWND}, i ${GWL_EXSTYLE}) i .R0'
+    IntOp $R0 $R0 & 0xFFFFFDFF
+    System::Call 'user32::SetWindowLongW(p ${EDIT_HWND}, i ${GWL_EXSTYLE}, i R0)'
+    System::Call 'user32::GetWindowLongW(p ${EDIT_HWND}, i ${GWL_STYLE}) i .R0'
+    IntOp $R0 $R0 & 0xFF7FFFFF
+    System::Call 'user32::SetWindowLongW(p ${EDIT_HWND}, i ${GWL_STYLE}, i R0)'
+    System::Call 'user32::SetWindowPos(p ${EDIT_HWND}, p 0, i 0, i 0, i 0, i 0, i 0x0037)'
+    System::Call 'uxtheme::#133(p ${EDIT_HWND}, i 1)'
+    System::Call 'uxtheme::SetWindowTheme(p ${EDIT_HWND}, w "DarkMode_CFD", p 0)'
+    SetCtlColors ${EDIT_HWND} "${RF_HEX_INK}" "${RF_HEX_SURFACE}"
+    SendMessage ${EDIT_HWND} ${EM_SETMARGINS} 3 0x00080008
+    SendMessage ${EDIT_HWND} ${EM_SETSEL} -1 0
+  ${EndIf}
+!macroend
+
+!macro RF_DRAW_EDIT_BORDER PARENT_HWND L_VAR T_VAR W_VAR H_VAR HT HB HL HR
+  ; Draw 4 thin 1px border strips around the Edit box (never behind/over the Edit area).
+  IntOp $R8 ${L_VAR} - 1
+  IntOp $R9 ${T_VAR} - 1
+  IntOp $R0 ${W_VAR} + 2
+  IntOp $R1 ${H_VAR} + 2
+  IntOp $R2 ${T_VAR} + ${H_VAR}
+  IntOp $R3 ${L_VAR} + ${W_VAR}
+  ${If} ${HT} = 0
+    System::Call 'user32::CreateWindowExW(i 0, w "STATIC", w "", i 0x50000000, i $R8, i $R9, i $R0, i 1, p ${PARENT_HWND}, p 0, p 0, p 0) p .r0'
+    StrCpy ${HT} $0
+  ${EndIf}
+  ${If} ${HB} = 0
+    System::Call 'user32::CreateWindowExW(i 0, w "STATIC", w "", i 0x50000000, i $R8, i $R2, i $R0, i 1, p ${PARENT_HWND}, p 0, p 0, p 0) p .r0'
+    StrCpy ${HB} $0
+  ${EndIf}
+  ${If} ${HL} = 0
+    System::Call 'user32::CreateWindowExW(i 0, w "STATIC", w "", i 0x50000000, i $R8, i $R9, i 1, i $R1, p ${PARENT_HWND}, p 0, p 0, p 0) p .r0'
+    StrCpy ${HL} $0
+  ${EndIf}
+  ${If} ${HR} = 0
+    System::Call 'user32::CreateWindowExW(i 0, w "STATIC", w "", i 0x50000000, i $R3, i $R9, i 1, i $R1, p ${PARENT_HWND}, p 0, p 0, p 0) p .r0'
+    StrCpy ${HR} $0
+  ${EndIf}
+  ${If} ${HT} <> 0
+    SetCtlColors ${HT} "${RF_HEX_BORDER}" "${RF_HEX_BORDER}"
+    System::Call 'user32::SetWindowPos(p ${HT}, p 0, i $R8, i $R9, i $R0, i 1, i 0x0010)'
+  ${EndIf}
+  ${If} ${HB} <> 0
+    SetCtlColors ${HB} "${RF_HEX_BORDER}" "${RF_HEX_BORDER}"
+    System::Call 'user32::SetWindowPos(p ${HB}, p 0, i $R8, i $R2, i $R0, i 1, i 0x0010)'
+  ${EndIf}
+  ${If} ${HL} <> 0
+    SetCtlColors ${HL} "${RF_HEX_BORDER}" "${RF_HEX_BORDER}"
+    System::Call 'user32::SetWindowPos(p ${HL}, p 0, i $R8, i $R9, i 1, i $R1, i 0x0010)'
+  ${EndIf}
+  ${If} ${HR} <> 0
+    SetCtlColors ${HR} "${RF_HEX_BORDER}" "${RF_HEX_BORDER}"
+    System::Call 'user32::SetWindowPos(p ${HR}, p 0, i $R3, i $R9, i 1, i $R1, i 0x0010)'
+  ${EndIf}
+!macroend
+
+!macro RF_STYLE_CHROME HC_VAR TMP_VAR DIV_VAR RECT_VAR PW_VAR L_VAR T_VAR R_VAR B_VAR
   ${If} ${HC_VAR} = 0
     !insertmacro RF_APPLY_DWM_DARK $HWNDPARENT
+    System::Call 'uxtheme::#133(p $HWNDPARENT, i 1)'
     SetCtlColors $HWNDPARENT "${RF_HEX_INK}" "${RF_HEX_BG}"
     ; Header background, title, subtitle
     GetDlgItem ${TMP_VAR} $HWNDPARENT 1034
@@ -323,10 +556,71 @@ LangString choowHowToInstall 0 ""
     SetCtlColors ${TMP_VAR} "${RF_HEX_INK}" "${RF_HEX_BG}"
     GetDlgItem ${TMP_VAR} $HWNDPARENT 1038
     SetCtlColors ${TMP_VAR} "${RF_HEX_MUTED}" "${RF_HEX_BG}"
+    ; Align header title/subtitle neatly beside the finch mark (LTR left, RTL right).
+    System::Alloc 16
+    Pop ${RECT_VAR}
+    ${If} ${RECT_VAR} <> 0
+      System::Call 'user32::GetClientRect(p $HWNDPARENT, p ${RECT_VAR})'
+      System::Call '*${RECT_VAR}(i, i, i .r0, i)'
+      StrCpy ${PW_VAR} $0
+      System::Free ${RECT_VAR}
+    ${EndIf}
+    GetDlgItem ${TMP_VAR} $HWNDPARENT 1046
+    ${If} ${TMP_VAR} <> 0
+      ; Header bitmap (64x57) sits cleanly on the start edge; keep 1037/1038 strictly beside it without overlap.
+      !insertmacro RF_GET_CHILD_RECT $HWNDPARENT ${TMP_VAR} ${L_VAR} ${T_VAR} ${R_VAR} ${B_VAR} ${RECT_VAR}
+      IntOp $R5 ${B_VAR} - ${T_VAR}
+      IntOp $R6 $R5 * 64
+      IntOp $R6 $R6 / 57
+      ${If} $R6 < 60
+        StrCpy $R6 64
+      ${EndIf}
+      ; Place 1046 flush at start edge (x=0 in LTR; x=PW-width in RTL) without changing Z-order over 1037/1038.
+      ${If} $(^RTL) = 1
+        IntOp $R4 ${PW_VAR} - $R6
+        System::Call 'user32::SetWindowPos(p ${TMP_VAR}, p 0, i $R4, i ${T_VAR}, i $R6, i $R5, i 0x0014)'
+      ${Else}
+        System::Call 'user32::SetWindowPos(p ${TMP_VAR}, p 0, i 0, i ${T_VAR}, i $R6, i $R5, i 0x0014)'
+      ${EndIf}
+      IntOp $R6 $R6 + 6
+      IntOp $R7 ${PW_VAR} - $R6
+      IntOp $R7 $R7 - 16
+      GetDlgItem $R8 $HWNDPARENT 1037
+      ${If} $R8 <> 0
+        !insertmacro RF_GET_CHILD_RECT $HWNDPARENT $R8 ${L_VAR} ${T_VAR} ${R_VAR} ${B_VAR} ${RECT_VAR}
+        IntOp $R9 ${B_VAR} - ${T_VAR}
+        ${If} $(^RTL) = 1
+          System::Call 'user32::SetWindowPos(p $R8, p 0, i 16, i ${T_VAR}, i $R7, i $R9, i 0x0014)'
+        ${Else}
+          System::Call 'user32::SetWindowPos(p $R8, p 0, i $R6, i ${T_VAR}, i $R7, i $R9, i 0x0014)'
+        ${EndIf}
+        System::Call 'user32::InvalidateRect(p $R8, p 0, i 1)'
+      ${EndIf}
+      GetDlgItem $R8 $HWNDPARENT 1038
+      ${If} $R8 <> 0
+        !insertmacro RF_GET_CHILD_RECT $HWNDPARENT $R8 ${L_VAR} ${T_VAR} ${R_VAR} ${B_VAR} ${RECT_VAR}
+        IntOp $R9 ${B_VAR} - ${T_VAR}
+        ${If} $(^RTL) = 1
+          System::Call 'user32::SetWindowPos(p $R8, p 0, i 16, i ${T_VAR}, i $R7, i $R9, i 0x0014)'
+        ${Else}
+          System::Call 'user32::SetWindowPos(p $R8, p 0, i $R6, i ${T_VAR}, i $R7, i $R9, i 0x0014)'
+        ${EndIf}
+        System::Call 'user32::InvalidateRect(p $R8, p 0, i 1)'
+      ${EndIf}
+    ${EndIf}
     ; Hide bright etched white horizontal dividers (header 1036, legacy 1035/1045)
     GetDlgItem ${TMP_VAR} $HWNDPARENT 1036
     ${If} ${TMP_VAR} <> 0
+      !insertmacro RF_GET_CHILD_RECT $HWNDPARENT ${TMP_VAR} ${L_VAR} ${T_VAR} ${R_VAR} ${B_VAR} ${RECT_VAR}
       ShowWindow ${TMP_VAR} 0
+      ${If} ${DIV_VAR} = 0
+        System::Call 'user32::CreateWindowExW(i 0, w "STATIC", w "", i 0x50000000, i 0, i ${T_VAR}, i ${PW_VAR}, i 1, p $HWNDPARENT, p 0, p 0, p 0) p .r0'
+        StrCpy ${DIV_VAR} $0
+      ${EndIf}
+      ${If} ${DIV_VAR} <> 0
+        SetCtlColors ${DIV_VAR} "${RF_HEX_DIVIDER}" "${RF_HEX_DIVIDER}"
+        System::Call 'user32::SetWindowPos(p ${DIV_VAR}, p 0, i 0, i ${T_VAR}, i ${PW_VAR}, i 1, i 0x0010)'
+      ${EndIf}
     ${EndIf}
     GetDlgItem ${TMP_VAR} $HWNDPARENT 1035
     ${If} ${TMP_VAR} <> 0
@@ -356,44 +650,318 @@ LangString choowHowToInstall 0 ""
   ${EndIf}
 !macroend
 
+Function FindWixInstall
+  StrCpy $WixSearchResult ""
+  StrCpy $WixSearchIndex 0
+  wix_loop:
+    EnumRegKey $WixSearchKey HKLM "${WINDOWSUNINSTKEY}" $WixSearchIndex
+    StrCmp $WixSearchKey "" wix_loop_done
+    IntOp $WixSearchIndex $WixSearchIndex + 1
+    ReadRegStr $WixDisplayName HKLM "${WINDOWSUNINSTKEY}\$WixSearchKey" "DisplayName"
+    ReadRegStr $WixPublisher HKLM "${WINDOWSUNINSTKEY}\$WixSearchKey" "Publisher"
+    StrCmp "$WixDisplayName$WixPublisher" "${PRODUCTNAME}${MANUFACTURER}" 0 wix_loop
+    ReadRegStr $WixUninstallString HKLM "${WINDOWSUNINSTKEY}\$WixSearchKey" "UninstallString"
+    ${StrCase} $WixUninstallString $WixUninstallString "L"
+    ${StrLoc} $WixMsiexecOffset $WixUninstallString "msiexec" ">"
+    StrCmp $WixMsiexecOffset 0 0 wix_loop_done
+    StrCpy $WixSearchResult "${WINDOWSUNINSTKEY}\$WixSearchKey"
+  wix_loop_done:
+FunctionEnd
+
+Function PageReinstall
+  Call FindWixInstall
+  ${If} $WixSearchResult != ""
+    StrCpy $WixUninstallKey "$WixSearchResult"
+    Goto compare_version
+  ${EndIf}
+
+  ReadRegStr $ExistingUninstallKeyValue SHCTX "${UNINSTKEY}" ""
+  ReadRegStr $ExistingUninstallString SHCTX "${UNINSTKEY}" "UninstallString"
+  ${IfThen} "$ExistingUninstallKeyValue$ExistingUninstallString" == "" ${|} Abort ${|}
+
+  compare_version:
+  StrCpy $ExistingVersionKind "$(older)"
+  ${If} $WixUninstallKey != ""
+    ReadRegStr $ExistingVersion HKLM "$WixUninstallKey" "DisplayVersion"
+  ${Else}
+    ReadRegStr $ExistingVersion SHCTX "${UNINSTKEY}" "DisplayVersion"
+  ${EndIf}
+  ${IfThen} $ExistingVersion == "" ${|} StrCpy $ExistingVersionKind "$(unknown)" ${|}
+  StrCpy $R4 "$ExistingVersionKind"
+
+  nsis_tauri_utils::SemverCompare "${VERSION}" $ExistingVersion
+  Pop $VersionCompareResult
+
+  StrCpy $ChooseHowToInstallText "$(chooseHowToInstall)"
+  ${IfThen} $ChooseHowToInstallText == "" ${|} StrCpy $ChooseHowToInstallText "$(choowHowToInstall)" ${|}
+
+  ${If} $VersionCompareResult = 0
+    StrCpy $ReinstallMessage "$(alreadyInstalledLong)"
+    StrCpy $ReinstallFirstOptionText "$(addOrReinstall)"
+    StrCpy $ReinstallSecondOptionText "$(uninstallApp)"
+    !insertmacro MUI_HEADER_TEXT "$(alreadyInstalled)" "$(chooseMaintenanceOption)"
+  ${ElseIf} $VersionCompareResult = 1
+    StrCpy $ReinstallMessage "$(olderOrUnknownVersionInstalled)"
+    StrCpy $ReinstallFirstOptionText "$(uninstallBeforeInstalling)"
+    StrCpy $ReinstallSecondOptionText "$(dontUninstall)"
+    !insertmacro MUI_HEADER_TEXT "$(alreadyInstalled)" "$ChooseHowToInstallText"
+  ${ElseIf} $VersionCompareResult = -1
+    StrCpy $ReinstallMessage "$(newerVersionInstalled)"
+    StrCpy $ReinstallFirstOptionText "$(uninstallBeforeInstalling)"
+    !if "${ALLOWDOWNGRADES}" == "true"
+      StrCpy $ReinstallSecondOptionText "$(dontUninstall)"
+    !else
+      StrCpy $ReinstallSecondOptionText "$(dontUninstallDowngrade)"
+    !endif
+    !insertmacro MUI_HEADER_TEXT "$(alreadyInstalled)" "$ChooseHowToInstallText"
+  ${Else}
+    Abort
+  ${EndIf}
+
+  ${If} $PassiveMode = 1
+    Call PageLeaveReinstall
+  ${Else}
+    nsDialogs::Create 1018
+    Pop $ReinstallDialog
+    ${IfThen} $(^RTL) = 1 ${|} nsDialogs::SetRTL $(^RTL) ${|}
+
+    ${NSD_CreateLabel} 0 4u 100% 28u $ReinstallMessage
+    Pop $ReinstallLabel
+
+    ${NSD_CreateRadioButton} 18u 44u -18u 14u $ReinstallFirstOptionText
+    Pop $ReinstallFirstOption
+    ${NSD_OnClick} $ReinstallFirstOption PageReinstallUpdateSelection
+
+    ${NSD_CreateRadioButton} 18u 64u -18u 14u $ReinstallSecondOptionText
+    Pop $ReinstallSecondOption
+    !if "${ALLOWDOWNGRADES}" == "false"
+      ${IfThen} $VersionCompareResult = -1 ${|} EnableWindow $ReinstallSecondOption 0 ${|}
+    !endif
+    ${NSD_OnClick} $ReinstallSecondOption PageReinstallUpdateSelection
+
+    ${If} $ReinstallPageCheck <> 2
+      SendMessage $ReinstallFirstOption ${BM_SETCHECK} ${BST_CHECKED} 0
+    ${Else}
+      SendMessage $ReinstallSecondOption ${BM_SETCHECK} ${BST_CHECKED} 0
+    ${EndIf}
+
+    ${If} $RfHighContrast = 0
+      !insertmacro RF_STYLE_CHROME $RfHighContrast $RfTmpWnd $RfHeaderDivider $RfRectBuf $RfParentW $RfTmpLeft $RfTmpTop $RfTmpRight $RfTmpBottom
+      SetCtlColors $ReinstallDialog "${RF_HEX_INK}" "${RF_HEX_BG}"
+      SetCtlColors $ReinstallLabel "${RF_HEX_INK}" "${RF_HEX_BG}"
+      !insertmacro RF_STRIP_THEME $ReinstallFirstOption
+      SetCtlColors $ReinstallFirstOption "${RF_HEX_INK}" "${RF_HEX_BG}"
+      !insertmacro RF_STRIP_THEME $ReinstallSecondOption
+      SetCtlColors $ReinstallSecondOption "${RF_HEX_INK}" "${RF_HEX_BG}"
+    ${EndIf}
+
+    ${NSD_SetFocus} $ReinstallFirstOption
+    nsDialogs::Show
+  ${EndIf}
+FunctionEnd
+
+Function PageReinstallUpdateSelection
+  ${NSD_GetState} $ReinstallFirstOption $ReinstallSelection
+  ${If} $ReinstallSelection == ${BST_CHECKED}
+    StrCpy $ReinstallPageCheck 1
+  ${Else}
+    StrCpy $ReinstallPageCheck 2
+  ${EndIf}
+FunctionEnd
+
+Function PageLeaveReinstall
+  ${NSD_GetState} $ReinstallFirstOption $ReinstallSelection
+
+  ${If} $WixUninstallKey != ""
+    Goto reinst_uninstall
+  ${EndIf}
+
+  ${If} $UpdateMode = 1
+    Goto reinst_done
+  ${EndIf}
+
+  ${If} $VersionCompareResult = 0
+    ${If} $ReinstallSelection = 1
+      Goto reinst_done
+    ${Else}
+      Goto reinst_uninstall
+    ${EndIf}
+  ${ElseIf} $VersionCompareResult = 1
+    ${If} $ReinstallSelection = 1
+      Goto reinst_uninstall
+    ${Else}
+      Goto reinst_done
+    ${EndIf}
+  ${ElseIf} $VersionCompareResult = -1
+    ${If} $ReinstallSelection = 1
+      Goto reinst_uninstall
+    ${Else}
+      Goto reinst_done
+    ${EndIf}
+  ${EndIf}
+
+  reinst_uninstall:
+    HideWindow
+    ClearErrors
+
+    ${If} $WixUninstallKey != ""
+      ReadRegStr $UninstallCommand HKLM "$WixUninstallKey" "UninstallString"
+      ExecWait '$UninstallCommand' $UninstallExitCode
+    ${Else}
+      Call GetPreviousInstallLocation
+      ReadRegStr $UninstallCommand SHCTX "${UNINSTKEY}" "UninstallString"
+      ${IfThen} $UpdateMode = 1 ${|} StrCpy $UninstallCommand "$UninstallCommand /UPDATE" ${|}
+      ${IfThen} $PassiveMode = 1 ${|} StrCpy $UninstallCommand "$UninstallCommand /P" ${|}
+      StrCpy $UninstallCommand "$UninstallCommand _?=$PreviousInstallDir"
+      ExecWait '$UninstallCommand' $UninstallExitCode
+    ${EndIf}
+
+    BringToFront
+
+    ${IfThen} ${Errors} ${|} StrCpy $UninstallExitCode 2 ${|}
+
+    ${If} $UninstallExitCode <> 0
+    ${OrIf} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
+      ${If} $WixUninstallKey != ""
+      ${AndIf} $UninstallExitCode = 1602
+        Abort
+      ${EndIf}
+      ${If} $UninstallExitCode = 1
+        Abort
+      ${EndIf}
+      MessageBox MB_ICONEXCLAMATION "$(unableToUninstall)"
+      Abort
+    ${EndIf}
+
+    ${If} $WixUninstallKey == ""
+    ${AndIf} $PreviousInstallDir != ""
+      Delete "$PreviousInstallDir\uninstall.exe"
+      RMDir "$PreviousInstallDir"
+    ${EndIf}
+  reinst_done:
+FunctionEnd
+
 Function RfGuiInit
   !insertmacro RF_DETECT_HIGH_CONTRAST $RfHighContrast
-  !insertmacro RF_STYLE_CHROME $RfHighContrast $RfTmpWnd
+  ${If} $RfHighContrast = 0
+    !insertmacro RF_ENABLE_DARK_APP
+  ${EndIf}
+  !insertmacro RF_STYLE_CHROME $RfHighContrast $RfTmpWnd $RfHeaderDivider $RfRectBuf $RfParentW $RfTmpLeft $RfTmpTop $RfTmpRight $RfTmpBottom
 FunctionEnd
 
 Function un.RfGuiInit
   !insertmacro RF_DETECT_HIGH_CONTRAST $un.RfHighContrast
-  !insertmacro RF_STYLE_CHROME $un.RfHighContrast $un.RfTmpWnd
+  ${If} $un.RfHighContrast = 0
+    !insertmacro RF_ENABLE_DARK_APP
+  ${EndIf}
+  !insertmacro RF_STYLE_CHROME $un.RfHighContrast $un.RfTmpWnd $un.RfHeaderDivider $un.RfRectBuf $un.RfParentW $un.RfTmpLeft $un.RfTmpTop $un.RfTmpRight $un.RfTmpBottom
 FunctionEnd
 
 Function RfStyleDirPage
   ${If} $RfHighContrast = 0
-    !insertmacro RF_STYLE_CHROME $RfHighContrast $RfTmpWnd
+    !insertmacro RF_STYLE_CHROME $RfHighContrast $RfTmpWnd $RfHeaderDivider $RfRectBuf $RfParentW $RfTmpLeft $RfTmpTop $RfTmpRight $RfTmpBottom
     FindWindow $RfTmpHwnd "#32770" "" $HWNDPARENT
+    System::Call 'uxtheme::#133(p $RfTmpHwnd, i 1)'
     SetCtlColors $RfTmpHwnd "${RF_HEX_INK}" "${RF_HEX_BG}"
-    ; Directory top text, group box (strip uxtheme so caption respects light text), edit box, browse button, space labels
+
+    ; Subtitle at top (1006)
     GetDlgItem $RfTmpWnd $RfTmpHwnd 1006
     SetCtlColors $RfTmpWnd "${RF_HEX_INK}" "${RF_HEX_BG}"
+    !insertmacro RF_GET_CHILD_RECT $RfTmpHwnd $RfTmpWnd $RfTmpLeft $RfTmpTop $RfTmpRight $RfTmpBottom $RfRectBuf
+    StrCpy $R5 $RfTmpBottom
+
+    ; Hide the dated white wireframe GroupBox (1020) and capture its caption text
     GetDlgItem $RfTmpWnd $RfTmpHwnd 1020
-    !insertmacro RF_STRIP_THEME $RfTmpWnd
-    SetCtlColors $RfTmpWnd "${RF_HEX_MUTED}" "${RF_HEX_BG}"
+    StrCpy $RfDirText ""
+    ${If} $RfTmpWnd <> 0
+      System::Call 'user32::GetWindowTextW(p $RfTmpWnd, w .r0, i 256)'
+      StrCpy $RfDirText $0
+      ShowWindow $RfTmpWnd 0
+    ${EndIf}
+
+    ; Measure edit box (1019) to compute balanced upward shift removing the dead middle void
     GetDlgItem $RfTmpWnd $RfTmpHwnd 1019
-    SetCtlColors $RfTmpWnd "${RF_HEX_INK}" "${RF_HEX_SURFACE}"
+    !insertmacro RF_GET_CHILD_RECT $RfTmpHwnd $RfTmpWnd $RfTmpLeft $RfTmpTop $RfTmpRight $RfTmpBottom $RfRectBuf
+    IntOp $RfTmpW $RfTmpRight - $RfTmpLeft
+    IntOp $RfTmpH $RfTmpBottom - $RfTmpTop
+    ; Target top for label: subtitle bottom + 14; edit sits cleanly 22px below label
+    IntOp $R6 $R5 + 34
+    IntOp $RfShiftY $RfTmpTop - $R6
+    ${If} $RfShiftY < 0
+      StrCpy $RfShiftY 0
+    ${EndIf}
+    IntOp $RfTmpTop $RfTmpTop - $RfShiftY
+
+    ; Clean borderless muted caption label above path edit box
+    ${If} $RfDirLabel = 0
+      IntOp $R7 $RfTmpTop - 22
+      System::Call 'user32::GetWindowLongW(p $RfTmpHwnd, i ${GWL_EXSTYLE}) i .R0'
+      IntOp $R0 $R0 & 0x00400000
+      ${If} $R0 <> 0
+        System::Call 'user32::CreateWindowExW(i 0x00400000, w "STATIC", w "$RfDirText", i 0x50000002, i $RfTmpLeft, i $R7, i $RfTmpW, i 18, p $RfTmpHwnd, p 0, p 0, p 0) p .r0'
+      ${Else}
+        System::Call 'user32::CreateWindowExW(i 0, w "STATIC", w "$RfDirText", i 0x50000000, i $RfTmpLeft, i $R7, i $RfTmpW, i 18, p $RfTmpHwnd, p 0, p 0, p 0) p .r0'
+      ${EndIf}
+      StrCpy $RfDirLabel $0
+    ${EndIf}
+    ${If} $RfDirLabel <> 0
+      SendMessage $RfTmpHwnd ${WM_GETFONT} 0 0 $RfDirFont
+      SendMessage $RfDirLabel ${WM_SETFONT} $RfDirFont 1
+      SetCtlColors $RfDirLabel "${RF_HEX_MUTED}" "${RF_HEX_BG}"
+      IntOp $R7 $RfTmpTop - 22
+      System::Call 'user32::SetWindowPos(p $RfDirLabel, p 0, i $RfTmpLeft, i $R7, i $RfTmpW, i 18, i 0x0014)'
+    ${EndIf}
+
+    ; Reposition and restyle flat dark path edit box (1019) with 4 thin 1px border strips
+    System::Call 'user32::SetWindowPos(p $RfTmpWnd, p 0, i $RfTmpLeft, i $RfTmpTop, i $RfTmpW, i $RfTmpH, i 0x0010)'
+    !insertmacro RF_STYLE_FLAT_EDIT $RfTmpWnd
+    !insertmacro RF_DRAW_EDIT_BORDER $RfTmpHwnd $RfTmpLeft $RfTmpTop $RfTmpW $RfTmpH $RfDirBorderT $RfDirBorderB $RfDirBorderL $RfDirBorderR
+
+    ; Shift Browse button (1001) to align vertically with the edit box
     GetDlgItem $RfTmpWnd $RfTmpHwnd 1001
-    !insertmacro RF_APPLY_DARK_BUTTON $RfTmpWnd
+    ${If} $RfTmpWnd <> 0
+      !insertmacro RF_GET_CHILD_RECT $RfTmpHwnd $RfTmpWnd $RfTmpLeft $RfTmpTop $RfTmpRight $RfTmpBottom $RfRectBuf
+      IntOp $RfTmpW $RfTmpRight - $RfTmpLeft
+      IntOp $RfTmpH $RfTmpBottom - $RfTmpTop
+      IntOp $RfTmpTop $RfTmpTop - $RfShiftY
+      System::Call 'user32::SetWindowPos(p $RfTmpWnd, p 0, i $RfTmpLeft, i $RfTmpTop, i $RfTmpW, i $RfTmpH, i 0x0014)'
+      !insertmacro RF_APPLY_DARK_BUTTON $RfTmpWnd
+    ${EndIf}
+
+    ; Shift space required / available labels (1023, 1024) right underneath input
     GetDlgItem $RfTmpWnd $RfTmpHwnd 1023
-    SetCtlColors $RfTmpWnd "${RF_HEX_MUTED}" "${RF_HEX_BG}"
+    ${If} $RfTmpWnd <> 0
+      !insertmacro RF_GET_CHILD_RECT $RfTmpHwnd $RfTmpWnd $RfTmpLeft $RfTmpTop $RfTmpRight $RfTmpBottom $RfRectBuf
+      IntOp $RfTmpW $RfTmpRight - $RfTmpLeft
+      IntOp $RfTmpH $RfTmpBottom - $RfTmpTop
+      IntOp $RfTmpTop $RfTmpTop - $RfShiftY
+      System::Call 'user32::SetWindowPos(p $RfTmpWnd, p 0, i $RfTmpLeft, i $RfTmpTop, i $RfTmpW, i $RfTmpH, i 0x0014)'
+      SetCtlColors $RfTmpWnd "${RF_HEX_MUTED}" "${RF_HEX_BG}"
+    ${EndIf}
     GetDlgItem $RfTmpWnd $RfTmpHwnd 1024
-    SetCtlColors $RfTmpWnd "${RF_HEX_MUTED}" "${RF_HEX_BG}"
+    ${If} $RfTmpWnd <> 0
+      !insertmacro RF_GET_CHILD_RECT $RfTmpHwnd $RfTmpWnd $RfTmpLeft $RfTmpTop $RfTmpRight $RfTmpBottom $RfRectBuf
+      IntOp $RfTmpW $RfTmpRight - $RfTmpLeft
+      IntOp $RfTmpH $RfTmpBottom - $RfTmpTop
+      IntOp $RfTmpTop $RfTmpTop - $RfShiftY
+      System::Call 'user32::SetWindowPos(p $RfTmpWnd, p 0, i $RfTmpLeft, i $RfTmpTop, i $RfTmpW, i $RfTmpH, i 0x0014)'
+      SetCtlColors $RfTmpWnd "${RF_HEX_MUTED}" "${RF_HEX_BG}"
+    ${EndIf}
   ${EndIf}
   GetDlgItem $RfTmpWnd $HWNDPARENT 1
   SendMessage $RfTmpWnd ${WM_SETTEXT} 0 "STR:$(RF_INSTALL_BTN)"
+  ; Focus Install button and clear harsh blue text selection in path edit box.
+  SendMessage $HWNDPARENT ${WM_NEXTDLGCTL} $RfTmpWnd 1
+  FindWindow $RfTmpHwnd "#32770" "" $HWNDPARENT
+  GetDlgItem $RfTmpWnd $RfTmpHwnd 1019
+  SendMessage $RfTmpWnd ${EM_SETSEL} -1 0
 FunctionEnd
 
 Function RfStyleInstPage
   ${If} $RfHighContrast = 0
-    !insertmacro RF_STYLE_CHROME $RfHighContrast $RfTmpWnd
+    !insertmacro RF_STYLE_CHROME $RfHighContrast $RfTmpWnd $RfHeaderDivider $RfRectBuf $RfParentW $RfTmpLeft $RfTmpTop $RfTmpRight $RfTmpBottom
     FindWindow $RfTmpHwnd "#32770" "" $HWNDPARENT
+    System::Call 'uxtheme::#133(p $RfTmpHwnd, i 1)'
     SetCtlColors $RfTmpHwnd "${RF_HEX_INK}" "${RF_HEX_BG}"
     GetDlgItem $RfTmpWnd $RfTmpHwnd 1006
     SetCtlColors $RfTmpWnd "${RF_HEX_INK}" "${RF_HEX_BG}"
@@ -407,44 +975,50 @@ Function RfStyleInstPage
     !insertmacro RF_APPLY_DARK_BUTTON $RfTmpWnd
     ; Details list box
     GetDlgItem $RfTmpWnd $RfTmpHwnd 1016
+    System::Call 'uxtheme::#133(p $RfTmpWnd, i 1)'
     SetCtlColors $RfTmpWnd "${RF_HEX_INK}" "${RF_HEX_SURFACE}"
   ${EndIf}
 FunctionEnd
 
 Function RfStyleFinishPage
   ${If} $RfHighContrast = 0
-    !insertmacro RF_STYLE_CHROME $RfHighContrast $RfTmpWnd
+    !insertmacro RF_STYLE_CHROME $RfHighContrast $RfTmpWnd $RfHeaderDivider $RfRectBuf $RfParentW $RfTmpLeft $RfTmpTop $RfTmpRight $RfTmpBottom
     SetCtlColors $mui.FinishPage "${RF_HEX_INK}" "${RF_HEX_BG}"
     SetCtlColors $mui.FinishPage.Title "${RF_HEX_INK}" "${RF_HEX_BG}"
     SetCtlColors $mui.FinishPage.Text "${RF_HEX_MUTED}" "${RF_HEX_BG}"
-    !insertmacro RF_STRIP_THEME $mui.FinishPage.Run
-    SetCtlColors $mui.FinishPage.Run "${RF_HEX_INK}" "${RF_HEX_BG}"
-    !insertmacro RF_STRIP_THEME $mui.FinishPage.ShowReadme
-    SetCtlColors $mui.FinishPage.ShowReadme "${RF_HEX_INK}" "${RF_HEX_BG}"
+    !insertmacro RF_APPLY_DARK_CHECKBOX $mui.FinishPage.Run
+    !insertmacro RF_APPLY_DARK_CHECKBOX $mui.FinishPage.ShowReadme
   ${EndIf}
 FunctionEnd
 
 Function un.RfConfirmAndStyle
   Call un.ConfirmShow
   ${If} $un.RfHighContrast = 0
-    !insertmacro RF_STYLE_CHROME $un.RfHighContrast $un.RfTmpWnd
+    !insertmacro RF_STYLE_CHROME $un.RfHighContrast $un.RfTmpWnd $un.RfHeaderDivider $un.RfRectBuf $un.RfParentW $un.RfTmpLeft $un.RfTmpTop $un.RfTmpRight $un.RfTmpBottom
     FindWindow $un.RfTmpHwnd "#32770" "" $HWNDPARENT
+    System::Call 'uxtheme::#133(p $un.RfTmpHwnd, i 1)'
     SetCtlColors $un.RfTmpHwnd "${RF_HEX_INK}" "${RF_HEX_BG}"
     GetDlgItem $un.RfTmpWnd $un.RfTmpHwnd 1006
     SetCtlColors $un.RfTmpWnd "${RF_HEX_INK}" "${RF_HEX_BG}"
     GetDlgItem $un.RfTmpWnd $un.RfTmpHwnd 1029
     SetCtlColors $un.RfTmpWnd "${RF_HEX_MUTED}" "${RF_HEX_BG}"
     GetDlgItem $un.RfTmpWnd $un.RfTmpHwnd 1000
-    SetCtlColors $un.RfTmpWnd "${RF_HEX_INK}" "${RF_HEX_SURFACE}"
-    !insertmacro RF_STRIP_THEME $DeleteAppDataCheckbox
-    SetCtlColors $DeleteAppDataCheckbox "${RF_HEX_INK}" "${RF_HEX_BG}"
+    ${If} $un.RfTmpWnd <> 0
+      !insertmacro RF_GET_CHILD_RECT $un.RfTmpHwnd $un.RfTmpWnd $un.RfTmpLeft $un.RfTmpTop $un.RfTmpRight $un.RfTmpBottom $un.RfRectBuf
+      IntOp $un.RfTmpW $un.RfTmpRight - $un.RfTmpLeft
+      IntOp $un.RfTmpH $un.RfTmpBottom - $un.RfTmpTop
+      !insertmacro RF_STYLE_FLAT_EDIT $un.RfTmpWnd
+      !insertmacro RF_DRAW_EDIT_BORDER $un.RfTmpHwnd $un.RfTmpLeft $un.RfTmpTop $un.RfTmpW $un.RfTmpH $un.RfEditBorderT $un.RfEditBorderB $un.RfEditBorderL $un.RfEditBorderR
+    ${EndIf}
+    !insertmacro RF_APPLY_DARK_CHECKBOX $DeleteAppDataCheckbox
   ${EndIf}
 FunctionEnd
 
 Function un.RfStyleInstPage
   ${If} $un.RfHighContrast = 0
-    !insertmacro RF_STYLE_CHROME $un.RfHighContrast $un.RfTmpWnd
+    !insertmacro RF_STYLE_CHROME $un.RfHighContrast $un.RfTmpWnd $un.RfHeaderDivider $un.RfRectBuf $un.RfParentW $un.RfTmpLeft $un.RfTmpTop $un.RfTmpRight $un.RfTmpBottom
     FindWindow $un.RfTmpHwnd "#32770" "" $HWNDPARENT
+    System::Call 'uxtheme::#133(p $un.RfTmpHwnd, i 1)'
     SetCtlColors $un.RfTmpHwnd "${RF_HEX_INK}" "${RF_HEX_BG}"
     GetDlgItem $un.RfTmpWnd $un.RfTmpHwnd 1006
     SetCtlColors $un.RfTmpWnd "${RF_HEX_INK}" "${RF_HEX_BG}"
@@ -455,6 +1029,7 @@ Function un.RfStyleInstPage
     GetDlgItem $un.RfTmpWnd $un.RfTmpHwnd 1027
     !insertmacro RF_APPLY_DARK_BUTTON $un.RfTmpWnd
     GetDlgItem $un.RfTmpWnd $un.RfTmpHwnd 1016
+    System::Call 'uxtheme::#133(p $un.RfTmpWnd, i 1)'
     SetCtlColors $un.RfTmpWnd "${RF_HEX_INK}" "${RF_HEX_SURFACE}"
   ${EndIf}
 FunctionEnd

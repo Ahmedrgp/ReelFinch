@@ -15,7 +15,7 @@
   <img src="https://img.shields.io/badge/version-1.1.0-FF812D?style=flat-square&amp;labelColor=151515" alt="Version 1.1.0" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--only-FF812D?style=flat-square&amp;labelColor=151515" alt="License GPL-3.0-only" /></a>
   <img src="https://img.shields.io/badge/telemetry-zero-FF812D?style=flat-square&amp;labelColor=151515" alt="Zero telemetry" />
-  <a href="https://t.me/ApkBlitz"><img src="https://img.shields.io/badge/Telegram-ApkBlitz-FF812D?style=flat-square&amp;labelColor=151515" alt="Telegram channel ApkBlitz" /></a>
+  <a href="https://t.me/ApkBlitz"><img src="https://img.shields.io/badge/Telegram-Updates-FF812D?style=flat-square&amp;labelColor=151515" alt="Telegram" /></a>
 </p>
 
 <p align="center">
@@ -97,12 +97,12 @@ Get the files from the [latest release](../../releases/latest).
 
 | Area | Details |
 | --- | --- |
-| **Preview** | A YouTube link shows its title, length, real quality list, and estimated file sizes in about 4 to 5 seconds on our test connection. Download options stay hidden until a link is previewed. Save as MP4 or MP3. |
+| **Preview** | Paste or type a YouTube link and details load automatically in about 4 to 5 seconds on our test connection, with no Preview button needed. Popular qualities (`1080p`, `720p`, `480p`, `MP3`) show first with estimated file sizes; click `...` to reveal the rest. Save as MP4 or MP3. |
 | **Queue** | Files download to a temporary folder, get checked, then move into place. The queue survives a crash or a restart. |
 | **Cut and choose** | Trim by time, pick chapters, choose the audio track, and save subtitles inside the video or as `.srt`. SponsorBlock can mark or remove sponsor segments. |
 | **Channels** | Follow a channel and get only new uploads. The old ones are recorded as already seen, not downloaded. |
 | **Schedule** | Run once, daily, or weekly. If the PC was asleep, the job runs once after it wakes up. |
-| **Windows** | Taskbar progress, tray menu, grouped notifications, a global paste shortcut, and `.txt` link lists. |
+| **Windows** | Taskbar progress, tray menu, grouped notifications, a global paste shortcut, drag-and-drop `.txt` link lists, and `.txt` import under Settings, Network, Updates and Data. |
 | **Privacy** | No account and no telemetry. Proxy settings are encrypted with Windows DPAPI and kept out of the logs. |
 
 ## How It Works
@@ -152,6 +152,6 @@ cargo test --manifest-path .\src-tauri\Cargo.toml
 
 ReelFinch is licensed under [GPL-3.0-only](LICENSE). If you share a modified build, keep [NOTICE](NOTICE) and the copyright lines, say that you changed it, and publish the matching source. Third-party licenses are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-Release news and questions: [t.me/ApkBlitz](https://t.me/ApkBlitz). If the app is useful to you, a star on this repository helps other people find it.
+Release news and questions: [Telegram](https://t.me/ApkBlitz). If the app is useful to you, a star on this repository helps other people find it.
 
 Copyright (c) 2026 ReelFinch Project

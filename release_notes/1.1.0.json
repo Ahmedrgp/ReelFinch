@@ -10,8 +10,9 @@
     "The Windows 11 title bar now matches all 4 themes: dark graphite, true black, ivory, and white.",
     "The bird icon was redrawn with a folded wing so it stays readable at 16 px in the taskbar, tray, and browser toolbar.",
     "Quality chips on the Download screen show the estimated file size for each option, including combined video and audio size.",
-    "The Download screen hides format, destination, summary, and extra tool controls until you preview a link or paste multiple URLs. Import links file is in Download > Advanced, and .txt files can be dropped onto the window.",
-    "Windows setup has a dark window in English and Arabic, with the folder choice on the first screen."
+    "Pasting or typing a video link starts the preview automatically without clicking a Preview button. Popular qualities (1080p, 720p, 480p, MP3) appear first with estimated sizes, and a ... button reveals the rest.",
+    "The idle Download screen centers on the paste box with no clutter. Import link list (.txt) moved to Settings > Network, Updates & Data, while drag-and-drop still works.",
+    "Windows setup uses dark controls across every page, including Already Installed, Directory, Progress, Finish, and Uninstall, with no white boxes or bright borders."
   ],
   "notes_ar": [
     "معاينة روابط YouTube تتخطى خطوة سكريبت المشغل وتأخذ من 4 إلى 5 ثوان تقريبا على اتصال الاختبار لدينا. وتظهر فقط الجودات الموجودة فعلا في الفيديو.",
@@ -23,7 +24,8 @@
     "لون شريط العنوان في Windows 11 يطابق الآن المظاهر الأربعة: الرمادي الداكن، والأسود الكامل، والعاجي، والأبيض.",
     "أعيد رسم أيقونة الطائر بجناح مطوي لتبقى واضحة بمقاس 16 بكسل في شريط المهام وبجوار الساعة وفي شريط المتصفح.",
     "تعرض أزرار الجودة في شاشة التنزيل الحجم التقريبي لكل خيار، بما يشمل حجم الفيديو والصوت معا.",
-    "تخفي شاشة التنزيل خيارات الصيغة والمجلد والملخص والأدوات الإضافية حتى تعاين رابطا أو تلصق عدة روابط. ونُقل استيراد ملف الروابط إلى خيارات متقدمة، مع دعم سحب وإفلات ملفات .txt داخل النافذة.",
-    "نافذة التثبيت أصبحت داكنة وتدعم العربية والإنجليزية، واختيار المجلد في أول شاشة."
+    "لصق رابط الفيديو أو كتابته يبدأ المعاينة تلقائيا بدون ضغط زر معاينة. تظهر الجودات الشائعة (1080p و 720p و 480p و MP3) أولا مع الحجم التقريبي، وزر ... يعرض باقي الجودات.",
+    "شاشة التنزيل الفارغة أصبحت مركزة على خانة اللصق بدون عناصر مشتتة. ونُقل استيراد قائمة الروابط (.txt) إلى الإعدادات ثم الشبكة والتحديثات والبيانات، مع استمرار دعم السحب والإفلات.",
+    "نافذة التثبيت تستخدم عناصر داكنة في كل الصفحات بما فيها التثبيت الموجود واختيار المجلد والتقدم والإنهاء والإزالة، بدون مربعات بيضاء أو إطارات فاقعة."
   ]
 }

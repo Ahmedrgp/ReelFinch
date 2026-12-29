@@ -138,11 +138,11 @@ def build_sidebar_bmp(large_mark: Image.Image) -> bytes:
 
 
 def build_header_bmp(small_mark: Image.Image) -> bytes:
-    """150x57 24-bit Dark Glass BMP with crisp triangle-free small finch mark."""
-    w, h = 150, 57
+    """64x57 24-bit Dark Glass BMP with crisp triangle-free small finch mark (divider drawn dynamically)."""
+    w, h = 64, 57
     canvas = Image.new("RGB", (w, h), (21, 21, 21))
-    mark = small_mark.resize((38, 38), Image.Resampling.LANCZOS)
-    canvas.paste(mark, (w - 48, 9), mark)
+    mark = small_mark.resize((36, 36), Image.Resampling.LANCZOS)
+    canvas.paste(mark, (14, 10), mark)
     return encode_bmp_24(canvas)
 
 

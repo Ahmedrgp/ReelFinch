@@ -740,7 +740,7 @@ select:hover {
 /* Preview Card & Skeleton Shimmer (Micro-Interaction #4) */
 .preview-card {
   display: grid;
-  grid-template-columns: 168px minmax(0, 1fr);
+  grid-template-columns: 152px minmax(0, 1fr);
   gap: var(--sp-3);
   align-items: center;
   background: var(--surface-subtle);
@@ -798,7 +798,12 @@ select:hover {
   }
 }
 
-.qual-chips,
+.qual-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .folder-chips {
   display: flex;
   flex-wrap: wrap;
@@ -840,8 +845,45 @@ select:hover {
 
 .qual-chip {
   white-space: nowrap;
-  gap: 6px;
+  padding-inline: 10px;
+  gap: 4px;
+  font-size: 11.5px;
   font-variant-numeric: tabular-nums;
+}
+
+.qual-chip-reveal {
+  animation: rf-chip-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.qual-more-btn {
+  min-width: 44px;
+  justify-content: center;
+  padding-inline: 10px;
+  color: var(--text-secondary);
+}
+
+.qual-more-dots {
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.1em;
+  transform: translateY(-2px);
+}
+
+.qual-more-chevron {
+  transform: rotate(180deg);
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes rf-chip-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 .chip-sep {
@@ -850,38 +892,132 @@ select:hover {
 
 .chip-size {
   opacity: 0.78;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
 
-.idle-hint-line {
+/* Centered focused Download idle Home stage */
+.download-stage {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--sp-1);
+  flex-direction: column;
+  gap: var(--sp-4);
 }
 
-.btn-inline-link {
-  min-height: 44px;
-  padding: 0 2px;
-  border: none;
-  background: transparent;
-  color: var(--accent-text);
-  font-family: inherit;
-  font-size: inherit;
-  font-weight: 600;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  cursor: pointer;
-  display: inline-flex;
+.download-stage.is-idle {
+  flex: 1 1 auto;
+  justify-content: center;
   align-items: center;
-  transition: opacity 140ms ease-out;
+  min-height: calc(100vh - 104px);
 }
 
-.btn-inline-link:hover,
-.btn-inline-link:focus-visible {
-  opacity: 0.85;
+.download-idle-hero {
+  width: 100%;
+  max-width: 640px;
+  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: var(--sp-5);
+  padding: var(--sp-6) var(--sp-4);
+  animation: rf-stage-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.download-idle-brand {
+  position: relative;
+  width: 112px;
+  height: 112px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.download-idle-brand::before {
+  content: "";
+  position: absolute;
+  inset: -44px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 129, 45, 0.14) 0%, rgba(255, 129, 45, 0.06) 36%, transparent 72%);
+  pointer-events: none;
+}
+
+[data-theme="dark"] .download-idle-brand::before {
+  background: radial-gradient(circle, rgba(255, 129, 45, 0.09) 0%, rgba(255, 129, 45, 0.04) 40%, transparent 74%);
+}
+
+.download-idle-brand > svg {
+  position: relative;
+  z-index: 1;
+}
+
+.download-idle-copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.download-idle-title {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+  color: var(--text-primary);
+}
+
+.download-idle-sub {
+  margin: 0;
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+
+.download-idle-bar {
+  width: 100%;
+  max-width: 600px;
+}
+
+.url-input-single {
+  min-height: 48px;
+  max-height: 144px;
+  line-height: 1.65;
+  padding-block: 10px;
+  resize: none;
+}
+
+.download-idle-bar .url-input-single {
+  background: var(--surface);
+  border-color: var(--border-strong);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+}
+
+[data-theme="light"] .download-idle-bar .url-input-single {
+  box-shadow: 0 8px 22px rgba(21, 21, 21, 0.06);
+}
+
+.download-idle-bar .input-row {
+  align-items: center;
+  flex-wrap: nowrap;
+}
+
+.download-idle-bar .btn {
+  min-height: 48px;
+  padding-inline: var(--sp-5);
+}
+
+.download-stage.is-active .card {
+  animation: rf-stage-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes rf-stage-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .download-controls-reveal {
@@ -2436,7 +2572,10 @@ select:hover {
   .skeleton-block,
   .finch-saving-frame,
   .finch-card-float,
-  .download-controls-reveal {
+  .download-controls-reveal,
+  .download-idle-hero,
+  .download-stage.is-active .card,
+  .qual-chip-reveal {
     animation: none !important;
   }
 
@@ -2457,7 +2596,10 @@ select:hover {
 [data-reduced-motion="true"] .skeleton-block,
 [data-reduced-motion="true"] .finch-saving-frame,
 [data-reduced-motion="true"] .finch-card-float,
-[data-reduced-motion="true"] .download-controls-reveal {
+[data-reduced-motion="true"] .download-controls-reveal,
+[data-reduced-motion="true"] .download-idle-hero,
+[data-reduced-motion="true"] .download-stage.is-active .card,
+[data-reduced-motion="true"] .qual-chip-reveal {
   animation: none !important;
 }
 
