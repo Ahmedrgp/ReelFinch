@@ -25,8 +25,8 @@ fn temp_dir(tag: &str) -> PathBuf {
     dir
 }
 
-/// Tests that start child processes run one at a time. `spawn_in_job` inherits every inheritable
-/// handle, so a child started at the same moment can hold another child's stdout pipe open.
+/// Probe tests run one at a time: one of them changes `REELFINCH_PROBE_TIMEOUT_SECS` for the whole
+/// test process. Parallel spawning itself is covered by `rf13_adversarial.rs`.
 fn process_lock() -> MutexGuard<'static, ()> {
     static LOCK: Mutex<()> = Mutex::new(());
     LOCK.lock().unwrap_or_else(|e| e.into_inner())

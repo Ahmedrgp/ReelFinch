@@ -253,7 +253,7 @@ export function AutomationView({
           <p className="view-lead">{s.automationLead}</p>
         </div>
 
-        <div className="seg-control seg-auto-tabs" role="tablist" aria-label={s.automationTitle}>
+        <div className="seg-control seg-wide seg-auto-tabs" role="tablist" aria-label={s.automationTitle}>
           <div
             className="seg-pill"
             aria-hidden="true"
@@ -429,7 +429,7 @@ export function AutomationView({
               </div>
             </div>
 
-            <div className="notice info notice-compact">
+            <div className="notice notice-compact">
               <IconAutomation size={15} />
               <span>{s.channelBaselineHint}</span>
             </div>
@@ -696,7 +696,7 @@ export function AutomationView({
                   </div>
 
                   {sch.last_error && (
-                    <div className="notice warn notice-compact">
+                    <div className="notice err notice-compact">
                       <IconAlert size={14} />
                       <span>{sch.last_error}</span>
                     </div>

@@ -1,6 +1,6 @@
 [CmdletBinding(PositionalBinding = $false)]
 param(
-    [string]$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path,
+    [string]$RepoRoot = "",
     [string]$PatternFile = "",
     [string[]]$ArtifactPaths = @(),
     [string]$ReportPath = ""
@@ -8,6 +8,11 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+
+# Windows PowerShell 5.1 leaves $PSScriptRoot empty inside param() defaults when run with -File.
+if ([string]::IsNullOrWhiteSpace($RepoRoot)) {
+    $RepoRoot = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+}
 
 # Build runtime-derived forbidden patterns without hardcoding personal values in tracked code.
 $patterns = New-Object System.Collections.Generic.List[object]

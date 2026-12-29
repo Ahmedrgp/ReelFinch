@@ -639,6 +639,9 @@ pub struct MediaPreview {
     pub is_video_in_playlist: bool,
     pub playlist_count: Option<usize>,
     pub playlist_title: Option<String>,
+    /// True only when the source reports no video at all. A direct file link with unknown codecs
+    /// has no listed heights either, but it can still be saved as video.
+    pub is_audio_only: bool,
     pub available_qualities: Vec<MediaQualityOption>,
     pub audio_tracks: Vec<AudioTrackOption>,
     pub subtitle_tracks: Vec<SubtitleTrackOption>,

@@ -80,8 +80,8 @@ export function IconLibrary({ size = 18, ...props }: IconProps) {
 export function IconSettings({ size = 18, ...props }: IconProps) {
   return (
     <svg {...baseProps(size, props)}>
-      <circle cx="12" cy="12" r="3" />
-      <path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6 18 18M6 18l1.4-1.4M16.6 7.4 18 6" />
+      <path d="M9.82 5.67L10.13 2.79L13.87 2.79L14.18 5.67A6.7 6.7 0 0 1 16.4 6.94L19.04 5.77L20.91 9.02L18.58 10.72A6.7 6.7 0 0 1 18.58 13.28L20.91 14.98L19.04 18.23L16.4 17.06A6.7 6.7 0 0 1 14.18 18.33L13.87 21.21L10.13 21.21L9.82 18.33A6.7 6.7 0 0 1 7.6 17.06L4.96 18.23L3.09 14.98L5.42 13.28A6.7 6.7 0 0 1 5.42 10.72L3.09 9.02L4.96 5.77L7.6 6.94A6.7 6.7 0 0 1 9.82 5.67Z" />
+      <circle cx="12" cy="12" r="2.7" />
     </svg>
   );
 }
@@ -298,14 +298,6 @@ export function IconBackup({ size = 15, ...props }: IconProps) {
   );
 }
 
-export function IconMigrate({ size = 15, ...props }: IconProps) {
-  return (
-    <svg {...baseProps(size, props)}>
-      <path d="M4.5 8h13M14 4.5 17.5 8 14 11.5M19.5 16h-13M10 12.5 6.5 16 10 19.5" />
-    </svg>
-  );
-}
-
 export function IconShield({ size = 15, ...props }: IconProps) {
   return (
     <svg {...baseProps(size, props)}>
@@ -419,6 +411,16 @@ export function IconCopy({ size = 15, ...props }: IconProps) {
     <svg {...baseProps(size, props)}>
       <rect x="8.5" y="8.5" width="11" height="11" rx="2" />
       <path d="M5.5 15.5h-1a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+    </svg>
+  );
+}
+
+export function IconPaste({ size = 16, ...props }: IconProps) {
+  return (
+    <svg {...baseProps(size, props)}>
+      <rect x="5" y="5" width="14" height="16" rx="2.5" />
+      <rect x="9" y="2.8" width="6" height="4.2" rx="1.2" />
+      <path d="M12 10.5v6M9.4 14l2.6 2.6 2.6-2.6" />
     </svg>
   );
 }

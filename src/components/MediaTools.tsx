@@ -3,10 +3,12 @@ import {
   IconAlert,
   IconChapters,
   IconDownload,
+  IconInfo,
   IconScissors,
   IconSliders,
   IconSubtitles,
 } from "./Icons";
+import { SubtitleLangChips, subtitleChoices } from "./LanguagePickers";
 import type { LocaleStrings } from "../i18n";
 import type {
   ChapterInfo,
@@ -199,8 +201,8 @@ export function MediaTools({
             </button>
           </div>
           {preview?.is_live ? (
-            <div className="notice warn">
-              <IconAlert />
+            <div className="notice">
+              <IconInfo />
               <span>{s.trimLiveDisabled}</span>
             </div>
           ) : (
@@ -310,8 +312,8 @@ export function MediaTools({
             )}
           </div>
           {chapters.length === 0 ? (
-            <div className="notice warn" id="chapters-empty">
-              <IconAlert />
+            <div className="notice" id="chapters-empty">
+              <IconInfo />
               <span style={{ flex: 1 }}>{s.chaptersNoneTitle}</span>
               <button
                 type="button"
@@ -398,47 +400,20 @@ export function MediaTools({
                 <option value="srt">{s.tracksSubsSrt}</option>
               </select>
             </div>
-            <div className="field">
-              <label htmlFor="subs-langs-input">{s.tracksSubsLangsLabel}</label>
-              <input
-                id="subs-langs-input"
-                type="text"
-                className="mono"
-                placeholder="ar,en"
-                value={subsLangsText}
-                onChange={(e) => onSubsLangsTextChange(e.target.value)}
-              />
-            </div>
           </div>
-          {preview && preview.subtitle_tracks.length > 0 && (
-            <div className="folder-chips">
-              {preview.subtitle_tracks.slice(0, 12).map((sub) => {
-                const active = subsLangsText
-                  .split(",")
-                  .map((x) => x.trim().toLowerCase())
-                  .includes(sub.language.toLowerCase());
-                return (
-                  <button
-                    key={`${sub.language}-${sub.is_auto}`}
-                    type="button"
-                    className={`chip-btn ${active ? "active" : ""}`}
-                    onClick={() => {
-                      const list = subsLangsText
-                        .split(",")
-                        .map((x) => x.trim().toLowerCase())
-                        .filter(Boolean);
-                      const next = active
-                        ? list.filter((x) => x !== sub.language.toLowerCase())
-                        : [...list, sub.language.toLowerCase()];
-                      onSubsLangsTextChange(next.join(","));
-                    }}
-                  >
-                    <span>{sub.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
+          <div className="field">
+            <span className="field-label">{s.tracksSubsLangsLabel}</span>
+            <SubtitleLangChips
+              id="subs-langs-chips"
+              label={s.tracksSubsLangsLabel}
+              value={subsLangsText}
+              choices={subtitleChoices(preview?.subtitle_tracks ?? [])}
+              onChange={onSubsLangsTextChange}
+            />
+            {subsMode === "off" && subsLangsText.trim() !== "" && (
+              <span className="settings-hint">{s.tracksSubsOffHint}</span>
+            )}
+          </div>
           <label className="checkbox-hit">
             <input
               id="chk-subs-auto"
@@ -449,14 +424,14 @@ export function MediaTools({
             <span>{s.tracksSubsAutoLabel}</span>
           </label>
           {preview && !preview.preferred_audio_available && preview.preferred_audio_fallback_notice && (
-            <div className="notice warn notice-compact" id="audio-fallback-notice">
-              <IconAlert size={14} />
+            <div className="notice notice-compact" id="audio-fallback-notice">
+              <IconInfo size={14} />
               <span>{s.previewAudioFallbackPrefix}</span>
             </div>
           )}
           {preview && preview.preferred_subs_missing.length > 0 && (
-            <div className="notice warn" id="subs-missing-notice">
-              <IconAlert />
+            <div className="notice notice-compact" id="subs-missing-notice">
+              <IconInfo size={14} />
               <span>
                 {s.previewSubsMissingPrefix} <strong className="mono">{preview.preferred_subs_missing.join(", ")}</strong>
               </span>

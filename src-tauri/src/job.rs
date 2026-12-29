@@ -315,6 +315,12 @@ pub fn build_windows_env_block(overrides: &[(&str, &str)]) -> Vec<u16> {
     block
 }
 
+/// `CreateProcessW` copies every inheritable handle in this process into the child, so two spawns at
+/// the same moment would leak each other's pipe write ends. A leaked end keeps the pipe open after
+/// its real owner exits, and cancelling one download then waits for an unrelated one to finish.
+#[cfg(windows)]
+static SPAWN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Spawn a child process suspended with CREATE_NO_WINDOW, assign to Job Object, then resume.
 #[cfg(windows)]
 pub fn spawn_in_job(
@@ -327,6 +333,9 @@ pub fn spawn_in_job(
     let Some(job_handle) = job.as_handle() else {
         return Err(AppError::process("job handle is closed"));
     };
+
+    // Held until the parent has closed its inheritable copies below.
+    let spawn_guard = SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 
     let mut sa = SECURITY_ATTRIBUTES {
         nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
@@ -414,6 +423,7 @@ pub fn spawn_in_job(
             &mut pi,
         )
     };
+    let err = if ok == 0 { unsafe { GetLastError() } } else { 0 };
 
     // Parent no longer needs child write ends or NUL stdin handle
     unsafe {
@@ -423,9 +433,9 @@ pub fn spawn_in_job(
             CloseHandle(stdin_valid);
         }
     }
+    drop(spawn_guard);
 
     if ok == 0 {
-        let err = unsafe { GetLastError() };
         unsafe {
             CloseHandle(out_read);
             CloseHandle(err_read);

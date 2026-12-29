@@ -799,6 +799,14 @@ pub fn build_preview_from_json(
         }
     }
 
+    let no_video = |v: &Value| v.get("vcodec").and_then(Value::as_str) == Some("none");
+    let is_audio_only = !is_playlist
+        && heights.is_empty()
+        && match json.get("formats").and_then(Value::as_array) {
+            Some(formats) if !formats.is_empty() => formats.iter().all(no_video),
+            _ => no_video(json),
+        };
+
     let mut available_qualities: Vec<MediaQualityOption> = heights.into_values().rev().collect();
     available_qualities.push(MediaQualityOption {
         id: "mp3".to_string(),
@@ -946,6 +954,7 @@ pub fn build_preview_from_json(
         is_video_in_playlist: video_in_playlist || (!is_playlist && playlist_title.is_some()),
         playlist_count,
         playlist_title,
+        is_audio_only,
         available_qualities,
         audio_tracks,
         subtitle_tracks,
@@ -963,6 +972,24 @@ pub fn build_preview_from_json(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn audio_only_needs_an_explicit_no_video_answer() {
+        let prefs = ProbePrefs {
+            preferred_quality: "720",
+            preferred_audio_lang: "",
+            preferred_sub_langs: "",
+        };
+        let audio_only = |json: Value| {
+            build_preview_from_json(1, "http://127.0.0.1/a", &json, &prefs, false).is_audio_only
+        };
+        assert!(audio_only(json!({ "formats": [{ "format_id": "a", "vcodec": "none", "acodec": "mp3" }] })));
+        assert!(audio_only(json!({ "vcodec": "none", "ext": "mp3" })));
+        // A direct .mp4 link: yt-dlp does not know the codecs, so it must stay downloadable as video.
+        assert!(!audio_only(json!({ "formats": [{ "format_id": "0", "vcodec": null, "ext": "mp4" }] })));
+        assert!(!audio_only(json!({ "formats": [{ "format_id": "v", "vcodec": "avc1", "height": 360 }] })));
+        assert!(!audio_only(json!({ "_type": "playlist", "entries": [] })));
+    }
 
     #[test]
     fn detects_video_in_playlist_and_quality_fallback() {

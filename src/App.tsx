@@ -23,9 +23,9 @@ import {
   IconGlobe,
   IconInfo,
   IconLibrary,
-  IconMigrate,
   IconMonitor,
   IconMoon,
+  IconPaste,
   IconPause,
   IconPin,
   IconPlay,
@@ -38,6 +38,8 @@ import {
   IconSend,
   IconSettings,
   IconShield,
+  IconSliders,
+  IconSubtitles,
   IconStar,
   IconStop,
   IconSun,
@@ -45,10 +47,12 @@ import {
   IconVideo,
 } from "./components/Icons";
 import { AutomationView, type AutomationTab } from "./components/AutomationView";
+import { AudioLangSelect, SubtitleLangChips } from "./components/LanguagePickers";
 import { MediaTools, parseHms, type MediaToolTab } from "./components/MediaTools";
 import { PlaylistPickerModal } from "./components/PlaylistPickerModal";
 import { PowerCountdownModal } from "./components/PowerCountdownModal";
 import { SearchView } from "./components/SearchView";
+import { OptionRow, Segmented, SettingsTabs, type SettingsTab } from "./components/SettingsControls";
 import {
   FinchError,
   FinchIdle,
@@ -77,12 +81,8 @@ import type {
   InboundHandoffEvent,
   IntakeReceipt,
   Language,
-  LegacyDetection,
-  LegacyMigrationPreview,
-  LegacyMigrationResult,
   LibraryItem,
   MediaPreview,
-  MigrationRollbackResult,
   MissedScheduleItem,
   NotificationBanner,
   PairedClientInfo,
@@ -176,6 +176,27 @@ function renderFilename(name: string) {
   );
 }
 
+/** Highest listed quality at or below the wanted one. If every listed quality is above it, the lowest. */
+function pickQuality(preview: MediaPreview, wanted: string): string {
+  const heights = preview.available_qualities.filter((q) => !q.is_audio_only && q.height !== null);
+  if (heights.length === 0 || heights.some((q) => q.id === wanted)) return wanted;
+  heights.sort((a, b) => (b.height ?? 0) - (a.height ?? 0));
+  const limit = Number(wanted);
+  if (!Number.isFinite(limit)) return heights[0].id;
+  return (heights.find((q) => (q.height ?? 0) <= limit) ?? heights[heights.length - 1]).id;
+}
+
+/** Put version numbers into a translated sentence without breaking its text direction. */
+function withVersions(template: string, versions: Record<string, string | null | undefined>, unknown: string) {
+  return template.split(/(\{\w+\})/).map((part, i) =>
+    /^\{\w+\}$/.test(part) ? (
+      <bdi key={i} dir="ltr" className="num">{versions[part.slice(1, -1)] || unknown}</bdi>
+    ) : (
+      part
+    )
+  );
+}
+
 function bannerText(banner: NotificationBanner, lang: Language): string {
   const s = LOCALES[lang];
   const sumStr = banner.summary ? ` (${formatSummaryInline(s, banner.summary)})` : "";
@@ -209,19 +230,22 @@ function bannerText(banner: NotificationBanner, lang: Language): string {
 
 export default function App() {
   const [view, setView] = useState<ActiveView>("download");
-  const [lang, setLang] = useState<Language>("ar");
-  const [themeMode, setThemeMode] = useState<ThemeMode>("dark");
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("general");
   const [systemPrefersDark, setSystemPrefersDark] = useState(true);
-  const [trueBlack, setTrueBlack] = useState(false);
-  const [pureWhite, setPureWhite] = useState(false);
-  const [reducedMotion, setReducedMotion] = useState(false);
   const [settings, setSettings] = useState<AppSettings | null>(null);
+  // Read from the saved settings, so changing one option can never undo another.
+  const lang: Language = settings?.language ?? "ar";
+  const themeMode: ThemeMode = settings?.theme_mode ?? "dark";
+  const trueBlack = settings?.dark_true_black ?? false;
+  const pureWhite = settings?.light_pure_white ?? false;
+  const reducedMotion = settings?.reduced_motion ?? false;
 
   // Download view state
   const [urlInput, setUrlInput] = useState("");
   const [destDir, setDestDir] = useState("");
-  const [format, setFormat] = useState<DownloadFormat>("mp4");
-  const [selectedQuality, setSelectedQuality] = useState("1080");
+  // What the user asked for. The format and quality that fit the current preview are worked out below.
+  const [wantedFormat, setWantedFormat] = useState<DownloadFormat>("mp4");
+  const [wantedQuality, setWantedQuality] = useState("1080");
   const [playlistScope, setPlaylistScope] = useState<"single" | "playlist">("single");
   const [preview, setPreview] = useState<MediaPreview | null>(null);
   const [previewBoundUrl, setPreviewBoundUrl] = useState("");
@@ -255,7 +279,8 @@ export default function App() {
   const [playlistModal, setPlaylistModal] = useState<PlaylistInfo | null>(null);
   const [loadingPlaylist, setLoadingPlaylist] = useState(false);
 
-  // RF04 Smart Download settings drafts
+  // Settings form drafts, stored by their Save button
+  const [defaultQualityDraft, setDefaultQualityDraft] = useState("1080");
   const [smartEnabledDraft, setSmartEnabledDraft] = useState(false);
   const [prefAudioLangDraft, setPrefAudioLangDraft] = useState("");
   const [prefSubLangsDraft, setPrefSubLangsDraft] = useState("");
@@ -295,10 +320,6 @@ export default function App() {
   const [retriesDraft, setRetriesDraft] = useState(5);
   const [backupPath, setBackupPath] = useState("");
   const [archiveInfo, setArchiveInfo] = useState<ArchiveInfo>({ count: 0, entries: [] });
-  const [legacyDir, setLegacyDir] = useState("");
-  const [legacyDetection, setLegacyDetection] = useState<LegacyDetection | null>(null);
-  const [legacyPreview, setLegacyPreview] = useState<LegacyMigrationPreview | null>(null);
-  const [rollbackAvailable, setRollbackAvailable] = useState(false);
   const [errorLogTail, setErrorLogTail] = useState("");
   const [engine, setEngine] = useState<EngineStatus | null>(null);
 
@@ -307,18 +328,15 @@ export default function App() {
   const [subscriptions, setSubscriptions] = useState<ChannelSubscription[]>([]);
   const [schedules, setSchedules] = useState<ScheduledDownload[]>([]);
   const [missedSchedules, setMissedSchedules] = useState<MissedScheduleItem[]>([]);
-  const [minimizeToTrayDraft, setMinimizeToTrayDraft] = useState(false);
   const [winIntegration, setWinIntegration] = useState<WindowsIntegrationStatus | null>(null);
   const [bridgeStatus, setBridgeStatus] = useState<BridgeStatus | null>(null);
-  const [tokenCopied, setTokenCopied] = useState(false);
+  const [copiedItem, setCopiedItem] = useState<"token" | "extensions-url" | null>(null);
   const [engineUpdate, setEngineUpdate] = useState<EngineUpdateState | null>(null);
   const [engineUpdateBusy, setEngineUpdateBusy] = useState(false);
   const [powerCountdown, setPowerCountdown] = useState<PowerCountdownState | null>(null);
   const [runtimeMode, setRuntimeMode] = useState<RuntimeModeInfo | null>(null);
   const [appUpdate, setAppUpdate] = useState<AppUpdateStatus | null>(null);
   const [appUpdateBusy, setAppUpdateBusy] = useState(false);
-  const [autoCheckUpdatesDraft, setAutoCheckUpdatesDraft] = useState(true);
-  const [skipMeteredUpdatesDraft, setSkipMeteredUpdatesDraft] = useState(true);
   const [queueSaveError, setQueueSaveError] = useState<string | null>(null);
   const [retryingQueueSave, setRetryingQueueSave] = useState(false);
 
@@ -387,20 +405,38 @@ export default function App() {
     document.documentElement.dataset.theme = resolvedThemeAttr;
     document.documentElement.dataset.variant = resolvedVariantAttr;
     document.documentElement.dataset.reducedMotion = reducedMotion ? "true" : "false";
-    void invoke("sync_window_theme", { dark: resolvedDark }).catch(() => {});
+    void invoke("sync_window_theme", { dark: resolvedDark, variant: resolvedVariantAttr }).catch(() => {});
   }, [resolvedThemeAttr, resolvedVariantAttr, reducedMotion, resolvedDark]);
 
-  const applySettings = useCallback((st: AppSettings) => {
-    setSettings(st);
-    setLang(st.language);
-    setThemeMode(st.theme_mode);
-    setTrueBlack(st.dark_true_black);
-    setPureWhite(st.light_pure_white);
-    setReducedMotion(st.reduced_motion);
-    setDestDir((prev) => prev || st.default_dir);
-    setSelectedQuality(st.default_quality || "1080");
+  const applyDefaultQuality = useCallback((saved: string) => {
+    if (saved === "mp3") {
+      setWantedFormat("mp3");
+    } else {
+      setWantedQuality(saved || "1080");
+    }
+  }, []);
+
+  /** Start the next download from the saved defaults. */
+  const applyDownloadDefaults = useCallback((st: AppSettings) => {
+    applyDefaultQuality(st.default_quality);
     setConflictPolicy(st.conflict_policy);
     setUseArchive(st.use_download_archive);
+    setSubsMode(st.preferred_subs_mode);
+    setSubsLangsText(st.preferred_sub_langs);
+    setSubsAuto(st.preferred_subs_auto);
+    setSponsorMode(st.sponsorblock_mode);
+    setSponsorCats(st.sponsorblock_categories);
+    setEmbedMetadata(st.embed_metadata);
+    setEmbedChapters(st.embed_chapters);
+    setEmbedThumbnail(st.embed_thumbnail);
+  }, [applyDefaultQuality]);
+
+  /** Fill every form from the saved settings. Only for startup: it replaces unsaved drafts. */
+  const applySettings = useCallback((st: AppSettings) => {
+    setSettings(st);
+    applyDownloadDefaults(st);
+    setDestDir((prev) => prev || st.default_dir);
+    setDefaultQualityDraft(st.default_quality || "1080");
     setFilenameTemplate(st.filename_template || "{title}");
     setPostQueueAction(st.post_queue_action);
     setConcurrentDraft(st.concurrent_downloads);
@@ -412,20 +448,9 @@ export default function App() {
     setSmartEnabledDraft(st.smart_download_enabled);
     setPrefAudioLangDraft(st.preferred_audio_lang);
     setPrefSubLangsDraft(st.preferred_sub_langs);
-    setSubsMode(st.preferred_subs_mode);
-    setSubsLangsText(st.preferred_sub_langs);
-    setSubsAuto(st.preferred_subs_auto);
-    setSponsorMode(st.sponsorblock_mode);
-    setSponsorCats(st.sponsorblock_categories);
-    setEmbedMetadata(st.embed_metadata);
-    setEmbedChapters(st.embed_chapters);
-    setEmbedThumbnail(st.embed_thumbnail);
     setCreateSubfolderDraft(st.create_playlist_subfolder);
     setNumberFilesDraft(st.number_playlist_files);
-    setMinimizeToTrayDraft(st.minimize_to_tray);
-    setAutoCheckUpdatesDraft(st.auto_check_app_updates ?? true);
-    setSkipMeteredUpdatesDraft(st.skip_update_download_on_metered ?? true);
-  }, []);
+  }, [applyDownloadDefaults]);
 
   const refreshAutomation = useCallback(async () => {
     try {
@@ -454,10 +479,9 @@ export default function App() {
 
   const refreshDataPanel = useCallback(async () => {
     try {
-      const [arc, logTxt, canRb, winInt, brStat, rtMode, appUpd] = await Promise.all([
+      const [arc, logTxt, winInt, brStat, rtMode, appUpd] = await Promise.all([
         invoke<ArchiveInfo>("get_archive_info"),
         invoke<string>("get_error_log_tail", { maxLines: 120 }),
-        invoke<boolean>("has_migration_rollback"),
         invoke<WindowsIntegrationStatus>("get_windows_integration_status"),
         invoke<BridgeStatus>("get_bridge_status"),
         invoke<RuntimeModeInfo>("get_runtime_mode"),
@@ -465,7 +489,6 @@ export default function App() {
       ]);
       setArchiveInfo(arc);
       setErrorLogTail(logTxt);
-      setRollbackAvailable(canRb);
       setWinIntegration(winInt);
       setBridgeStatus(brStat);
       setRuntimeMode(rtMode);
@@ -482,12 +505,11 @@ export default function App() {
     let mounted = true;
     void (async () => {
       try {
-        const [st, ts, qSnap, arc, canRb, subs, schs, missed, winInt, brStat, pwrCd, handoffs, rtMode, appUpd, qSaveErr, about] = await Promise.all([
+        const [st, ts, qSnap, arc, subs, schs, missed, winInt, brStat, pwrCd, handoffs, rtMode, appUpd, qSaveErr, about] = await Promise.all([
           invoke<AppSettings>("get_settings"),
           invoke<ThemeState>("get_theme_state"),
           invoke<QueueSnapshot>("get_queue_snapshot"),
           invoke<ArchiveInfo>("get_archive_info"),
-          invoke<boolean>("has_migration_rollback"),
           invoke<ChannelSubscription[]>("list_subscriptions"),
           invoke<ScheduledDownload[]>("list_schedules"),
           invoke<MissedScheduleItem[]>("list_missed_schedules"),
@@ -505,7 +527,6 @@ export default function App() {
         setSystemPrefersDark(ts.system_prefers_dark);
         setQueue(qSnap);
         setArchiveInfo(arc);
-        setRollbackAvailable(canRb);
         setSubscriptions(subs);
         setSchedules(schs);
         setMissedSchedules(missed);
@@ -523,8 +544,8 @@ export default function App() {
             setView("download");
           } else if (last.url) {
             setUrlInput(last.url);
-            if (last.mode === "audio" || last.mode === "mp3") setFormat("mp3");
-            if (last.quality) setSelectedQuality(last.quality);
+            if (last.mode === "audio" || last.mode === "mp3") setWantedFormat("mp3");
+            if (last.quality) setWantedQuality(last.quality);
             setView("download");
           }
         }
@@ -574,7 +595,11 @@ export default function App() {
         if (prev.some((p) => p.challenge_id === ev.payload.challenge_id)) return prev;
         return [...prev, ev.payload];
       });
+      setSettingsTab("system");
       setView("settings");
+      window.setTimeout(() => {
+        document.getElementById("settings-browser-bridge")?.scrollIntoView({ block: "start" });
+      }, 80);
     }).then((fn) => unsubs.push(fn));
     void listen("rf-pairing-updated", () => {
       void refreshPairingState();
@@ -621,8 +646,8 @@ export default function App() {
         setAudioFormatId("");
         setPlaylistScope("single");
         setUrlInput(p.url);
-        if (p.mode === "audio" || p.mode === "mp3") setFormat("mp3");
-        if (p.quality) setSelectedQuality(p.quality);
+        if (p.mode === "audio" || p.mode === "mp3") setWantedFormat("mp3");
+        if (p.quality) setWantedQuality(p.quality);
         setView("download");
       }
       pushToast("info", LOCALES[document.documentElement.lang === "en" ? "en" : "ar"].handoffReceivedToast);
@@ -821,7 +846,7 @@ export default function App() {
       try {
         const res = await invoke<MediaPreview>("probe_media_url", {
           url: target,
-          preferredQuality: format === "mp3" ? "mp3" : selectedQuality,
+          preferredQuality: wantedFormat === "mp3" ? "mp3" : wantedQuality,
           preferredAudioLang: settings?.preferred_audio_lang ?? "",
           preferredSubLangs: settings?.preferred_sub_langs ?? "",
         });
@@ -836,11 +861,6 @@ export default function App() {
         setTrimEndText("");
         setAudioFormatId("");
         setPlaylistScope(res.is_playlist ? "playlist" : "single");
-        if (res.effective_quality === "mp3") {
-          setFormat("mp3");
-        } else if (res.effective_quality) {
-          setSelectedQuality(res.effective_quality);
-        }
         const wantAud = (settings?.preferred_audio_lang ?? "").trim().toLowerCase();
         if (wantAud) {
           const hit = res.audio_tracks.find(
@@ -868,13 +888,13 @@ export default function App() {
       }
     },
     [
-      format,
       isBatchInput,
       parsedUrls,
       resetPreviewBinding,
-      selectedQuality,
       settings?.preferred_audio_lang,
       settings?.preferred_sub_langs,
+      wantedFormat,
+      wantedQuality,
     ]
   );
 
@@ -882,6 +902,25 @@ export default function App() {
     preview && normalizedActiveUrl && previewBoundUrl === normalizedActiveUrl
   );
   const activePreview = previewMatchesCurrent ? preview : null;
+  const audioOnlyPreview = Boolean(activePreview?.is_audio_only);
+  const format: DownloadFormat = audioOnlyPreview ? "mp3" : wantedFormat;
+  const selectedQuality = activePreview ? pickQuality(activePreview, wantedQuality) : wantedQuality;
+
+  const handlePasteUrl = useCallback(async () => {
+    let text: string;
+    try {
+      text = (await navigator.clipboard.readText()).trim();
+    } catch {
+      pushToast("err", s.pasteFailed);
+      return;
+    }
+    if (!text) {
+      pushToast("warn", s.pasteEmpty);
+      return;
+    }
+    updateUrlInput(text);
+    if (/^https?:\/\/\S+$/i.test(text)) void handleInspectUrl(text);
+  }, [handleInspectUrl, pushToast, s.pasteEmpty, s.pasteFailed, updateUrlInput]);
 
   const buildCurrentOptions = useCallback((): DownloadOptions => {
     const startSecs = trimStartText.trim() ? parseHms(trimStartText) : null;
@@ -1003,7 +1042,8 @@ export default function App() {
         });
       }
       const updated = await invoke<AppSettings>("record_recent_folder", { dir: effDir });
-      applySettings(updated);
+      setSettings(updated);
+      applyDownloadDefaults(updated);
       resetPreviewBinding("");
       setUrlInput("");
       setToolTab("none");
@@ -1026,7 +1066,7 @@ export default function App() {
     }
   }, [
     activePreview,
-    applySettings,
+    applyDownloadDefaults,
     buildCurrentOptions,
     conflictPolicy,
     destDir,
@@ -1070,7 +1110,8 @@ export default function App() {
           options: opts,
         });
         const updated = await invoke<AppSettings>("record_recent_folder", { dir: effDir });
-        applySettings(updated);
+        setSettings(updated);
+        applyDownloadDefaults(updated);
         resetPreviewBinding("");
         setUrlInput("");
         setView("queue");
@@ -1082,7 +1123,7 @@ export default function App() {
     },
     [
       activePreview,
-      applySettings,
+      applyDownloadDefaults,
       buildCurrentOptions,
       conflictPolicy,
       destDir,
@@ -1133,7 +1174,7 @@ export default function App() {
   const handleLanguage = async (next: Language) => {
     try {
       const st = await invoke<AppSettings>("set_language", { language: next });
-      applySettings(st);
+      setSettings(st);
     } catch (err) {
       pushToast("err", extractError(err));
     }
@@ -1142,7 +1183,7 @@ export default function App() {
   const handleTheme = async (mode: ThemeMode) => {
     try {
       const st = await invoke<AppSettings>("update_settings", { patch: { theme_mode: mode } });
-      applySettings(st);
+      setSettings(st);
       const ts = await invoke<ThemeState>("get_theme_state");
       setSystemPrefersDark(ts.system_prefers_dark);
     } catch (err) {
@@ -1154,7 +1195,7 @@ export default function App() {
     if (!destDir.trim()) return;
     try {
       const st = await invoke<AppSettings>("toggle_pin_folder", { dir: destDir.trim() });
-      applySettings(st);
+      setSettings(st);
     } catch (err) {
       pushToast("err", extractError(err));
     }
@@ -1166,49 +1207,61 @@ export default function App() {
       if (picked) {
         setDestDir(picked);
         const st = await invoke<AppSettings>("set_default_dir", { dir: picked });
-        applySettings(st);
+        setSettings(st);
       }
     } catch (err) {
       pushToast("err", extractError(err));
     }
   };
 
-  const handleSaveSettings = async () => {
+  const handleSaveDownloads = async () => {
+    try {
+      const st = await invoke<AppSettings>("update_settings", {
+        patch: {
+          default_quality: defaultQualityDraft,
+          conflict_policy: conflictPolicy,
+          concurrent_downloads: concurrentDraft,
+          rate_limit_kbps: rateLimitDraft,
+          auto_clean_temp: autoCleanDraft,
+          filename_template: filenameTemplate,
+          use_download_archive: useArchive,
+          post_queue_action: postQueueAction,
+          allow_power_action_on_failure: allowPowerFailDraft,
+          smart_download_enabled: smartEnabledDraft,
+          preferred_audio_lang: prefAudioLangDraft,
+          preferred_sub_langs: prefSubLangsDraft,
+          preferred_subs_mode: subsMode,
+          preferred_subs_auto: subsAuto,
+          sponsorblock_mode: sponsorMode,
+          sponsorblock_categories: sponsorCats,
+          embed_metadata: embedMetadata,
+          embed_chapters: embedChapters,
+          embed_thumbnail: embedThumbnail,
+          create_playlist_subfolder: createSubfolderDraft,
+          number_playlist_files: numberFilesDraft,
+        },
+      });
+      if (st.default_quality !== settings?.default_quality) applyDefaultQuality(st.default_quality);
+      if (st.preferred_sub_langs !== settings?.preferred_sub_langs) setSubsLangsText(st.preferred_sub_langs);
+      setSettings(st);
+      setConcurrentDraft(st.concurrent_downloads);
+      pushToast("ok", s.settingsSaved);
+    } catch (err) {
+      pushToast("err", extractError(err));
+    }
+  };
+
+  const handleSaveNetwork = async () => {
     try {
       const patch: Record<string, unknown> = {
-        default_quality: selectedQuality,
-        conflict_policy: conflictPolicy,
-        concurrent_downloads: concurrentDraft,
-        rate_limit_kbps: rateLimitDraft,
-        auto_clean_temp: autoCleanDraft,
-        filename_template: filenameTemplate,
-        use_download_archive: useArchive,
-        post_queue_action: postQueueAction,
-        allow_power_action_on_failure: allowPowerFailDraft,
         socket_timeout: socketTimeoutDraft,
         retries_count: retriesDraft,
-        dark_true_black: trueBlack,
-        light_pure_white: pureWhite,
-        reduced_motion: reducedMotion,
-        smart_download_enabled: smartEnabledDraft,
-        preferred_audio_lang: prefAudioLangDraft,
-        preferred_sub_langs: prefSubLangsDraft,
-        preferred_subs_mode: subsMode,
-        preferred_subs_auto: subsAuto,
-        sponsorblock_mode: sponsorMode,
-        sponsorblock_categories: sponsorCats,
-        embed_metadata: embedMetadata,
-        embed_chapters: embedChapters,
-        embed_thumbnail: embedThumbnail,
-        create_playlist_subfolder: createSubfolderDraft,
-        number_playlist_files: numberFilesDraft,
-        minimize_to_tray: minimizeToTrayDraft,
-        auto_check_app_updates: autoCheckUpdatesDraft,
-        skip_update_download_on_metered: skipMeteredUpdatesDraft,
       };
       if (proxyDraft.trim()) patch.proxy_url = proxyDraft.trim();
       const st = await invoke<AppSettings>("update_settings", { patch });
-      applySettings(st);
+      setSettings(st);
+      setSocketTimeoutDraft(st.socket_timeout);
+      setRetriesDraft(st.retries_count);
       setProxyDraft("");
       pushToast("ok", s.settingsSaved);
     } catch (err) {
@@ -1223,6 +1276,60 @@ export default function App() {
       pushToast("err", extractError(err));
     }
   };
+
+  /** Store one option right away. Form drafts and the download view stay as they are. */
+  const saveNow = (command: string, args: Record<string, unknown>) =>
+    void runAction(async () => {
+      setSettings(await invoke<AppSettings>(command, args));
+    });
+  const savePatch = (patch: Record<string, unknown>) => saveNow("update_settings", { patch });
+
+  const applyHotkey = (enabled: boolean) => {
+    setHotkeyError(null);
+    setHotkeyErrorCode(null);
+    void invoke<HotkeyStatus>("set_global_hotkey", { enabled, chord: hotkeyChordDraft })
+      .then((hs) => {
+        setHotkeyStatus(hs);
+        if (enabled) pushToast("ok", `${s.rf09HotkeyRegistered}: ${hs.chord}`);
+      })
+      .catch((err: unknown) => {
+        const code = err && typeof err === "object" ? (err as AppErrorPayload).code : "";
+        const msg = extractError(err);
+        setHotkeyErrorCode(code || (msg.toLowerCase().includes("already in use") ? "hotkey_conflict" : null));
+        setHotkeyError(msg);
+        setHotkeyStatus((prev) => ({ ...prev, enabled: false, registered: false, conflict_error: msg }));
+      });
+  };
+
+  const copyText = async (item: "token" | "extensions-url", text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      pushToast("err", s.copyFailed);
+      return;
+    }
+    setCopiedItem(item);
+    window.setTimeout(() => setCopiedItem((prev) => (prev === item ? null : prev)), 2000);
+  };
+
+  const downloadsDirty =
+    settings !== null &&
+    (defaultQualityDraft !== (settings.default_quality || "1080") ||
+      concurrentDraft !== settings.concurrent_downloads ||
+      rateLimitDraft !== settings.rate_limit_kbps ||
+      prefAudioLangDraft !== settings.preferred_audio_lang ||
+      prefSubLangsDraft !== settings.preferred_sub_langs ||
+      smartEnabledDraft !== settings.smart_download_enabled ||
+      createSubfolderDraft !== settings.create_playlist_subfolder ||
+      numberFilesDraft !== settings.number_playlist_files ||
+      autoCleanDraft !== settings.auto_clean_temp ||
+      postQueueAction !== settings.post_queue_action ||
+      allowPowerFailDraft !== settings.allow_power_action_on_failure);
+  const networkDirty =
+    settings !== null &&
+    (proxyDraft.trim() !== "" ||
+      socketTimeoutDraft !== settings.socket_timeout ||
+      retriesDraft !== settings.retries_count);
 
   const pinnedList = settings?.pinned_folders ?? [];
   const recentList = (settings?.recent_folders ?? []).filter(
@@ -1274,6 +1381,35 @@ export default function App() {
     format === "mp3"
       ? s.formatMp3
       : `${s.formatMp4} (${selectedQuality === "best" ? s.qualityBestLabel : selectedQuality + "p"})`;
+
+  const engineMessage =
+    engineUpdate?.status === "up_to_date"
+      ? s.engineMsgUpToDate
+      : engineUpdate?.status === "available"
+      ? s.engineMsgAvailable
+      : engineUpdate?.status === "pending_apply"
+      ? s.engineMsgPending
+      : engineUpdate?.status === "applied"
+      ? s.engineMsgApplied
+      : engineUpdate?.status === "rolled_back"
+      ? s.engineMsgRolledBack
+      : engineUpdate?.status === "error"
+      ? s.engineMsgError
+      : s.engineMsgIdle;
+  const canApplyEngineUpdate = engineUpdate?.status === "available" || engineUpdate?.status === "pending_apply";
+
+  const appUpdateMessage =
+    appUpdate?.status === "up_to_date"
+      ? s.appUpdaterMsgUpToDate
+      : appUpdate?.status === "available" || appUpdate?.status === "deferred"
+      ? s.appUpdaterMsgAvailable
+      : appUpdate?.status === "verified_staged"
+      ? s.appUpdaterMsgStaged
+      : appUpdate?.status === "unconfigured"
+      ? s.appUpdaterMsgUnconfigured
+      : appUpdate?.status === "error"
+      ? s.appUpdaterMsgError
+      : null;
 
   return (
     <div className="shell">
@@ -1398,8 +1534,8 @@ export default function App() {
       <main className="main-area">
         {/* Persistent Queue Save Error Warning Banner (never swallow save failures) */}
         {queueSaveError && (
-          <div className="notice warn" id="queue-save-error-banner" role="alert" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+          <div className="notice err notice-split" id="queue-save-error-banner" role="alert">
+            <span className="notice-body">
               <IconAlert />
               <span>
                 <strong>{s.queueSaveErrorTitle}:</strong>{" "}
@@ -1409,7 +1545,7 @@ export default function App() {
             <button
               type="button"
               id="btn-retry-queue-save"
-              className="btn btn-warning"
+              className="btn"
               disabled={retryingQueueSave}
               onClick={() => {
                 setRetryingQueueSave(true);
@@ -1434,15 +1570,15 @@ export default function App() {
 
         {/* Global Missed Schedules quick-jump banner when missed items exist after explicit Full Exit */}
         {missedSchedules.length > 0 && view !== "automation" && (
-          <div className="notice warn" id="global-missed-banner" style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-              <IconAlert />
-              <strong>{s.missedBannerTitle} (<span className="num">{missedSchedules.length}</span>)</strong>
+          <div className="notice notice-split" id="global-missed-banner">
+            <span className="notice-body">
+              <IconClock size={15} />
+              <span>{s.missedBannerTitle} (<span className="num">{missedSchedules.length}</span>)</span>
             </span>
             <button
               type="button"
               id="btn-jump-missed-review"
-              className="btn btn-warning"
+              className="btn"
               onClick={() => {
                 setAutoTab("schedules");
                 setView("automation");
@@ -1528,6 +1664,15 @@ export default function App() {
                     }}
                     placeholder={s.urlPlaceholder}
                   />
+                  <button
+                    type="button"
+                    id="btn-paste-url"
+                    className="btn"
+                    onClick={() => void handlePasteUrl()}
+                  >
+                    <IconPaste />
+                    <span>{s.btnPasteUrl}</span>
+                  </button>
                   {!isBatchInput && parsedUrls.length === 1 && (
                     <button
                       type="button"
@@ -1550,8 +1695,8 @@ export default function App() {
                   </button>
                 </div>
                 {isBatchInput && (
-                  <div className="notice info">
-                    <IconInfo />
+                  <div className="notice notice-compact" id="batch-detected">
+                    <IconInfo size={14} />
                     <span>
                       {s.batchDetectedLabel}: <strong className="num">{parsedUrls.length}</strong>
                     </span>
@@ -1592,13 +1737,13 @@ export default function App() {
                     <FinchError size={120} />
                   </div>
                   <div className="preview-meta">
-                    <div className="notice warn" style={{ flexDirection: "column", alignItems: "flex-start", gap: 6 }}>
-                      <span style={{ display: "inline-flex", alignItems: "center", gap: 8, fontWeight: 700 }}>
+                    <div className="notice err" role="alert" style={{ flexDirection: "column", alignItems: "flex-start", gap: 6 }}>
+                      <span className="notice-body" style={{ fontWeight: 700 }}>
                         <IconAlert />
                         <span>{s.previewErrorTitle}</span>
                       </span>
                       <span style={{ fontSize: 13 }}>{s.previewErrorHint}</span>
-                      <span className="mono" style={{ fontSize: 12, opacity: 0.85 }}><bdi dir="auto">{probeError}</bdi></span>
+                      <span className="mono selectable" style={{ fontSize: 12, color: "var(--text-secondary)" }}><bdi dir="auto">{probeError}</bdi></span>
                     </div>
                     <div className="actions-row">
                       <button
@@ -1679,26 +1824,6 @@ export default function App() {
                         </div>
                       </div>
                     )}
-                    {!activePreview.preferred_quality_available && activePreview.fallback_notice && (
-                      <div className="notice warn notice-compact" id="quality-fallback-notice">
-                        <IconAlert size={14} />
-                        <span>
-                          {s.previewFallbackPrefix} <strong className="mono">{activePreview.effective_quality}p</strong>
-                        </span>
-                      </div>
-                    )}
-                    {!activePreview.preferred_audio_available && activePreview.preferred_audio_fallback_notice && (
-                      <div className="notice warn notice-compact" id="preview-audio-fallback">
-                        <IconAlert size={14} />
-                        <span>{s.previewAudioFallbackPrefix}</span>
-                      </div>
-                    )}
-                    {activePreview.preferred_subs_missing.length > 0 && (
-                      <div className="notice warn notice-compact" id="preview-subs-missing">
-                        <IconAlert size={14} />
-                        <span>{s.previewSubsMissingPrefix} <strong className="mono">{activePreview.preferred_subs_missing.join(", ")}</strong></span>
-                      </div>
-                    )}
                     <div className="qual-chips" role="group" aria-label={s.previewQualitiesLabel}>
                       {activePreview.available_qualities.map((q) => {
                         const isSelected = (q.is_audio_only && format === "mp3") || (!q.is_audio_only && format === "mp4" && selectedQuality === q.id);
@@ -1706,13 +1831,15 @@ export default function App() {
                           <button
                             key={q.id}
                             type="button"
+                            data-quality={q.id}
+                            aria-pressed={isSelected}
                             className={`chip-btn ${isSelected ? "active" : ""}`}
                             onClick={() => {
                               if (q.is_audio_only) {
-                                setFormat("mp3");
+                                setWantedFormat("mp3");
                               } else {
-                                setFormat("mp4");
-                                setSelectedQuality(q.id);
+                                setWantedFormat("mp4");
+                                setWantedQuality(q.id);
                               }
                             }}
                           >
@@ -1741,9 +1868,9 @@ export default function App() {
                   <select
                     id="format-select"
                     value={format}
-                    onChange={(e) => setFormat(e.target.value as DownloadFormat)}
+                    onChange={(e) => setWantedFormat(e.target.value as DownloadFormat)}
                   >
-                    <option value="mp4">{s.formatMp4}</option>
+                    {!audioOnlyPreview && <option value="mp4">{s.formatMp4}</option>}
                     <option value="mp3">{s.formatMp3}</option>
                   </select>
                 </div>
@@ -1820,7 +1947,7 @@ export default function App() {
                 </div>
                 <div className="pre-summary-item">
                   <span className="pre-summary-label">{s.summaryDestination}</span>
-                  <span className="pre-summary-value mono">{destDir || s.destPlaceholder}</span>
+                  <span className="pre-summary-value mono selectable">{destDir || s.destPlaceholder}</span>
                 </div>
               </div>
 
@@ -1936,7 +2063,7 @@ export default function App() {
             activeTab={autoTab}
             onTabChange={setAutoTab}
             defaultDestDir={destDir || settings?.default_dir || ""}
-            defaultQuality={selectedQuality}
+            defaultQuality={settings?.default_quality || "1080"}
             subscriptions={subscriptions}
             schedules={schedules}
             missedSchedules={missedSchedules}
@@ -1970,7 +2097,7 @@ export default function App() {
               `${queue.notification_banner.code}:${queue.notification_banner.detail}` !== dismissedBannerKey && (
               <div
                 id="status-banner"
-                className={`notice ${queue.notification_banner.kind === "success" ? "ok" : queue.notification_banner.kind === "warning" ? "warn" : queue.notification_banner.kind === "error" ? "err" : "info"}`}
+                className={`notice ${queue.notification_banner.kind === "success" ? "ok" : queue.notification_banner.kind === "error" ? "err" : ""}`}
                 role="status"
                 aria-live="polite"
                 style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}
@@ -2019,7 +2146,7 @@ export default function App() {
             {queue.power_action_status && (
               <div
                 id="power-status-banner"
-                className={`notice ${queue.power_action_status.executed ? "info" : "warn"}`}
+                className="notice"
               >
                 <IconShield />
                 <span>
@@ -2176,12 +2303,12 @@ export default function App() {
                           )}
                         </div>
                         {task.filepath && !task.is_parent && (
-                          <div className="path-line mono">{task.filepath}</div>
+                          <div className="path-line mono selectable">{task.filepath}</div>
                         )}
                         {task.error_detail && (
                           <div className="notice err">
                             <IconAlert />
-                            <span>{task.error_detail}</span>
+                            <span className="selectable">{task.error_detail}</span>
                           </div>
                         )}
                         {!task.is_parent && (
@@ -2236,7 +2363,7 @@ export default function App() {
                                     const st = await invoke<AppSettings>("set_taskbar_pin", {
                                       taskId: nextId,
                                     });
-                                    applySettings(st);
+                                    setSettings(st);
                                   })
                                 }
                               >
@@ -2381,7 +2508,7 @@ export default function App() {
                         <span className="num">{formatBytes(item.file_size_bytes, s.unitUnknown)}</span>
                         <span className="mono num">{item.completed_at}</span>
                       </div>
-                      <div className="path-line mono">{item.filepath}</div>
+                      <div className="path-line mono selectable">{item.filepath}</div>
                       {item.sidecar_paths && item.sidecar_paths.length > 0 && (
                         <div className="meta-row">
                           <span className="badge">{s.sidecarsLabel}: {item.sidecar_paths.length}</span>
@@ -2472,1233 +2599,1143 @@ export default function App() {
         {/* ================= SETTINGS VIEW ================= */}
         {view === "settings" && (
           <>
-            <header className="view-header">
-              <div>
-                <h1 className="view-title">{s.settingsTitle}</h1>
-              </div>
-              <button type="button" id="btn-save-settings" className="btn btn-cta" onClick={() => void handleSaveSettings()}>
-                <IconCheck /><span>{s.btnSaveSettings}</span>
-              </button>
+            <header className="view-header settings-header">
+              <h1 className="view-title">{s.settingsTitle}</h1>
+              {settingsTab === "downloads" && (
+                <div className="actions-row">
+                  {downloadsDirty && <span className="unsaved-note" role="status">{s.unsavedChanges}</span>}
+                  <button type="button" id="btn-save-settings" className="btn btn-cta" onClick={() => void handleSaveDownloads()}>
+                    <IconCheck /><span>{s.btnSaveSettings}</span>
+                  </button>
+                </div>
+              )}
             </header>
 
-            {/* Group 1: Appearance & Motion */}
-            <section className="card stack">
-              <h2 className="card-title"><IconSun /><span>{s.groupAppearance}</span></h2>
-              <div className="stack-sm">
-                {resolvedDark && (
-                  <label className="checkbox-hit">
-                    <input
-                      id="chk-true-black"
-                      type="checkbox"
-                      checked={trueBlack}
-                      onChange={(e) => setTrueBlack(e.target.checked)}
+            <SettingsTabs
+              label={s.settingsTabsLabel}
+              rtl={isRtl(lang)}
+              value={settingsTab}
+              onChange={setSettingsTab}
+              tabs={[
+                { value: "general", label: s.settingsTabGeneral, icon: <IconSliders size={16} /> },
+                { value: "downloads", label: s.settingsTabDownloads, icon: <IconDownload size={16} /> },
+                { value: "system", label: s.settingsTabSystem, icon: <IconMonitor size={16} /> },
+                { value: "network", label: s.settingsTabNetwork, icon: <IconRefresh size={16} /> },
+              ]}
+            />
+
+            <div className="settings-panel" id="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${settingsTab}`}>
+              {/* ---------- Tab 1: General & Appearance ---------- */}
+              {settingsTab === "general" && (
+                <>
+                  <section className="card stack" id="settings-appearance">
+                    <h2 className="card-title"><IconSun /><span>{s.groupTheme}</span></h2>
+                    <Segmented<ThemeMode>
+                      idPrefix="set-theme"
+                      label={s.themeLabel}
+                      rtl={isRtl(lang)}
+                      value={themeMode}
+                      onChange={(mode) => void handleTheme(mode)}
+                      options={[
+                        { value: "system", label: s.themeSystem, icon: <IconMonitor /> },
+                        { value: "dark", label: s.themeDark, icon: <IconMoon /> },
+                        { value: "light", label: s.themeLight, icon: <IconSun /> },
+                      ]}
                     />
-                    <span>{s.trueBlackLabel}</span>
-                  </label>
-                )}
-                {!resolvedDark && (
-                  <label className="checkbox-hit">
-                    <input
-                      id="chk-pure-white"
-                      type="checkbox"
-                      checked={pureWhite}
-                      onChange={(e) => setPureWhite(e.target.checked)}
-                    />
-                    <span>{s.pureWhiteLabel}</span>
-                  </label>
-                )}
-                <label className="checkbox-hit">
-                  <input
-                    id="chk-reduced-motion"
-                    type="checkbox"
-                    checked={reducedMotion}
-                    onChange={(e) => setReducedMotion(e.target.checked)}
-                  />
-                  <span>{s.reducedMotionLabel}</span>
-                </label>
-              </div>
-            </section>
-
-            {/* Group 2: Downloads & Paths */}
-            <section className="card stack">
-              <h2 className="card-title"><IconDownload /><span>{s.groupDownloads}</span></h2>
-              <div className="form-grid">
-                <div className="field">
-                  <label htmlFor="set-quality">{s.defaultQualityLabel}</label>
-                  <select id="set-quality" value={selectedQuality} onChange={(e) => setSelectedQuality(e.target.value)}>
-                    <option value="best">{s.qualityBestLabel}</option>
-                    <option value="2160">2160p</option>
-                    <option value="1440">1440p</option>
-                    <option value="1080">1080p</option>
-                    <option value="720">720p</option>
-                    <option value="480">480p</option>
-                    <option value="360">360p</option>
-                    <option value="mp3">MP3</option>
-                  </select>
-                </div>
-                <div className="field">
-                  <label htmlFor="concurrent-input">{s.concurrentLabel}</label>
-                  <input id="concurrent-input" type="number" min={1} max={4} value={concurrentDraft} onChange={(e) => setConcurrentDraft(Number(e.target.value) || 1)} />
-                </div>
-                <div className="field">
-                  <label htmlFor="ratelimit-input">{s.rateLimitLabel}</label>
-                  <input id="ratelimit-input" type="number" min={0} value={rateLimitDraft} onChange={(e) => setRateLimitDraft(Math.max(0, Number(e.target.value) || 0))} />
-                </div>
-                <div className="field">
-                  <label htmlFor="power-action-select">{s.postQueueActionLabel}</label>
-                  <select id="power-action-select" value={postQueueAction} onChange={(e) => setPostQueueAction(e.target.value as PostQueueAction)}>
-                    <option value="none">{s.powerNone}</option>
-                    <option value="exit">{s.powerExit}</option>
-                    <option value="sleep">{s.powerSleep}</option>
-                    <option value="shutdown">{s.powerShutdown}</option>
-                  </select>
-                </div>
-              </div>
-              <div className="actions-row">
-                <label className="checkbox-hit">
-                  <input id="chk-auto-clean" type="checkbox" checked={autoCleanDraft} onChange={(e) => setAutoCleanDraft(e.target.checked)} />
-                  <span>{s.autoCleanLabel}</span>
-                </label>
-                <label className="checkbox-hit">
-                  <input id="allow-power-fail-chk" type="checkbox" checked={allowPowerFailDraft} onChange={(e) => setAllowPowerFailDraft(e.target.checked)} />
-                  <span>{s.allowPowerOnFailLabel}</span>
-                </label>
-                <label className="checkbox-hit">
-                  <input id="chk-smart-download" type="checkbox" checked={smartEnabledDraft} onChange={(e) => setSmartEnabledDraft(e.target.checked)} />
-                  <span>{s.smartDownloadLabel}</span>
-                </label>
-                <label className="checkbox-hit">
-                  <input id="chk-pref-subfolder" type="checkbox" checked={createSubfolderDraft} onChange={(e) => setCreateSubfolderDraft(e.target.checked)} />
-                  <span>{s.playlistSubfolderLabel}</span>
-                </label>
-                <label className="checkbox-hit">
-                  <input id="chk-pref-number" type="checkbox" checked={numberFilesDraft} onChange={(e) => setNumberFilesDraft(e.target.checked)} />
-                  <span>{s.playlistNumberFilesLabel}</span>
-                </label>
-              </div>
-              <div className="form-grid">
-                <div className="field">
-                  <label htmlFor="pref-audio-input">{s.prefAudioLangLabel}</label>
-                  <input id="pref-audio-input" type="text" className="mono" placeholder="ar" value={prefAudioLangDraft} onChange={(e) => setPrefAudioLangDraft(e.target.value)} />
-                </div>
-                <div className="field">
-                  <label htmlFor="pref-subs-input">{s.prefSubLangsLabel}</label>
-                  <input id="pref-subs-input" type="text" className="mono" placeholder="ar,en" value={prefSubLangsDraft} onChange={(e) => setPrefSubLangsDraft(e.target.value)} />
-                </div>
-              </div>
-            </section>
-
-            {/* Group 3: Network & Security */}
-            <section className="card stack">
-              <h2 className="card-title"><IconShield /><span>{s.groupNetwork}</span></h2>
-              <div className="form-grid">
-                <div className="field">
-                  <label htmlFor="proxy-input">
-                    {s.proxyLabel} ({settings?.proxy_configured ? s.proxyConfigured : s.proxyNotConfigured})
-                  </label>
-                  <div className="input-row">
-                    <input id="proxy-input" type="password" className="mono" value={proxyDraft} onChange={(e) => setProxyDraft(e.target.value)} placeholder={s.proxyPlaceholder} />
-                    {settings?.proxy_configured && (
-                      <button type="button" id="btn-clear-proxy" className="btn" onClick={() => void runAction(async () => {
-                        const st = await invoke<AppSettings>("update_settings", { patch: { proxy_url: "" } });
-                        applySettings(st);
-                        pushToast("info", s.settingsSaved);
-                      })}>
-                        {s.btnClearProxy}
-                      </button>
-                    )}
-                  </div>
-                </div>
-                <div className="field">
-                  <label htmlFor="timeout-input">{s.socketTimeoutLabel}</label>
-                  <input id="timeout-input" type="number" min={5} max={300} value={socketTimeoutDraft} onChange={(e) => setSocketTimeoutDraft(Number(e.target.value) || 30)} />
-                </div>
-                <div className="field">
-                  <label htmlFor="retries-input">{s.retriesLabel}</label>
-                  <input id="retries-input" type="number" min={0} max={20} value={retriesDraft} onChange={(e) => setRetriesDraft(Math.max(0, Number(e.target.value) || 0))} />
-                </div>
-              </div>
-              {settings?.proxy_warning && <div className="notice err"><IconAlert /><span>{settings.proxy_warning}</span></div>}
-            </section>
-
-            {/* Group 3B: Windows Integration & System Tray */}
-            <section className="card stack" id="settings-windows-tray">
-              <div className="settings-row-split">
-                <h2 className="card-title"><IconMonitor /><span>{s.groupWindowsTray}</span></h2>
-                <span
-                  id="runtime-mode-badge"
-                  className={`badge ${runtimeMode?.is_portable ? "paused" : "finished"}`}
-                >
-                  {runtimeMode?.is_portable ? s.portableModeBadge : s.installedModeBadge}
-                </span>
-              </div>
-
-              {runtimeMode?.is_portable && (
-                <div className="card-subtle stack-sm" id="portable-isolation-panel">
-                  <p className="settings-hint" style={{ margin: 0 }}>{s.portableModeNotice}</p>
-                  <div className="engine-grid">
-                    <div className="engine-tile">
-                      <span>{s.portableDataPathLabel}</span>
-                      <span className="mono" id="portable-data-path">{runtimeMode.data_dir}</span>
+                    <div className="option-list">
+                      {resolvedDark ? (
+                        <OptionRow
+                          id="chk-true-black"
+                          label={s.trueBlackLabel}
+                          hint={s.trueBlackHint}
+                          checked={trueBlack}
+                          onChange={(next) => savePatch({ dark_true_black: next })}
+                        />
+                      ) : (
+                        <OptionRow
+                          id="chk-pure-white"
+                          label={s.pureWhiteLabel}
+                          hint={s.pureWhiteHint}
+                          checked={pureWhite}
+                          onChange={(next) => savePatch({ light_pure_white: next })}
+                        />
+                      )}
+                      <OptionRow
+                        id="chk-reduced-motion"
+                        label={s.reducedMotionLabel}
+                        hint={s.reducedMotionHint}
+                        checked={reducedMotion}
+                        onChange={(next) => savePatch({ reduced_motion: next })}
+                      />
                     </div>
-                    {runtimeMode.webview2_dir && (
-                      <div className="engine-tile">
-                        <span>{s.portableWebview2PathLabel}</span>
-                        <span className="mono" id="portable-webview2-path">{runtimeMode.webview2_dir}</span>
+                  </section>
+
+                  <section className="card stack" id="settings-language">
+                    <h2 className="card-title"><IconGlobe /><span>{s.langLabel}</span></h2>
+                    <Segmented<Language>
+                      idPrefix="set-lang"
+                      label={s.langLabel}
+                      rtl={isRtl(lang)}
+                      value={lang}
+                      onChange={(next) => void handleLanguage(next)}
+                      options={[
+                        { value: "ar", label: s.langArabic },
+                        { value: "en", label: s.langEnglish },
+                      ]}
+                    />
+                  </section>
+                </>
+              )}
+
+              {/* ---------- Tab 2: Downloads & Defaults (saved by the button in the header) ---------- */}
+              {settingsTab === "downloads" && (
+                <>
+                  <section className="card stack" id="settings-quality">
+                    <h2 className="card-title"><IconDownload /><span>{s.groupQuality}</span></h2>
+                    <div className="form-grid">
+                      <div className="field">
+                        <label htmlFor="set-quality">{s.defaultQualityLabel}</label>
+                        <select id="set-quality" value={defaultQualityDraft} onChange={(e) => setDefaultQualityDraft(e.target.value)}>
+                          <option value="best">{s.qualityBestLabel}</option>
+                          <option value="2160">2160p</option>
+                          <option value="1440">1440p</option>
+                          <option value="1080">1080p</option>
+                          <option value="720">720p</option>
+                          <option value="480">480p</option>
+                          <option value="360">360p</option>
+                          <option value="mp3">MP3</option>
+                        </select>
+                      </div>
+                      <div className="field">
+                        <label htmlFor="concurrent-input">{s.concurrentLabel}</label>
+                        <input id="concurrent-input" className="num" type="number" min={1} max={4} value={concurrentDraft} onChange={(e) => setConcurrentDraft(Number(e.target.value) || 1)} />
+                      </div>
+                      <div className="field">
+                        <label htmlFor="ratelimit-input">{s.rateLimitLabel}</label>
+                        <input id="ratelimit-input" className="num" type="number" min={0} value={rateLimitDraft} onChange={(e) => setRateLimitDraft(Math.max(0, Number(e.target.value) || 0))} />
+                      </div>
+                    </div>
+                  </section>
+
+                  <section className="card stack" id="settings-languages">
+                    <h2 className="card-title"><IconSubtitles /><span>{s.groupLanguages}</span></h2>
+                    <div className="field" style={{ maxWidth: 360 }}>
+                      <label htmlFor="pref-audio-select">{s.prefAudioLangLabel}</label>
+                      <AudioLangSelect s={s} inArabic={lang === "ar"} value={prefAudioLangDraft} onChange={setPrefAudioLangDraft} />
+                    </div>
+                    <div className="field">
+                      <span className="field-label">{s.prefSubLangsLabel}</span>
+                      <SubtitleLangChips id="pref-subs-chips" label={s.prefSubLangsLabel} value={prefSubLangsDraft} onChange={setPrefSubLangsDraft} />
+                    </div>
+                    <OptionRow
+                      kind="checkbox"
+                      id="chk-smart-download"
+                      label={s.smartDownloadLabel}
+                      hint={s.smartDownloadHint}
+                      checked={smartEnabledDraft}
+                      onChange={setSmartEnabledDraft}
+                    />
+                  </section>
+
+                  <section className="card stack" id="settings-files">
+                    <h2 className="card-title"><IconFolder /><span>{s.groupFiles}</span></h2>
+                    <div className="option-list">
+                      <OptionRow
+                        kind="checkbox"
+                        id="chk-pref-subfolder"
+                        label={s.playlistSubfolderLabel}
+                        hint={s.playlistSubfolderHint}
+                        checked={createSubfolderDraft}
+                        onChange={setCreateSubfolderDraft}
+                      />
+                      <OptionRow
+                        kind="checkbox"
+                        id="chk-pref-number"
+                        label={s.playlistNumberFilesLabel}
+                        hint={s.playlistNumberFilesHint}
+                        checked={numberFilesDraft}
+                        onChange={setNumberFilesDraft}
+                      />
+                      <OptionRow
+                        kind="checkbox"
+                        id="chk-auto-clean"
+                        label={s.autoCleanLabel}
+                        hint={s.autoCleanHint}
+                        checked={autoCleanDraft}
+                        onChange={setAutoCleanDraft}
+                      />
+                      <OptionRow
+                        kind="checkbox"
+                        id="allow-power-fail-chk"
+                        label={s.allowPowerOnFailLabel}
+                        hint={s.allowPowerOnFailHint}
+                        checked={allowPowerFailDraft}
+                        onChange={setAllowPowerFailDraft}
+                      />
+                    </div>
+                    <div className="field" style={{ maxWidth: 360 }}>
+                      <label htmlFor="power-action-select">{s.postQueueActionLabel}</label>
+                      <select id="power-action-select" value={postQueueAction} onChange={(e) => setPostQueueAction(e.target.value as PostQueueAction)}>
+                        <option value="none">{s.powerNone}</option>
+                        <option value="exit">{s.powerExit}</option>
+                        <option value="sleep">{s.powerSleep}</option>
+                        <option value="shutdown">{s.powerShutdown}</option>
+                      </select>
+                    </div>
+                  </section>
+                </>
+              )}
+
+              {/* ---------- Tab 3: System & Browser (every switch applies right away) ---------- */}
+              {settingsTab === "system" && (
+                <>
+                  <section className="card stack" id="settings-windows-tray">
+                    <div className="settings-row-split">
+                      <h2 className="card-title"><IconMonitor /><span>{s.groupWindowsTray}</span></h2>
+                      <span id="runtime-mode-badge" className="badge">
+                        {runtimeMode?.is_portable ? s.portableModeBadge : s.installedModeBadge}
+                      </span>
+                    </div>
+
+                    {runtimeMode?.is_portable && (
+                      <div className="stack-sm" id="portable-isolation-panel">
+                        <p className="settings-hint">{s.portableModeNotice}</p>
+                        <div className="engine-grid">
+                          <div className="engine-tile">
+                            <span>{s.portableDataPathLabel}</span>
+                            <span className="mono selectable" id="portable-data-path">{runtimeMode.data_dir}</span>
+                          </div>
+                          {runtimeMode.webview2_dir && (
+                            <div className="engine-tile">
+                              <span>{s.portableWebview2PathLabel}</span>
+                              <span className="mono selectable" id="portable-webview2-path">{runtimeMode.webview2_dir}</span>
+                            </div>
+                          )}
+                        </div>
                       </div>
                     )}
-                  </div>
-                </div>
-              )}
 
-              <div className="stack-sm">
-                <label className="checkbox-hit">
-                  <input
-                    id="chk-minimize-to-tray"
-                    type="checkbox"
-                    checked={minimizeToTrayDraft}
-                    onChange={(e) => setMinimizeToTrayDraft(e.target.checked)}
-                  />
-                  <span>{s.minimizeToTrayLabel}</span>
-                </label>
-                <p className="settings-hint">{s.minimizeToTrayHint}</p>
-              </div>
-
-              <div className="card-subtle stack-sm">
-                <div className="settings-row-split">
-                  <label className="rf-switch-wrap">
-                    <input
-                      id="chk-start-with-windows"
-                      type="checkbox"
-                      className="rf-switch-input"
-                      checked={Boolean(winIntegration?.start_with_windows)}
-                      onChange={(e) => {
-                        const next = e.target.checked;
-                        void runAction(async () => {
-                          const res = await invoke<WindowsIntegrationStatus>("set_start_with_windows", { enabled: next });
-                          setWinIntegration(res);
-                          pushToast("ok", s.settingsSaved);
-                        });
-                      }}
-                    />
-                    <span className="rf-switch-track" aria-hidden="true">
-                      <span className="rf-switch-thumb" />
-                    </span>
-                    <span>{s.startWithWindowsLabel}</span>
-                  </label>
-                  <span
-                    id="startup-reg-badge"
-                    className={`badge ${winIntegration?.startup_registry_present ? "finished" : ""}`}
-                  >
-                    {winIntegration?.startup_registry_present ? s.startupRegisteredBadge : s.startupNotRegisteredBadge}
-                  </span>
-                </div>
-                <p className="settings-hint">{s.startWithWindowsHint}</p>
-              </div>
-
-              <div className="card-subtle stack-sm">
-                <div className="settings-row-split">
-                  <div className="stack-sm">
-                    <strong style={{ fontSize: 13 }}>
-                      {s.protocolsLabel} (<bdi dir="ltr" className="mono">reelfinch://</bdi> / <bdi dir="ltr" className="mono">byload://</bdi>)
-                    </strong>
-                    <span
-                      id="protocols-status-badge"
-                      className={`badge ${winIntegration?.reelfinch_protocol_registered && winIntegration?.byload_protocol_registered ? "finished" : ""}`}
-                    >
-                      {winIntegration?.reelfinch_protocol_registered && winIntegration?.byload_protocol_registered
-                        ? s.protocolsRegisteredBadge
-                        : s.protocolsNotRegisteredBadge}
-                    </span>
-                  </div>
-                  <div className="actions-row">
-                    <button
-                      type="button"
-                      id="btn-register-protocols"
-                      className="btn"
-                      onClick={() => void runAction(async () => {
-                        const res = await invoke<WindowsIntegrationStatus>("register_protocols");
-                        setWinIntegration(res);
-                        pushToast("ok", s.protocolsRegisteredBadge);
-                      })}
-                    >
-                      <IconPlug size={15} />
-                      <span>{s.btnRegisterProtocols}</span>
-                    </button>
-                    <button
-                      type="button"
-                      id="btn-unregister-protocols"
-                      className="btn"
-                      onClick={() => void runAction(async () => {
-                        const res = await invoke<WindowsIntegrationStatus>("unregister_protocols");
-                        setWinIntegration(res);
-                        pushToast("info", s.protocolsNotRegisteredBadge);
-                      })}
-                    >
-                      <span>{s.btnUnregisterProtocols}</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <div className="settings-row-split">
-                <p className="settings-hint">{s.fullExitHint}</p>
-                <button
-                  type="button"
-                  id="btn-full-exit"
-                  className="btn btn-danger"
-                  onClick={() => void runAction(() => invoke("full_exit_app"))}
-                >
-                  <IconPower size={15} />
-                  <span>{s.btnFullExit}</span>
-                </button>
-              </div>
-
-              <div className="divider" />
-              <h3 className="card-title" style={{ fontSize: 14, margin: 0 }}>{s.rf09WinSectionTitle}</h3>
-
-              <label className="check-row" htmlFor="chk-rf09-clipboard">
-                <input
-                  id="chk-rf09-clipboard"
-                  type="checkbox"
-                  checked={Boolean(settings?.clipboard_watch_enabled)}
-                  onChange={(e) =>
-                    void runAction(async () => {
-                      const st = await invoke<AppSettings>("set_clipboard_watch_enabled", {
-                        enabled: e.target.checked,
-                      });
-                      applySettings(st);
-                    })
-                  }
-                />
-                <span>{s.rf09ClipboardToggle}</span>
-              </label>
-              <p className="settings-hint" style={{ margin: 0 }}>{s.rf09ClipboardHint}</p>
-
-              <label className="check-row" htmlFor="chk-rf09-clip-quiet">
-                <input
-                  id="chk-rf09-clip-quiet"
-                  type="checkbox"
-                  checked={Boolean(settings?.clipboard_quiet_mode)}
-                  onChange={(e) =>
-                    void runAction(async () => {
-                      const st = await invoke<AppSettings>("set_clipboard_quiet_mode", {
-                        quiet: e.target.checked,
-                      });
-                      applySettings(st);
-                    })
-                  }
-                />
-                <span>{s.rf09ClipboardQuiet}</span>
-              </label>
-
-              <label className="check-row" htmlFor="chk-rf09-taskbar-overlay">
-                <input
-                  id="chk-rf09-taskbar-overlay"
-                  type="checkbox"
-                  checked={settings?.taskbar_numeric_overlay_enabled !== false}
-                  onChange={(e) =>
-                    void runAction(async () => {
-                      const st = await invoke<AppSettings>("set_taskbar_overlay_enabled", {
-                        enabled: e.target.checked,
-                      });
-                      applySettings(st);
-                    })
-                  }
-                />
-                <span>{s.rf09TaskbarOverlayToggle}</span>
-              </label>
-              <p className="settings-hint" style={{ margin: 0 }}>{s.rf09TaskbarOverlayHint}</p>
-
-              <label className="check-row" htmlFor="chk-rf09-notif-privacy">
-                <input
-                  id="chk-rf09-notif-privacy"
-                  type="checkbox"
-                  checked={Boolean(settings?.notification_privacy_mode)}
-                  onChange={(e) =>
-                    void runAction(async () => {
-                      const st = await invoke<AppSettings>("set_notification_privacy_mode", {
-                        privacyMode: e.target.checked,
-                      });
-                      applySettings(st);
-                    })
-                  }
-                />
-                <span>{s.rf09NotifPrivacyToggle}</span>
-              </label>
-              <p className="settings-hint" style={{ margin: 0 }}>{s.rf09NotifPrivacyHint}</p>
-
-              <div className="settings-row-split" style={{ alignItems: "flex-end", gap: 10 }}>
-                <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 6 }}>
-                  <label className="check-row" htmlFor="chk-rf09-hotkey">
-                    <input
-                      id="chk-rf09-hotkey"
-                      type="checkbox"
-                      checked={Boolean(hotkeyStatus.registered)}
-                      onChange={(e) => {
-                        const want = e.target.checked;
-                        setHotkeyError(null);
-                        void invoke<HotkeyStatus>("set_global_hotkey", {
-                          enabled: want,
-                          chord: hotkeyChordDraft,
-                        })
-                          .then((hs) => {
-                            setHotkeyStatus(hs);
-                            if (want) pushToast("ok", `${s.rf09HotkeyRegistered}: ${hs.chord}`);
-                          })
-                          .catch((err: unknown) => {
-                            const code =
-                              typeof err === "object" && err && "code" in err
-                                ? String((err as { code: string }).code)
-                                : "";
-                            const msg =
-                              typeof err === "object" && err && "message" in err
-                                ? String((err as { message: string }).message)
-                                : String(err);
-                            setHotkeyErrorCode(code || (msg.toLowerCase().includes("already in use") ? "hotkey_conflict" : null));
-                            setHotkeyError(msg);
-                            setHotkeyStatus((prev) => ({ ...prev, enabled: false, registered: false, conflict_error: msg }));
-                          });
-                      }}
-                    />
-                    <span>{s.rf09HotkeyToggle}</span>
-                  </label>
-                  <input
-                    id="input-rf09-hotkey-chord"
-                    type="text"
-                    className="mono"
-                    aria-label={s.rf09HotkeyChordLabel}
-                    value={hotkeyChordDraft}
-                    onChange={(e) => setHotkeyChordDraft(e.target.value)}
-                    placeholder="Ctrl+Shift+Y"
-                    style={{ maxWidth: 220 }}
-                  />
-                </div>
-                <button
-                  type="button"
-                  id="btn-rf09-apply-hotkey"
-                  className="btn"
-                  onClick={() => {
-                    setHotkeyError(null);
-                    setHotkeyErrorCode(null);
-                    void invoke<HotkeyStatus>("set_global_hotkey", {
-                      enabled: true,
-                      chord: hotkeyChordDraft,
-                    })
-                      .then((hs) => {
-                        setHotkeyStatus(hs);
-                        pushToast("ok", `${s.rf09HotkeyRegistered}: ${hs.chord}`);
-                      })
-                      .catch((err: unknown) => {
-                        const code =
-                          typeof err === "object" && err && "code" in err
-                            ? String((err as { code: string }).code)
-                            : "";
-                        const msg =
-                          typeof err === "object" && err && "message" in err
-                            ? String((err as { message: string }).message)
-                            : String(err);
-                        setHotkeyErrorCode(code || (msg.toLowerCase().includes("already in use") ? "hotkey_conflict" : null));
-                        setHotkeyError(msg);
-                        setHotkeyStatus((prev) => ({ ...prev, enabled: false, registered: false, conflict_error: msg }));
-                      });
-                  }}
-                >
-                  <span>{s.rf09HotkeyApply}</span>
-                </button>
-              </div>
-              {(hotkeyError || hotkeyStatus.conflict_error) && (
-                <div className="notice err" id="rf09-hotkey-error" role="alert" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                    <IconAlert />
-                    <span>
-                      {hotkeyErrorCode === "hotkey_conflict" || (hotkeyError || hotkeyStatus.conflict_error || "").toLowerCase().includes("already in use")
-                        ? s.rf10HotkeyConflict.replace("{chord}", hotkeyChordDraft || hotkeyStatus.chord)
-                        : (hotkeyError || hotkeyStatus.conflict_error)}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    id="btn-rf10-change-hotkey"
-                    className="btn"
-                    onClick={() => {
-                      const inp = document.getElementById("input-rf09-hotkey-chord");
-                      inp?.focus();
-                      if (inp instanceof HTMLInputElement) inp.select();
-                    }}
-                  >
-                    <span>{s.rf10HotkeyChangeBtn}</span>
-                  </button>
-                </div>
-              )}
-
-              <label className="check-row" htmlFor="chk-rf09-jumplist">
-                <input
-                  id="chk-rf09-jumplist"
-                  type="checkbox"
-                  checked={Boolean(settings?.jump_list_enabled)}
-                  onChange={(e) =>
-                    void runAction(async () => {
-                      const st = await invoke<AppSettings>("set_jump_list_enabled", {
-                        enabled: e.target.checked,
-                      });
-                      applySettings(st);
-                    })
-                  }
-                />
-                <span>{s.rf09JumpListToggle}</span>
-              </label>
-              <p className="settings-hint" style={{ margin: 0 }}>{s.rf09JumpListHint}</p>
-            </section>
-
-            {/* Group 3C: Browser Extension Local Bridge */}
-            <section className="card stack" id="settings-browser-bridge">
-              <div className="card-header" style={{ marginBlockEnd: 0 }}>
-                <h2 className="card-title"><IconPlug /><span>{s.groupBridge}</span></h2>
-                <span
-                  id="bridge-status-badge"
-                  className={`badge ${bridgeStatus?.running ? "finished" : "error"}`}
-                >
-                  {bridgeStatus?.running ? s.bridgeRunningBadge : s.bridgeStoppedBadge}
-                </span>
-              </div>
-
-              <div className="engine-grid">
-                <div className="engine-tile">
-                  <span>{s.bridgeEndpointLabel}</span>
-                  <span className="mono num" id="bridge-endpoint-val">
-                    {bridgeStatus?.running ? `http://${bridgeStatus.host}:${bridgeStatus.port}` : s.unitUnknown}
-                  </span>
-                </div>
-                <div className="engine-tile">
-                  <span>{s.bridgeTokenLabel}</span>
-                  <span className="mono" id="bridge-token-preview">{bridgeStatus?.token_preview || s.unitUnknown}</span>
-                </div>
-                <div className="engine-tile">
-                  <span>{s.bridgeRequestsLabel}</span>
-                  <span className="mono num">
-                    {bridgeStatus ? `${bridgeStatus.requests_accepted} / ${bridgeStatus.requests_rejected}` : "0 / 0"}
-                  </span>
-                </div>
-              </div>
-
-              <div className="settings-row-split">
-                <p className="settings-hint">{s.bridgeExtensionNote}</p>
-                <button
-                  type="button"
-                  id="btn-copy-bridge-token"
-                  className="btn"
-                  disabled={!bridgeStatus?.running}
-                  onClick={() => void runAction(async () => {
-                    const tok = await invoke<string>("get_bridge_token");
-                    if (navigator.clipboard && navigator.clipboard.writeText) {
-                      await navigator.clipboard.writeText(tok);
-                    }
-                    setTokenCopied(true);
-                    window.setTimeout(() => setTokenCopied(false), 2000);
-                  })}
-                >
-                  {tokenCopied ? <IconCheck /> : <IconCopy />}
-                  <span>{tokenCopied ? s.bridgeTokenCopied : s.bridgeCopyTokenBtn}</span>
-                </button>
-              </div>
-
-              <div className="divider" />
-              <div className="settings-row-split">
-                <div>
-                  <h3 className="card-title" style={{ fontSize: 14, margin: 0 }}>{s.rf09PairingTitle}</h3>
-                  <p className="settings-hint" style={{ margin: 0 }}>{s.rf09PairingHint}</p>
-                </div>
-                {pairedClients.length > 0 && (
-                  <button
-                    type="button"
-                    id="btn-revoke-all-clients"
-                    className="btn btn-danger"
-                    onClick={() =>
-                      void runAction(async () => {
-                        await invoke("revoke_all_paired_clients");
-                        await refreshPairingState();
-                      })
-                    }
-                  >
-                    <span>{s.rf09RevokeAll}</span>
-                  </button>
-                )}
-              </div>
-
-              {pendingPairings.map((ch) => (
-                <div className="notice warn" id={`rf09-pair-pending-${ch.challenge_id}`} key={ch.challenge_id} style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                    <IconPlug />
-                    <span>
-                      <strong>{ch.browser_label}</strong> ·{" "}
-                      <span className="mono num" style={{ fontSize: 18, letterSpacing: "0.14em" }}>{ch.code}</span>
-                    </span>
-                  </div>
-                  <div className="actions-row">
-                    <button
-                      type="button"
-                      className="btn btn-cta"
-                      data-challenge-id={ch.challenge_id}
-                      onClick={() =>
-                        void runAction(async () => {
-                          await invoke("approve_pairing_challenge", { challengeId: ch.challenge_id });
-                          await refreshPairingState();
-                        })
-                      }
-                    >
-                      <IconCheck /><span>{s.rf09ApprovePair}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="btn"
-                      onClick={() =>
-                        void runAction(async () => {
-                          await invoke("deny_pairing_challenge", { challengeId: ch.challenge_id });
-                          await refreshPairingState();
-                        })
-                      }
-                    >
-                      <span>{s.rf09DenyPair}</span>
-                    </button>
-                  </div>
-                </div>
-              ))}
-
-              {pairedClients.length === 0 ? (
-                <p className="settings-hint" id="rf09-no-paired-clients" style={{ margin: 0 }}>{s.rf09NoPairedClients}</p>
-              ) : (
-                <div className="stack" id="rf09-paired-clients-list" style={{ gap: 8 }}>
-                  {pairedClients.map((c) => (
-                    <div className="settings-row-split" key={c.client_id} style={{ padding: "8px 12px", borderRadius: 10, border: "1px solid var(--border)" }}>
-                      <span>
-                        <strong>{c.browser_label}</strong>{" "}
-                        <span className="mono" style={{ fontSize: 11, opacity: 0.7 }}>{c.client_id}</span>
-                      </span>
-                      <button
-                        type="button"
-                        className="btn btn-danger"
-                        onClick={() =>
+                    <div className="option-list">
+                      <OptionRow
+                        id="chk-minimize-to-tray"
+                        label={s.minimizeToTrayLabel}
+                        hint={s.minimizeToTrayHint}
+                        checked={Boolean(settings?.minimize_to_tray)}
+                        onChange={(next) => savePatch({ minimize_to_tray: next })}
+                      />
+                      <OptionRow
+                        id="chk-start-with-windows"
+                        label={s.startWithWindowsLabel}
+                        hint={s.startWithWindowsHint}
+                        checked={Boolean(winIntegration?.start_with_windows)}
+                        trailing={
+                          <span id="startup-reg-badge" className={`badge ${winIntegration?.startup_registry_present ? "finished" : ""}`}>
+                            {winIntegration?.startup_registry_present ? s.startupRegisteredBadge : s.startupNotRegisteredBadge}
+                          </span>
+                        }
+                        onChange={(next) =>
                           void runAction(async () => {
-                            await invoke("revoke_paired_client", { clientId: c.client_id });
-                            await refreshPairingState();
+                            setWinIntegration(await invoke<WindowsIntegrationStatus>("set_start_with_windows", { enabled: next }));
                           })
                         }
-                      >
-                        <span>{s.rf09RevokeClient}</span>
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
-
-            {/* Group 3D: Safe Deferred yt-dlp Engine Updater */}
-            <section className="card stack" id="engine-updater-card">
-              <div className="settings-row-split">
-                <h2 className="card-title">
-                  <IconRefresh />
-                  <span>{s.engineUpdaterTitle}</span>
-                </h2>
-                <span
-                  id="engine-update-status-badge"
-                  className={`badge ${
-                    engineUpdate?.status === "applied" || engineUpdate?.status === "up_to_date"
-                      ? "finished"
-                      : engineUpdate?.status === "pending_apply" || engineUpdate?.status === "rolled_back" || engineUpdate?.status === "available"
-                      ? "paused"
-                      : engineUpdate?.status === "error"
-                      ? "error"
-                      : ""
-                  }`}
-                >
-                  {engineUpdate?.status === "up_to_date"
-                    ? s.engineStatusUpToDate
-                    : engineUpdate?.status === "available"
-                    ? s.engineStatusAvailable
-                    : engineUpdate?.status === "pending_apply"
-                    ? s.engineStatusPendingApply
-                    : engineUpdate?.status === "applied"
-                    ? s.engineStatusApplied
-                    : engineUpdate?.status === "rolled_back"
-                    ? s.engineStatusRolledBack
-                    : engineUpdate?.status === "error"
-                    ? s.engineStatusError
-                    : s.engineStatusIdle}
-                </span>
-              </div>
-              <div className="meta-row">
-                <span className="mono num">
-                  yt-dlp: {engineUpdate?.current_version ?? engine?.yt_dlp.version ?? s.unitUnknown}
-                </span>
-                {engineUpdate?.last_message && (
-                  <span id="engine-update-message">{engineUpdate.last_message}</span>
-                )}
-              </div>
-              <div className="actions-row">
-                <button
-                  type="button"
-                  id="btn-check-engine-update"
-                  className="btn"
-                  disabled={engineUpdateBusy}
-                  onClick={() => void runAction(async () => {
-                    setEngineUpdateBusy(true);
-                    try {
-                      const res = await invoke<EngineUpdateState>("check_ytdlp_update");
-                      setEngineUpdate(res);
-                    } finally {
-                      setEngineUpdateBusy(false);
-                    }
-                  })}
-                >
-                  <IconRefresh />
-                  <span>{s.engineCheckUpdateBtn}</span>
-                </button>
-                <button
-                  type="button"
-                  id="btn-apply-engine-update"
-                  className="btn"
-                  disabled={engineUpdateBusy || !engineUpdate?.download_url}
-                  onClick={() => void runAction(async () => {
-                    setEngineUpdateBusy(true);
-                    try {
-                      const res = await invoke<EngineUpdateState>("apply_ytdlp_update");
-                      setEngineUpdate(res);
-                      const eng = await invoke<EngineStatus>("get_engine_status");
-                      setEngine(eng);
-                    } finally {
-                      setEngineUpdateBusy(false);
-                    }
-                  })}
-                >
-                  <IconDownload size={15} />
-                  <span>{s.engineApplyUpdateBtn}</span>
-                </button>
-              </div>
-            </section>
-
-            {/* Group 3E: Signed App Updates & Package Channel */}
-            <section className="card stack" id="app-updater-card">
-              <div className="settings-row-split">
-                <h2 className="card-title">
-                  <IconShield />
-                  <span>{s.appUpdaterTitle}</span>
-                </h2>
-                <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-                  {appUpdate?.metered_connection && (
-                    <span className="badge paused" id="app-update-metered-badge">
-                      {s.appUpdaterMeteredBadge}
-                    </span>
-                  )}
-                  <span
-                    id="app-update-status-badge"
-                    className={`badge ${
-                      appUpdate?.status === "up_to_date" || appUpdate?.status === "verified_staged"
-                        ? "finished"
-                        : appUpdate?.status === "available" ||
-                          appUpdate?.status === "unconfigured" ||
-                          appUpdate?.status === "deferred" ||
-                          appUpdate?.status === "downloading" ||
-                          appUpdate?.status === "applying"
-                        ? "paused"
-                        : appUpdate?.status === "error"
-                        ? "error"
-                        : ""
-                    }`}
-                  >
-                    {appUpdate?.status === "unconfigured"
-                      ? s.appUpdaterStatusUnconfigured
-                      : appUpdate?.status === "available"
-                      ? s.appUpdaterStatusAvailable
-                      : appUpdate?.status === "up_to_date"
-                      ? s.appUpdaterStatusUpToDate
-                      : appUpdate?.status === "verified_staged"
-                      ? s.appUpdaterStatusStaged
-                      : appUpdate?.status === "downloading"
-                      ? s.appUpdaterStatusDownloading
-                      : appUpdate?.status === "deferred"
-                      ? s.appUpdaterStatusDeferred
-                      : appUpdate?.status === "applying"
-                      ? s.appUpdaterStatusApplying
-                      : appUpdate?.status === "error"
-                      ? s.appUpdaterStatusError
-                      : s.appUpdaterStatusIdle}
-                  </span>
-                </div>
-              </div>
-
-              {appUpdate?.just_updated_to && (
-                <div className="notice ok" id="app-update-post-restart-ok" role="status">
-                  <IconCheck />
-                  <span>
-                    {s.appUpdaterUpdatedBanner} <strong className="mono num">v{appUpdate.just_updated_to}</strong>
-                  </span>
-                </div>
-              )}
-
-              <div className="engine-grid">
-                <div className="engine-tile">
-                  <span>{s.appUpdaterPackageLabel}</span>
-                  <span className="mono" id="app-update-pkg-kind">
-                    {runtimeMode?.is_portable ? s.portableModeBadge : s.installedModeBadge}
-                  </span>
-                </div>
-                <div className="engine-tile">
-                  <span>{s.appUpdaterVersionLabel}</span>
-                  <span className="mono num" id="app-update-version">
-                    v{appUpdate?.current_version ?? runtimeMode?.app_version ?? "1.0.0"}
-                  </span>
-                </div>
-                {appUpdate?.latest_version && (
-                  <div className="engine-tile">
-                    <span>{s.appUpdaterNewVersionLabel}</span>
-                    <span className="mono num" id="app-update-latest-version">
-                      v{appUpdate.latest_version}
-                    </span>
-                  </div>
-                )}
-                {appUpdate?.artifact_size_bytes && (
-                  <div className="engine-tile">
-                    <span>{s.appUpdaterSizeLabel}</span>
-                    <span className="mono num" id="app-update-artifact-size">
-                      {formatBytes(appUpdate.artifact_size_bytes, "--")}
-                    </span>
-                  </div>
-                )}
-              </div>
-
-              <div className="stack-sm">
-                <label className="check-row" htmlFor="chk-auto-app-update">
-                  <input
-                    id="chk-auto-app-update"
-                    type="checkbox"
-                    checked={autoCheckUpdatesDraft}
-                    onChange={(e) => {
-                      const val = e.target.checked;
-                      setAutoCheckUpdatesDraft(val);
-                      void invoke<AppSettings>("update_settings", {
-                        patch: { auto_check_app_updates: val },
-                      })
-                        .then((st) => applySettings(st))
-                        .catch((err) => pushToast("err", extractError(err)));
-                    }}
-                  />
-                  <span>{s.appUpdaterAutoCheckLabel}</span>
-                </label>
-                <label className="check-row" htmlFor="chk-skip-metered-update">
-                  <input
-                    id="chk-skip-metered-update"
-                    type="checkbox"
-                    checked={skipMeteredUpdatesDraft}
-                    onChange={(e) => {
-                      const val = e.target.checked;
-                      setSkipMeteredUpdatesDraft(val);
-                      void invoke<AppSettings>("update_settings", {
-                        patch: { skip_update_download_on_metered: val },
-                      })
-                        .then((st) => applySettings(st))
-                        .catch((err) => pushToast("err", extractError(err)));
-                    }}
-                  />
-                  <span>{s.appUpdaterSkipMeteredLabel}</span>
-                </label>
-              </div>
-
-              {(appUpdate?.notes_ar || appUpdate?.notes_en || appUpdate?.notes) && (
-                <div className="card-subtle stack-sm" id="app-update-notes">
-                  <strong style={{ fontSize: 13 }}>{s.appUpdaterNotesLabel}</strong>
-                  <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>
-                    <bdi dir="auto">
-                      {lang === "ar"
-                        ? (appUpdate.notes_ar || appUpdate.notes || appUpdate.notes_en)
-                        : (appUpdate.notes_en || appUpdate.notes || appUpdate.notes_ar)}
-                    </bdi>
-                  </p>
-                </div>
-              )}
-
-              {appUpdate?.status === "downloading" && appUpdate.progress && (
-                <div className="stack-sm" id="app-update-progress-wrap">
-                  <div className="progress-track">
-                    <div
-                      className="progress-fill"
-                      style={{ width: `${Math.min(100, Math.max(0, appUpdate.progress.percent))}%` }}
-                    />
-                  </div>
-                  <div className="settings-row-split" style={{ fontSize: 12, color: "var(--text-secondary)" }}>
-                    <span className="mono num">
-                      {formatBytes(appUpdate.progress.bytes_downloaded, "0 B")} /{" "}
-                      {formatBytes(appUpdate.progress.total_bytes ?? appUpdate.artifact_size_bytes ?? null, "--")}
-                    </span>
-                    <strong className="mono num">{Math.round(appUpdate.progress.percent)}%</strong>
-                  </div>
-                </div>
-              )}
-
-              {appUpdate?.status === "verified_staged" && (sum.active > 0 || appUpdate.active_work_deferred) && (
-                <div className="notice warn" id="app-update-active-deferral" role="status">
-                  <IconAlert />
-                  <span>{s.appUpdaterActiveDeferral}</span>
-                </div>
-              )}
-
-              <p className="settings-hint">{s.appUpdaterMinisignHint}</p>
-              <p className="settings-hint" id="app-update-authenticode-note">{s.appUpdaterAuthenticodeNote}</p>
-
-              {appUpdate?.last_message && !appUpdate.just_updated_to && (
-                <div
-                  id="app-update-message"
-                  className={`notice ${appUpdate.status === "error" ? "err" : "info"}`}
-                >
-                  {appUpdate.status === "error" ? <IconAlert /> : <IconInfo />}
-                  <span><bdi dir="auto">{appUpdate.last_message}</bdi></span>
-                </div>
-              )}
-
-              <div className="actions-row" style={{ flexWrap: "wrap" }}>
-                <button
-                  type="button"
-                  id="btn-check-app-update"
-                  className="btn"
-                  disabled={appUpdateBusy || appUpdate?.status === "downloading" || appUpdate?.status === "applying"}
-                  onClick={() => {
-                    setAppUpdateBusy(true);
-                    void invoke<AppUpdateStatus>("check_app_update")
-                      .then((res) => setAppUpdate(res))
-                      .catch((err) => {
-                        const msg = extractError(err);
-                        setAppUpdate((prev) => ({
-                          current_version: prev?.current_version ?? runtimeMode?.app_version ?? "1.0.0",
-                          package_kind: prev?.package_kind ?? (runtimeMode?.is_portable ? "portable" : "installer"),
-                          status: "error",
-                          latest_version: prev?.latest_version ?? null,
-                          update_available: prev?.update_available ?? false,
-                          staged_path: prev?.staged_path ?? null,
-                          manifest_url: prev?.manifest_url ?? null,
-                          last_message: msg,
-                          error_code: "rejected",
-                        }));
-                      })
-                      .finally(() => setAppUpdateBusy(false));
-                  }}
-                >
-                  <IconRefresh />
-                  <span>{s.appUpdaterCheckBtn}</span>
-                </button>
-
-                {appUpdate?.update_available &&
-                  (appUpdate.status === "available" || appUpdate.status === "deferred") && (
-                    <>
-                      <button
-                        type="button"
-                        id="btn-download-app-update"
-                        className="btn btn-cta"
-                        disabled={appUpdateBusy}
-                        onClick={() => {
-                          setAppUpdateBusy(true);
-                          void invoke<AppUpdateStatus>("download_and_verify_app_update", {
-                            manifestUrl: null,
-                            pubkeyOverride: null,
-                          })
-                            .then((res) => setAppUpdate(res))
-                            .catch((err) => {
-                              pushToast("err", extractError(err));
-                            })
-                            .finally(() => setAppUpdateBusy(false));
-                        }}
-                      >
-                        <IconDownload />
-                        <span>{s.appUpdaterDownloadBtn}</span>
-                      </button>
-                      <button
-                        type="button"
-                        id="btn-defer-app-update"
-                        className="btn"
-                        onClick={() => {
-                          void invoke<AppUpdateStatus>("defer_app_update")
-                            .then((res) => setAppUpdate(res))
-                            .catch((err) => pushToast("err", extractError(err)));
-                        }}
-                      >
-                        <IconClock />
-                        <span>{s.appUpdaterDeferBtn}</span>
-                      </button>
-                    </>
-                  )}
-
-                {appUpdate?.status === "downloading" && (
-                  <button
-                    type="button"
-                    id="btn-cancel-app-update"
-                    className="btn"
-                    onClick={() => {
-                      void invoke("cancel_app_update_download").catch(() => {});
-                    }}
-                  >
-                    <IconStop />
-                    <span>{s.appUpdaterCancelDownloadBtn}</span>
-                  </button>
-                )}
-
-                {appUpdate?.status === "error" && appUpdate.update_available && (
-                  <button
-                    type="button"
-                    id="btn-retry-app-update"
-                    className="btn"
-                    disabled={appUpdateBusy}
-                    onClick={() => {
-                      setAppUpdateBusy(true);
-                      void invoke<AppUpdateStatus>("download_and_verify_app_update", {
-                        manifestUrl: null,
-                        pubkeyOverride: null,
-                      })
-                        .then((res) => setAppUpdate(res))
-                        .catch((err) => pushToast("err", extractError(err)))
-                        .finally(() => setAppUpdateBusy(false));
-                    }}
-                  >
-                    <IconRefresh />
-                    <span>{s.appUpdaterRetryBtn}</span>
-                  </button>
-                )}
-
-                {appUpdate?.status === "verified_staged" && (
-                  <button
-                    type="button"
-                    id="btn-apply-app-update"
-                    className="btn btn-cta"
-                    disabled={appUpdateBusy || sum.active > 0}
-                    onClick={() => {
-                      setAppUpdateBusy(true);
-                      void invoke<AppUpdateStatus>("apply_staged_app_update")
-                        .then((res) => setAppUpdate(res))
-                        .catch((err) => pushToast("err", extractError(err)))
-                        .finally(() => setAppUpdateBusy(false));
-                    }}
-                  >
-                    <IconCheck />
-                    <span>{s.appUpdaterApplyRestartBtn}</span>
-                  </button>
-                )}
-              </div>
-            </section>
-
-            {/* Group 4: Data, Backup, Archive & Optional Migration */}
-            <section className="card stack">
-              <h2 className="card-title"><IconBackup /><span>{s.groupData}</span></h2>
-              <div className="field">
-                <label htmlFor="backup-path-input">{s.backupPathLabel}</label>
-                <div className="input-row">
-                  <input id="backup-path-input" type="text" className="mono" value={backupPath} onChange={(e) => setBackupPath(e.target.value)} placeholder="reelfinch_backup.zip" />
-                  <button type="button" id="btn-export-backup" className="btn" onClick={() => void runAction(async () => {
-                    let target = backupPath.trim();
-                    if (!target) {
-                      const picked = await invoke<string | null>("pick_backup_file", { saveMode: true });
-                      if (!picked) return;
-                      target = picked;
-                      setBackupPath(picked);
-                    }
-                    const res = await invoke<BackupExportResult>("export_backup_zip", { outPath: target });
-                    pushToast("ok", `${s.backupExported} (${res.history_count}/${res.archive_count})`);
-                  })}>
-                    <IconBackup /><span>{s.btnExportBackup}</span>
-                  </button>
-                  <button type="button" id="btn-import-backup" className="btn" onClick={() => void runAction(async () => {
-                    let target = backupPath.trim();
-                    if (!target) {
-                      const picked = await invoke<string | null>("pick_backup_file", { saveMode: false });
-                      if (!picked) return;
-                      target = picked;
-                      setBackupPath(picked);
-                    }
-                    const res = await invoke<BackupImportResult>("import_backup_zip", { inPath: target });
-                    await refreshDataPanel();
-                    await refreshLibrary(libSearch, libFilter);
-                    pushToast("ok", `${s.backupImported} (${res.format})`);
-                  })}>
-                    <span>{s.btnImportBackup}</span>
-                  </button>
-                </div>
-              </div>
-
-              <div className="card-subtle stack-sm">
-                <div className="card-header" style={{ marginBlockEnd: 0 }}>
-                  <strong style={{ fontSize: 13, display: "inline-flex", alignItems: "center", gap: 8 }}>
-                    <IconArchive /><span>{s.archiveTitle} (<span className="num">{archiveInfo.count}</span>)</span>
-                  </strong>
-                  {archiveInfo.count > 0 && (
-                    <button type="button" id="btn-clear-archive" className="btn btn-danger" onClick={() => void runAction(async () => {
-                      await invoke("clear_archive");
-                      await refreshDataPanel();
-                    })}>
-                      <IconTrash /><span>{s.btnClearArchive}</span>
-                    </button>
-                  )}
-                </div>
-                {archiveInfo.entries.length === 0 ? (
-                  <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>{s.archiveEmpty}</span>
-                ) : (
-                  <div className="archive-list">
-                    {archiveInfo.entries.slice(0, 100).map((entry) => (
-                      <div className="archive-item" key={entry}>
-                        <span className="mono">{entry}</span>
-                        <button type="button" className="btn" style={{ minHeight: 44 }} onClick={() => void runAction(async () => {
-                          await invoke("remove_archive_entry", { entry });
-                          await refreshDataPanel();
-                        })}>
-                          {s.btnDeleteShort}
+                      />
+                      <OptionRow
+                        id="chk-rf09-jumplist"
+                        label={s.rf09JumpListToggle}
+                        hint={s.rf09JumpListHint}
+                        checked={Boolean(settings?.jump_list_enabled)}
+                        onChange={(next) => saveNow("set_jump_list_enabled", { enabled: next })}
+                      />
+                      <div className="option-row">
+                        <div className="option-hit" style={{ cursor: "default" }}>
+                          <span className="option-text">
+                            <span className="option-label">
+                              {s.protocolsLabel} (<bdi dir="ltr" className="mono">reelfinch://</bdi>)
+                            </span>
+                            <span className="settings-hint">{s.protocolsHint}</span>
+                          </span>
+                        </div>
+                        <div className="actions-row">
+                          <span
+                            id="protocols-status-badge"
+                            className={`badge ${winIntegration?.reelfinch_protocol_registered ? "finished" : ""}`}
+                            style={{ alignSelf: "center" }}
+                          >
+                            {winIntegration?.reelfinch_protocol_registered ? s.protocolsRegisteredBadge : s.protocolsNotRegisteredBadge}
+                          </span>
+                          {winIntegration?.reelfinch_protocol_registered ? (
+                            <button
+                              type="button"
+                              id="btn-unregister-protocols"
+                              className="btn"
+                              onClick={() =>
+                                void runAction(async () => {
+                                  setWinIntegration(await invoke<WindowsIntegrationStatus>("unregister_protocols"));
+                                })
+                              }
+                            >
+                              <span>{s.btnUnregisterProtocols}</span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              id="btn-register-protocols"
+                              className="btn"
+                              onClick={() =>
+                                void runAction(async () => {
+                                  setWinIntegration(await invoke<WindowsIntegrationStatus>("register_protocols"));
+                                })
+                              }
+                            >
+                              <IconPlug size={15} />
+                              <span>{s.btnRegisterProtocols}</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <div className="option-row">
+                        <div className="option-hit" style={{ cursor: "default" }}>
+                          <span className="settings-hint">{s.fullExitHint}</span>
+                        </div>
+                        <button
+                          type="button"
+                          id="btn-full-exit"
+                          className="btn btn-danger"
+                          onClick={() => void runAction(() => invoke("full_exit_app"))}
+                        >
+                          <IconPower size={15} />
+                          <span>{s.btnFullExit}</span>
                         </button>
                       </div>
+                    </div>
+                  </section>
+
+                  <section className="card stack" id="settings-clipboard-hotkey">
+                    <h2 className="card-title"><IconPaste /><span>{s.rf09WinSectionTitle}</span></h2>
+                    <div className="option-list">
+                      <OptionRow
+                        id="chk-rf09-clipboard"
+                        label={s.rf09ClipboardToggle}
+                        hint={s.rf09ClipboardHint}
+                        checked={Boolean(settings?.clipboard_watch_enabled)}
+                        onChange={(next) => saveNow("set_clipboard_watch_enabled", { enabled: next })}
+                      />
+                      {settings?.clipboard_watch_enabled && (
+                        <OptionRow
+                          nested
+                          id="chk-rf09-clip-quiet"
+                          label={s.rf09ClipboardQuiet}
+                          checked={Boolean(settings.clipboard_quiet_mode)}
+                          onChange={(next) => saveNow("set_clipboard_quiet_mode", { quiet: next })}
+                        />
+                      )}
+                      <OptionRow
+                        id="chk-rf09-taskbar-overlay"
+                        label={s.rf09TaskbarOverlayToggle}
+                        hint={s.rf09TaskbarOverlayHint}
+                        checked={settings?.taskbar_numeric_overlay_enabled !== false}
+                        onChange={(next) => saveNow("set_taskbar_overlay_enabled", { enabled: next })}
+                      />
+                      <OptionRow
+                        id="chk-rf09-notif-privacy"
+                        label={s.rf09NotifPrivacyToggle}
+                        hint={s.rf09NotifPrivacyHint}
+                        checked={Boolean(settings?.notification_privacy_mode)}
+                        onChange={(next) => saveNow("set_notification_privacy_mode", { privacyMode: next })}
+                      />
+                      <OptionRow
+                        id="chk-rf09-hotkey"
+                        label={s.rf09HotkeyToggle}
+                        hint={s.rf09HotkeyHint}
+                        checked={Boolean(hotkeyStatus.registered)}
+                        onChange={(next) => applyHotkey(next)}
+                        trailing={
+                          <div className="input-row input-row-nowrap">
+                            <input
+                              id="input-rf09-hotkey-chord"
+                              type="text"
+                              className="mono"
+                              dir="ltr"
+                              aria-label={s.rf09HotkeyChordLabel}
+                              value={hotkeyChordDraft}
+                              onChange={(e) => setHotkeyChordDraft(e.target.value)}
+                              placeholder="Ctrl+Shift+Y"
+                              style={{ maxWidth: 160 }}
+                            />
+                            <button type="button" id="btn-rf09-apply-hotkey" className="btn" onClick={() => applyHotkey(true)}>
+                              <span>{s.rf09HotkeyApply}</span>
+                            </button>
+                          </div>
+                        }
+                      />
+                    </div>
+                    {(hotkeyError || hotkeyStatus.conflict_error) && (
+                      <div className="notice err notice-split" id="rf09-hotkey-error" role="alert">
+                        <div className="notice-body">
+                          <IconAlert />
+                          <span>
+                            {hotkeyErrorCode === "hotkey_conflict" || (hotkeyError || hotkeyStatus.conflict_error || "").toLowerCase().includes("already in use")
+                              ? s.rf10HotkeyConflict.replace("{chord}", hotkeyChordDraft || hotkeyStatus.chord)
+                              : (hotkeyError || hotkeyStatus.conflict_error)}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          id="btn-rf10-change-hotkey"
+                          className="btn"
+                          onClick={() => {
+                            const inp = document.getElementById("input-rf09-hotkey-chord");
+                            inp?.focus();
+                            if (inp instanceof HTMLInputElement) inp.select();
+                          }}
+                        >
+                          <span>{s.rf10HotkeyChangeBtn}</span>
+                        </button>
+                      </div>
+                    )}
+                  </section>
+
+                  <section className="card stack" id="settings-browser-bridge">
+                    <div className="settings-row-split">
+                      <h2 className="card-title"><IconPlug /><span>{s.groupBridge}</span></h2>
+                      <span id="bridge-status-badge" className={`badge ${bridgeStatus?.running ? "finished" : "error"}`}>
+                        {bridgeStatus?.running ? s.bridgeRunningBadge : s.bridgeStoppedBadge}
+                      </span>
+                    </div>
+
+                    {pendingPairings.map((ch) => (
+                      <div className="notice notice-split" id={`rf09-pair-pending-${ch.challenge_id}`} key={ch.challenge_id}>
+                        <div className="notice-body">
+                          <IconPlug />
+                          <span>
+                            <strong>{ch.browser_label}</strong> ·{" "}
+                            <span className="mono num" style={{ fontSize: 18, letterSpacing: "0.14em", color: "var(--text-primary)" }}>{ch.code}</span>
+                          </span>
+                        </div>
+                        <div className="actions-row">
+                          <button
+                            type="button"
+                            className="btn btn-cta"
+                            data-challenge-id={ch.challenge_id}
+                            onClick={() =>
+                              void runAction(async () => {
+                                await invoke("approve_pairing_challenge", { challengeId: ch.challenge_id });
+                                await refreshPairingState();
+                              })
+                            }
+                          >
+                            <IconCheck /><span>{s.rf09ApprovePair}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="btn"
+                            onClick={() =>
+                              void runAction(async () => {
+                                await invoke("deny_pairing_challenge", { challengeId: ch.challenge_id });
+                                await refreshPairingState();
+                              })
+                            }
+                          >
+                            <span>{s.rf09DenyPair}</span>
+                          </button>
+                        </div>
+                      </div>
                     ))}
-                  </div>
-                )}
-              </div>
 
-              <div className="card-subtle stack-sm">
-                <label htmlFor="legacy-dir-input" style={{ fontSize: 13, fontWeight: 700, display: "inline-flex", alignItems: "center", gap: 8 }}>
-                  <IconMigrate /><span>{s.migrationTitle}</span>
-                </label>
-                <div className="input-row">
-                  <input id="legacy-dir-input" type="text" className="mono" value={legacyDir} onChange={(e) => setLegacyDir(e.target.value)} placeholder={s.migrationSourcePlaceholder} />
-                  <button type="button" id="btn-detect-legacy" className="btn" onClick={() => void runAction(async () => {
-                    const det = await invoke<LegacyDetection>("detect_legacy_byload_data", { sourceDir: legacyDir.trim() || null });
-                    setLegacyDetection(det);
-                    if (det.source_dir) setLegacyDir(det.source_dir);
-                    setLegacyPreview(null);
-                    pushToast(det.exists ? "info" : "warn", det.exists ? s.migrationDetected : s.migrationNoData);
-                  })}>
-                    {s.btnDetectLegacy}
-                  </button>
-                  <button type="button" id="btn-preview-migration" className="btn" disabled={!legacyDir.trim()} onClick={() => void runAction(async () => {
-                    const prev = await invoke<LegacyMigrationPreview>("preview_legacy_migration", { sourceDir: legacyDir.trim() });
-                    setLegacyPreview(prev);
-                    pushToast("info", s.migrationPreviewReady);
-                  })}>
-                    {s.btnPreviewMigration}
-                  </button>
-                  <button type="button" id="btn-run-migration" className="btn" disabled={!legacyDir.trim()} onClick={() => void runAction(async () => {
-                    const res = await invoke<LegacyMigrationResult>("migrate_from_legacy_byload", { sourceDir: legacyDir.trim() });
-                    setRollbackAvailable(res.rollback_available);
-                    await refreshDataPanel();
-                    await refreshLibrary(libSearch, libFilter);
-                    pushToast("ok", `${s.migrationDone} (Q:${res.queue_imported} H:${res.history_imported} A:${res.archive_imported})`);
-                  })}>
-                    {s.btnRunMigration}
-                  </button>
-                  {rollbackAvailable && (
-                    <button type="button" id="btn-rollback-migration" className="btn btn-warning" onClick={() => void runAction(async () => {
-                      const res = await invoke<MigrationRollbackResult>("rollback_legacy_migration");
-                      setRollbackAvailable(false);
-                      await refreshDataPanel();
-                      await refreshLibrary(libSearch, libFilter);
-                      pushToast("info", `${s.migrationRolledBack} (${res.restored_files})`);
-                    })}>
-                      {s.btnRollbackMigration}
-                    </button>
-                  )}
-                </div>
-                {legacyDetection && (
-                  <div className="meta-row num">
-                    <span>{s.migrationQueueCount}: {legacyDetection.queue_count}</span>
-                    <span>{s.migrationHistoryCount}: {legacyDetection.history_count}</span>
-                    <span>{s.migrationArchiveCount}: {legacyDetection.archive_count}</span>
-                  </div>
-                )}
-                {legacyPreview && (
-                  <div className="meta-row num">
-                    <span>{s.migrationProxyEncrypted}: {legacyPreview.dpapi_proxy_present ? s.yesLabel : s.noLabel} / {legacyPreview.dpapi_proxy_decryptable ? s.yesLabel : s.noLabel}</span>
-                    <span>{s.migrationPausedReset}: {legacyPreview.queue_active_to_paused}</span>
-                    <span>{s.migrationOrphansCleared}: {legacyPreview.queue_orphaned_parents_cleared}</span>
-                  </div>
-                )}
-              </div>
+                    <div className="actions-row">
+                      <button
+                        type="button"
+                        id="btn-open-ext-folder"
+                        className="btn"
+                        onClick={() => {
+                          void invoke("open_extension_folder").catch(() => pushToast("err", s.extFolderFailed));
+                        }}
+                      >
+                        <IconFolder />
+                        <span>{s.btnOpenExtFolder}</span>
+                      </button>
+                      <button
+                        type="button"
+                        id="btn-copy-ext-url"
+                        className="btn"
+                        onClick={() => void copyText("extensions-url", "chrome://extensions")}
+                      >
+                        {copiedItem === "extensions-url" ? <IconCheck /> : <IconCopy />}
+                        <span>{copiedItem === "extensions-url" ? s.bridgeTokenCopied : s.btnCopyExtUrl}</span>
+                      </button>
+                      <button
+                        type="button"
+                        id="btn-copy-bridge-token"
+                        className="btn"
+                        disabled={!bridgeStatus?.running}
+                        onClick={() => void runAction(async () => copyText("token", await invoke<string>("get_bridge_token")))}
+                      >
+                        {copiedItem === "token" ? <IconCheck /> : <IconCopy />}
+                        <span>{copiedItem === "token" ? s.bridgeTokenCopied : s.btnCopyBridgeToken}</span>
+                      </button>
+                    </div>
 
-              <div className="card-subtle stack-sm">
-                <div className="card-header" style={{ marginBlockEnd: 0 }}>
-                  <strong style={{ fontSize: 13 }}>{s.errorLogTitle}</strong>
-                  <button type="button" id="btn-refresh-log" className="btn" onClick={() => void refreshDataPanel()}>
-                    <IconRefresh /><span>{s.btnRefreshLog}</span>
-                  </button>
-                </div>
-                {errorLogTail.trim() ? <pre className="log-box">{errorLogTail}</pre> : <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>{s.logEmpty}</span>}
-              </div>
+                    <ol className="step-list" id="extension-steps">
+                      <li>
+                        {s.extStep1Before} <bdi dir="ltr" className="mono selectable">chrome://extensions</bdi> {s.extStep1Or}{" "}
+                        <bdi dir="ltr" className="mono selectable">edge://extensions</bdi> {s.extStep1After}
+                      </li>
+                      <li>{s.extStep2}</li>
+                      <li>{s.extStep3}</li>
+                    </ol>
 
-              {engine && (
-                <div className="stack-sm">
-                  <strong style={{ fontSize: 13 }}>{s.engineTitle}</strong>
-                  <div className="engine-grid">
-                    <div className="engine-tile">
-                      <span>{s.dataDirLabel}</span>
-                      <span className="mono">{engine.data_dir}</span>
+                    <div className="engine-grid">
+                      <div className="engine-tile">
+                        <span>{s.bridgeEndpointLabel}</span>
+                        <span className="mono num selectable" id="bridge-endpoint-val">
+                          {bridgeStatus?.running ? `http://${bridgeStatus.host}:${bridgeStatus.port}` : s.unitUnknown}
+                        </span>
+                      </div>
+                      <div className="engine-tile">
+                        <span>{s.bridgeTokenLabel}</span>
+                        <span className="mono selectable" id="bridge-token-preview">{bridgeStatus?.token_preview || s.unitUnknown}</span>
+                      </div>
+                      <div className="engine-tile">
+                        <span>{s.bridgeRequestsLabel}</span>
+                        <span className="mono num">
+                          {bridgeStatus ? `${bridgeStatus.requests_accepted} / ${bridgeStatus.requests_rejected}` : "0 / 0"}
+                        </span>
+                      </div>
                     </div>
-                    <div className="engine-tile">
-                      <span>{s.webview2Label}</span>
-                      <span className={`mono ${engine.webview2_version ? "ok-text" : "err-text"}`}>{engine.webview2_version ?? s.toolMissing}</span>
+
+                    <div className="settings-row-split">
+                      <div>
+                        <h3 className="section-title">{s.rf09PairingTitle}</h3>
+                        <p className="settings-hint">{s.rf09PairingHint}</p>
+                      </div>
+                      {pairedClients.length > 0 && (
+                        <button
+                          type="button"
+                          id="btn-revoke-all-clients"
+                          className="btn btn-danger"
+                          onClick={() =>
+                            void runAction(async () => {
+                              await invoke("revoke_all_paired_clients");
+                              await refreshPairingState();
+                            })
+                          }
+                        >
+                          <span>{s.rf09RevokeAll}</span>
+                        </button>
+                      )}
                     </div>
-                    <div className="engine-tile">
-                      <span>yt-dlp</span>
-                      <span className={`mono ${engine.yt_dlp.present ? "ok-text" : "err-text"}`}>{engine.yt_dlp.present ? engine.yt_dlp.version ?? s.toolAvailable : s.toolMissing}</span>
-                    </div>
-                    <div className="engine-tile">
-                      <span>ffmpeg / ffprobe</span>
-                      <span className={`mono ${engine.ffmpeg.present && engine.ffprobe.present ? "ok-text" : "err-text"}`}>{engine.ffmpeg.present && engine.ffprobe.present ? s.toolAvailable : s.toolMissing}</span>
-                    </div>
-                    <div className="engine-tile">
-                      <span>{s.quickjsLabel}</span>
-                      <span className={`mono ${engine.quickjs_recognized ? "ok-text" : "err-text"}`}>{engine.quickjs_recognized ? s.quickjsOk : s.quickjsFail}</span>
-                    </div>
-                  </div>
-                </div>
+                    {pairedClients.length === 0 ? (
+                      <p className="settings-hint" id="rf09-no-paired-clients" style={{ margin: 0 }}>{s.rf09NoPairedClients}</p>
+                    ) : (
+                      <div className="stack" id="rf09-paired-clients-list" style={{ gap: 8 }}>
+                        {pairedClients.map((c) => (
+                          <div className="settings-row-split" key={c.client_id} style={{ padding: "8px 12px", borderRadius: 10, border: "1px solid var(--border)" }}>
+                            <span>
+                              <strong>{c.browser_label}</strong>{" "}
+                              <span className="mono" style={{ fontSize: 11, opacity: 0.7 }}>{c.client_id}</span>
+                            </span>
+                            <button
+                              type="button"
+                              className="btn btn-danger"
+                              onClick={() =>
+                                void runAction(async () => {
+                                  await invoke("revoke_paired_client", { clientId: c.client_id });
+                                  await refreshPairingState();
+                                })
+                              }
+                            >
+                              <span>{s.rf09RevokeClient}</span>
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                </>
               )}
-            </section>
 
-            {/* Permanent About ReelFinch Card */}
-            <section className="card stack" id="about-reelfinch-card" aria-label={s.aboutTitle}>
-              <div className="settings-row-split">
-                <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-                  <FinchMark size={44} />
-                  <div className="stack-sm">
-                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                      <h2 className="card-title" style={{ margin: 0 }}>{s.aboutTitle}</h2>
-                      <span className="badge num mono">v{aboutInfo?.version ?? "1.0.0"}</span>
-                      <span className="badge ok mono">{aboutInfo?.license ?? "GPL-3.0-only"}</span>
+              {/* ---------- Tab 4: Network, Updates & Data ---------- */}
+              {settingsTab === "network" && (
+                <>
+                  <section className="card stack" id="settings-network">
+                    <div className="settings-row-split">
+                      <h2 className="card-title"><IconGlobe /><span>{s.groupNetwork}</span></h2>
+                      <div className="actions-row">
+                        {networkDirty && <span className="unsaved-note" role="status">{s.unsavedChanges}</span>}
+                        <button type="button" id="btn-save-network" className="btn" onClick={() => void handleSaveNetwork()}>
+                          <IconCheck /><span>{s.btnSaveSettings}</span>
+                        </button>
+                      </div>
                     </div>
-                    <span className="settings-hint">{s.aboutCopyrightText}</span>
-                  </div>
-                </div>
-                <div className="actions-row" style={{ gap: 8 }}>
-                  <button
-                    type="button"
-                    id="btn-about-telegram"
-                    className="btn"
-                    onClick={() => void runAction(() => invoke("open_external_url", { url: aboutInfo?.telegram_url ?? "https://t.me/ApkBlitz" }))}
-                  >
-                    <IconSend size={15} /><span>{s.aboutTelegramBtn}</span><IconExternal size={13} />
-                  </button>
-                  {aboutInfo?.repo_url && (
-                    <button
-                      type="button"
-                      id="btn-about-github"
-                      className="btn"
-                      onClick={() => void runAction(() => invoke("open_external_url", { url: aboutInfo.repo_url }))}
-                    >
-                      <IconStar size={15} /><span>{s.aboutGitHubBtn}</span><IconExternal size={13} />
-                    </button>
-                  )}
-                </div>
-              </div>
-              <p className="settings-hint" style={{ margin: 0 }}>{s.aboutAttributionNote}</p>
-              <div className="engine-grid">
-                <div className="engine-tile">
-                  <span>{s.aboutLicenseLabel}</span>
-                  <span className="mono">{aboutInfo?.license ?? "GPL-3.0-only"}</span>
-                </div>
-                <div className="engine-tile">
-                  <span>{s.aboutVerifiedCountLabel}</span>
-                  <span className="mono num">{aboutInfo?.completed_downloads_count ?? 0}</span>
-                </div>
-              </div>
-            </section>
+                    <div className="form-grid">
+                      <div className="field">
+                        <label htmlFor="proxy-input">
+                          {s.proxyLabel} ({settings?.proxy_configured ? s.proxyConfigured : s.proxyNotConfigured})
+                        </label>
+                        <div className="input-row">
+                          <input id="proxy-input" type="password" className="mono" value={proxyDraft} onChange={(e) => setProxyDraft(e.target.value)} placeholder={s.proxyPlaceholder} />
+                          {settings?.proxy_configured && (
+                            <button type="button" id="btn-clear-proxy" className="btn" onClick={() => savePatch({ proxy_url: "" })}>
+                              {s.btnClearProxy}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <div className="field">
+                        <label htmlFor="timeout-input">{s.socketTimeoutLabel}</label>
+                        <input id="timeout-input" className="num" type="number" min={5} max={300} value={socketTimeoutDraft} onChange={(e) => setSocketTimeoutDraft(Number(e.target.value) || 30)} />
+                      </div>
+                      <div className="field">
+                        <label htmlFor="retries-input">{s.retriesLabel}</label>
+                        <input id="retries-input" className="num" type="number" min={0} max={20} value={retriesDraft} onChange={(e) => setRetriesDraft(Math.max(0, Number(e.target.value) || 0))} />
+                      </div>
+                    </div>
+                    {settings?.proxy_warning && <div className="notice err"><IconAlert /><span>{settings.proxy_warning}</span></div>}
+                  </section>
+
+                  <section className="card stack" id="settings-updates">
+                    <h2 className="card-title"><IconRefresh /><span>{s.groupUpdates}</span></h2>
+                    <div className="card-section" id="engine-updater-card">
+                      <div className="settings-row-split">
+                        <h3 className="section-title">{s.engineUpdaterTitle}</h3>
+                        <span
+                          id="engine-update-status-badge"
+                          className={`badge ${
+                            engineUpdate?.status === "applied" || engineUpdate?.status === "up_to_date"
+                              ? "finished"
+                              : engineUpdate?.status === "pending_apply" || engineUpdate?.status === "rolled_back" || engineUpdate?.status === "available"
+                              ? "paused"
+                              : engineUpdate?.status === "error"
+                              ? "error"
+                              : ""
+                          }`}
+                        >
+                          {engineUpdate?.status === "up_to_date"
+                            ? s.engineStatusUpToDate
+                            : engineUpdate?.status === "available"
+                            ? s.engineStatusAvailable
+                            : engineUpdate?.status === "pending_apply"
+                            ? s.engineStatusPendingApply
+                            : engineUpdate?.status === "applied"
+                            ? s.engineStatusApplied
+                            : engineUpdate?.status === "rolled_back"
+                            ? s.engineStatusRolledBack
+                            : engineUpdate?.status === "error"
+                            ? s.engineStatusError
+                            : s.engineStatusIdle}
+                        </span>
+                      </div>
+                      <div className="settings-row-split">
+                        <p className="settings-hint" id="engine-update-message" role="status">
+                          {withVersions(
+                            engineMessage,
+                            {
+                              current: engineUpdate?.current_version ?? engine?.yt_dlp.version,
+                              latest: engineUpdate?.latest_version,
+                              pending: engineUpdate?.pending_version,
+                              failed: engineUpdate?.rolled_back_from,
+                            },
+                            s.unitUnknown
+                          )}
+                        </p>
+                        <div className="actions-row">
+                          <button
+                            type="button"
+                            id="btn-check-engine-update"
+                            className="btn"
+                            disabled={engineUpdateBusy}
+                            onClick={() => void runAction(async () => {
+                              setEngineUpdateBusy(true);
+                              try {
+                                const res = await invoke<EngineUpdateState>("check_ytdlp_update");
+                                setEngineUpdate(res);
+                              } finally {
+                                setEngineUpdateBusy(false);
+                              }
+                            })}
+                          >
+                            <IconRefresh />
+                            <span>{s.engineCheckUpdateBtn}</span>
+                          </button>
+                          {canApplyEngineUpdate && (
+                            <button
+                              type="button"
+                              id="btn-apply-engine-update"
+                              className="btn"
+                              disabled={engineUpdateBusy}
+                              onClick={() => void runAction(async () => {
+                                setEngineUpdateBusy(true);
+                                try {
+                                  const res = await invoke<EngineUpdateState>("apply_ytdlp_update");
+                                  setEngineUpdate(res);
+                                  const eng = await invoke<EngineStatus>("get_engine_status");
+                                  setEngine(eng);
+                                } finally {
+                                  setEngineUpdateBusy(false);
+                                }
+                              })}
+                            >
+                              <IconDownload size={15} />
+                              <span>{s.engineApplyUpdateBtn}</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="card-section" id="app-updater-card">
+                      <div className="settings-row-split">
+                        <h3 className="section-title">{s.appUpdaterTitle}</h3>
+                        <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                          {appUpdate?.metered_connection && (
+                            <span className="badge paused" id="app-update-metered-badge">
+                              {s.appUpdaterMeteredBadge}
+                            </span>
+                          )}
+                          <span
+                            id="app-update-status-badge"
+                            className={`badge ${
+                              appUpdate?.status === "up_to_date" || appUpdate?.status === "verified_staged"
+                                ? "finished"
+                                : appUpdate?.status === "available" ||
+                                  appUpdate?.status === "deferred" ||
+                                  appUpdate?.status === "downloading" ||
+                                  appUpdate?.status === "applying"
+                                ? "paused"
+                                : appUpdate?.status === "error"
+                                ? "error"
+                                : ""
+                            }`}
+                          >
+                            {appUpdate?.status === "unconfigured"
+                              ? s.appUpdaterStatusUnconfigured
+                              : appUpdate?.status === "available"
+                              ? s.appUpdaterStatusAvailable
+                              : appUpdate?.status === "up_to_date"
+                              ? s.appUpdaterStatusUpToDate
+                              : appUpdate?.status === "verified_staged"
+                              ? s.appUpdaterStatusStaged
+                              : appUpdate?.status === "downloading"
+                              ? s.appUpdaterStatusDownloading
+                              : appUpdate?.status === "deferred"
+                              ? s.appUpdaterStatusDeferred
+                              : appUpdate?.status === "applying"
+                              ? s.appUpdaterStatusApplying
+                              : appUpdate?.status === "error"
+                              ? s.appUpdaterStatusError
+                              : s.appUpdaterStatusIdle}
+                          </span>
+                        </div>
+                      </div>
+
+                      {appUpdate?.just_updated_to && (
+                        <div className="notice ok" id="app-update-post-restart-ok" role="status">
+                          <IconCheck />
+                          <span>
+                            {s.appUpdaterUpdatedBanner} <strong className="mono num">v{appUpdate.just_updated_to}</strong>
+                          </span>
+                        </div>
+                      )}
+
+                      <div className="engine-grid">
+                        <div className="engine-tile">
+                          <span>{s.appUpdaterPackageLabel}</span>
+                          <span id="app-update-pkg-kind">
+                            {runtimeMode?.is_portable ? s.portableModeBadge : s.installedModeBadge}
+                          </span>
+                        </div>
+                        <div className="engine-tile">
+                          <span>{s.appUpdaterVersionLabel}</span>
+                          <span className="mono num" id="app-update-version">
+                            v{appUpdate?.current_version ?? runtimeMode?.app_version ?? "1.0.0"}
+                          </span>
+                        </div>
+                        {appUpdate?.latest_version && (
+                          <div className="engine-tile">
+                            <span>{s.appUpdaterNewVersionLabel}</span>
+                            <span className="mono num" id="app-update-latest-version">
+                              v{appUpdate.latest_version}
+                            </span>
+                          </div>
+                        )}
+                        {appUpdate?.artifact_size_bytes && (
+                          <div className="engine-tile">
+                            <span>{s.appUpdaterSizeLabel}</span>
+                            <span className="mono num" id="app-update-artifact-size">
+                              {formatBytes(appUpdate.artifact_size_bytes, "--")}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+
+                      {appUpdateMessage && !appUpdate?.just_updated_to && (
+                        <div id="app-update-message" className={`notice ${appUpdate?.status === "error" ? "err" : ""}`}>
+                          {appUpdate?.status === "error" ? <IconAlert /> : <IconInfo />}
+                          <span>
+                            {withVersions(
+                              appUpdateMessage,
+                              { current: appUpdate?.current_version, latest: appUpdate?.latest_version },
+                              s.unitUnknown
+                            )}
+                            {appUpdate?.status === "error" && appUpdate.last_message && (
+                              <bdi dir="ltr" className="mono selectable" style={{ display: "block", fontSize: 12, color: "var(--text-secondary)" }}>
+                                {appUpdate.last_message}
+                              </bdi>
+                            )}
+                          </span>
+                        </div>
+                      )}
+
+                      {(appUpdate?.notes_ar || appUpdate?.notes_en || appUpdate?.notes) && (
+                        <div className="card-subtle stack-sm" id="app-update-notes">
+                          <strong style={{ fontSize: 13 }}>{s.appUpdaterNotesLabel}</strong>
+                          <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>
+                            <bdi dir="auto">
+                              {lang === "ar"
+                                ? (appUpdate.notes_ar || appUpdate.notes || appUpdate.notes_en)
+                                : (appUpdate.notes_en || appUpdate.notes || appUpdate.notes_ar)}
+                            </bdi>
+                          </p>
+                        </div>
+                      )}
+
+                      {appUpdate?.status === "downloading" && appUpdate.progress && (
+                        <div className="stack-sm" id="app-update-progress-wrap">
+                          <div className="progress-track">
+                            <div
+                              className="progress-fill"
+                              style={{ width: `${Math.min(100, Math.max(0, appUpdate.progress.percent))}%` }}
+                            />
+                          </div>
+                          <div className="settings-row-split" style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+                            <span className="mono num">
+                              {formatBytes(appUpdate.progress.bytes_downloaded, "0 B")} /{" "}
+                              {formatBytes(appUpdate.progress.total_bytes ?? appUpdate.artifact_size_bytes ?? null, "--")}
+                            </span>
+                            <strong className="mono num">{Math.round(appUpdate.progress.percent)}%</strong>
+                          </div>
+                        </div>
+                      )}
+
+                      {appUpdate?.status === "verified_staged" && (sum.active > 0 || appUpdate.active_work_deferred) && (
+                        <div className="notice" id="app-update-active-deferral" role="status">
+                          <IconClock size={15} />
+                          <span>{s.appUpdaterActiveDeferral}</span>
+                        </div>
+                      )}
+
+                      <div className="actions-row" style={{ flexWrap: "wrap" }}>
+                        <button
+                          type="button"
+                          id="btn-check-app-update"
+                          className="btn"
+                          disabled={appUpdateBusy || appUpdate?.status === "downloading" || appUpdate?.status === "applying"}
+                          onClick={() => {
+                            setAppUpdateBusy(true);
+                            void invoke<AppUpdateStatus>("check_app_update")
+                              .then((res) => setAppUpdate(res))
+                              .catch((err) => {
+                                const msg = extractError(err);
+                                setAppUpdate((prev) => ({
+                                  current_version: prev?.current_version ?? runtimeMode?.app_version ?? "1.0.0",
+                                  package_kind: prev?.package_kind ?? (runtimeMode?.is_portable ? "portable" : "installer"),
+                                  status: "error",
+                                  latest_version: prev?.latest_version ?? null,
+                                  update_available: prev?.update_available ?? false,
+                                  staged_path: prev?.staged_path ?? null,
+                                  manifest_url: prev?.manifest_url ?? null,
+                                  last_message: msg,
+                                  error_code: "rejected",
+                                }));
+                              })
+                              .finally(() => setAppUpdateBusy(false));
+                          }}
+                        >
+                          <IconRefresh />
+                          <span>{s.appUpdaterCheckBtn}</span>
+                        </button>
+
+                        {appUpdate?.update_available &&
+                          (appUpdate.status === "available" || appUpdate.status === "deferred") && (
+                            <>
+                              <button
+                                type="button"
+                                id="btn-download-app-update"
+                                className="btn btn-cta"
+                                disabled={appUpdateBusy}
+                                onClick={() => {
+                                  setAppUpdateBusy(true);
+                                  void invoke<AppUpdateStatus>("download_and_verify_app_update", {
+                                    manifestUrl: null,
+                                    pubkeyOverride: null,
+                                  })
+                                    .then((res) => setAppUpdate(res))
+                                    .catch((err) => {
+                                      pushToast("err", extractError(err));
+                                    })
+                                    .finally(() => setAppUpdateBusy(false));
+                                }}
+                              >
+                                <IconDownload />
+                                <span>{s.appUpdaterDownloadBtn}</span>
+                              </button>
+                              <button
+                                type="button"
+                                id="btn-defer-app-update"
+                                className="btn"
+                                onClick={() => {
+                                  void invoke<AppUpdateStatus>("defer_app_update")
+                                    .then((res) => setAppUpdate(res))
+                                    .catch((err) => pushToast("err", extractError(err)));
+                                }}
+                              >
+                                <IconClock />
+                                <span>{s.appUpdaterDeferBtn}</span>
+                              </button>
+                            </>
+                          )}
+
+                        {appUpdate?.status === "downloading" && (
+                          <button
+                            type="button"
+                            id="btn-cancel-app-update"
+                            className="btn"
+                            onClick={() => {
+                              void invoke("cancel_app_update_download").catch(() => {});
+                            }}
+                          >
+                            <IconStop />
+                            <span>{s.appUpdaterCancelDownloadBtn}</span>
+                          </button>
+                        )}
+
+                        {appUpdate?.status === "error" && appUpdate.update_available && (
+                          <button
+                            type="button"
+                            id="btn-retry-app-update"
+                            className="btn"
+                            disabled={appUpdateBusy}
+                            onClick={() => {
+                              setAppUpdateBusy(true);
+                              void invoke<AppUpdateStatus>("download_and_verify_app_update", {
+                                manifestUrl: null,
+                                pubkeyOverride: null,
+                              })
+                                .then((res) => setAppUpdate(res))
+                                .catch((err) => pushToast("err", extractError(err)))
+                                .finally(() => setAppUpdateBusy(false));
+                            }}
+                          >
+                            <IconRefresh />
+                            <span>{s.appUpdaterRetryBtn}</span>
+                          </button>
+                        )}
+
+                        {appUpdate?.status === "verified_staged" && (
+                          <button
+                            type="button"
+                            id="btn-apply-app-update"
+                            className="btn btn-cta"
+                            disabled={appUpdateBusy || sum.active > 0}
+                            onClick={() => {
+                              setAppUpdateBusy(true);
+                              void invoke<AppUpdateStatus>("apply_staged_app_update")
+                                .then((res) => setAppUpdate(res))
+                                .catch((err) => pushToast("err", extractError(err)))
+                                .finally(() => setAppUpdateBusy(false));
+                            }}
+                          >
+                            <IconCheck />
+                            <span>{s.appUpdaterApplyRestartBtn}</span>
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="option-list">
+                        <OptionRow
+                          id="chk-auto-app-update"
+                          label={s.appUpdaterAutoCheckLabel}
+                          checked={settings?.auto_check_app_updates ?? true}
+                          onChange={(next) => savePatch({ auto_check_app_updates: next })}
+                        />
+                        <OptionRow
+                          id="chk-skip-metered-update"
+                          label={s.appUpdaterSkipMeteredLabel}
+                          checked={settings?.skip_update_download_on_metered ?? true}
+                          onChange={(next) => savePatch({ skip_update_download_on_metered: next })}
+                        />
+                      </div>
+                      <p className="settings-hint" id="app-update-authenticode-note">
+                        {s.appUpdaterMinisignHint} {s.appUpdaterAuthenticodeNote}
+                      </p>
+                    </div>
+                  </section>
+
+                  <section className="card stack" id="settings-data">
+                    <h2 className="card-title"><IconBackup /><span>{s.groupData}</span></h2>
+                    <div className="card-section">
+                      <div className="field">
+                        <label htmlFor="backup-path-input">{s.backupPathLabel}</label>
+                        <div className="input-row">
+                          <input id="backup-path-input" type="text" className="mono" value={backupPath} onChange={(e) => setBackupPath(e.target.value)} placeholder="reelfinch_backup.zip" />
+                          <button type="button" id="btn-export-backup" className="btn" onClick={() => void runAction(async () => {
+                            let target = backupPath.trim();
+                            if (!target) {
+                              const picked = await invoke<string | null>("pick_backup_file", { saveMode: true });
+                              if (!picked) return;
+                              target = picked;
+                              setBackupPath(picked);
+                            }
+                            const res = await invoke<BackupExportResult>("export_backup_zip", { outPath: target });
+                            pushToast("ok", `${s.backupExported} (${res.history_count}/${res.archive_count})`);
+                          })}>
+                            <IconBackup /><span>{s.btnExportBackup}</span>
+                          </button>
+                          <button type="button" id="btn-import-backup" className="btn" onClick={() => void runAction(async () => {
+                            let target = backupPath.trim();
+                            if (!target) {
+                              const picked = await invoke<string | null>("pick_backup_file", { saveMode: false });
+                              if (!picked) return;
+                              target = picked;
+                              setBackupPath(picked);
+                            }
+                            const res = await invoke<BackupImportResult>("import_backup_zip", { inPath: target });
+                            await refreshDataPanel();
+                            await refreshLibrary(libSearch, libFilter);
+                            pushToast("ok", `${s.backupImported} (${res.format})`);
+                          })}>
+                            <span>{s.btnImportBackup}</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="card-section" id="settings-archive">
+                      <div className="settings-row-split">
+                        <h3 className="card-title section-title">
+                          <IconArchive /><span>{s.archiveTitle} (<span className="num">{archiveInfo.count}</span>)</span>
+                        </h3>
+                        {archiveInfo.count > 0 && (
+                          <button type="button" id="btn-clear-archive" className="btn btn-danger" onClick={() => void runAction(async () => {
+                            await invoke("clear_archive");
+                            await refreshDataPanel();
+                          })}>
+                            <IconTrash /><span>{s.btnClearArchive}</span>
+                          </button>
+                        )}
+                      </div>
+                      {archiveInfo.entries.length === 0 ? (
+                        <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>{s.archiveEmpty}</span>
+                      ) : (
+                        <div className="archive-list">
+                          {archiveInfo.entries.slice(0, 100).map((entry) => (
+                            <div className="archive-item" key={entry}>
+                              <span className="mono selectable">{entry}</span>
+                              <button type="button" className="btn" style={{ minHeight: 44 }} onClick={() => void runAction(async () => {
+                                await invoke("remove_archive_entry", { entry });
+                                await refreshDataPanel();
+                              })}>
+                                {s.btnDeleteShort}
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <details className="card-section disclosure" id="settings-troubleshooting">
+                      <summary>
+                        <span className="accordion-chevron"><IconChevron /></span>
+                        <span>{s.troubleshootingTitle}</span>
+                      </summary>
+                      <div className="stack">
+                        <div className="settings-row-split">
+                          <h3 className="section-title">{s.errorLogTitle}</h3>
+                          <button type="button" id="btn-refresh-log" className="btn" onClick={() => void refreshDataPanel()}>
+                            <IconRefresh /><span>{s.btnRefreshLog}</span>
+                          </button>
+                        </div>
+                        {errorLogTail.trim() ? <pre className="log-box selectable">{errorLogTail}</pre> : <p className="settings-hint">{s.logEmpty}</p>}
+                        {engine && (
+                          <>
+                            <h3 className="section-title">{s.engineTitle}</h3>
+                            <div className="engine-grid">
+                              <div className="engine-tile">
+                                <span>{s.dataDirLabel}</span>
+                                <span className="mono selectable">{engine.data_dir}</span>
+                              </div>
+                              <div className="engine-tile">
+                                <span>{s.webview2Label}</span>
+                                <span className={`mono ${engine.webview2_version ? "ok-text" : "err-text"}`}>{engine.webview2_version ?? s.toolMissing}</span>
+                              </div>
+                              <div className="engine-tile">
+                                <span>yt-dlp</span>
+                                <span className={`mono ${engine.yt_dlp.present ? "ok-text" : "err-text"}`}>{engine.yt_dlp.present ? engine.yt_dlp.version ?? s.toolAvailable : s.toolMissing}</span>
+                              </div>
+                              <div className="engine-tile">
+                                <span>ffmpeg / ffprobe</span>
+                                <span className={`mono ${engine.ffmpeg.present && engine.ffprobe.present ? "ok-text" : "err-text"}`}>{engine.ffmpeg.present && engine.ffprobe.present ? s.toolAvailable : s.toolMissing}</span>
+                              </div>
+                              <div className="engine-tile">
+                                <span>{s.quickjsLabel}</span>
+                                <span className={`mono ${engine.quickjs_recognized ? "ok-text" : "err-text"}`}>{engine.quickjs_recognized ? s.quickjsOk : s.quickjsFail}</span>
+                              </div>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    </details>
+
+                    <div className="card-section" id="about-reelfinch-card" aria-label={s.aboutTitle}>
+                      <div className="settings-row-split">
+                        <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+                          <FinchMark size={44} />
+                          <div className="stack-sm">
+                            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                              <h2 className="card-title" style={{ margin: 0 }}>{s.aboutTitle}</h2>
+                              <span className="badge num mono">v{aboutInfo?.version ?? "1.0.0"}</span>
+                              <span className="badge ok mono">{aboutInfo?.license ?? "GPL-3.0-only"}</span>
+                            </div>
+                            <span className="settings-hint">{s.aboutCopyrightText}</span>
+                          </div>
+                        </div>
+                        <div className="actions-row" style={{ gap: 8 }}>
+                          <button
+                            type="button"
+                            id="btn-about-telegram"
+                            className="btn"
+                            onClick={() => void runAction(() => invoke("open_external_url", { url: aboutInfo?.telegram_url ?? "https://t.me/ApkBlitz" }))}
+                          >
+                            <IconSend size={15} /><span>{s.aboutTelegramBtn}</span><IconExternal size={13} />
+                          </button>
+                          {aboutInfo?.repo_url && (
+                            <button
+                              type="button"
+                              id="btn-about-github"
+                              className="btn"
+                              onClick={() => void runAction(() => invoke("open_external_url", { url: aboutInfo.repo_url }))}
+                            >
+                              <IconStar size={15} /><span>{s.aboutGitHubBtn}</span><IconExternal size={13} />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <p className="settings-hint" style={{ margin: 0 }}>{s.aboutAttributionNote}</p>
+                      <div className="engine-grid">
+                        <div className="engine-tile">
+                          <span>{s.aboutLicenseLabel}</span>
+                          <span className="mono">{aboutInfo?.license ?? "GPL-3.0-only"}</span>
+                        </div>
+                        <div className="engine-tile">
+                          <span>{s.aboutVerifiedCountLabel}</span>
+                          <span className="mono num">{aboutInfo?.completed_downloads_count ?? 0}</span>
+                        </div>
+                      </div>
+                    </div>
+                  </section>
+                </>
+              )}
+            </div>
           </>
         )}
       </main>
@@ -3711,9 +3748,9 @@ export default function App() {
             <p>{renderFilename(activeConflict.title)}</p>
             <div className="card-subtle stack-sm">
               <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>{s.conflictExisting}</span>
-              <span className="mono path-line">{activeConflict.existing_path}</span>
+              <span className="mono path-line selectable">{activeConflict.existing_path}</span>
               <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>{s.conflictSuggested}</span>
-              <span className="mono path-line">{activeConflict.suggested_path}</span>
+              <span className="mono path-line selectable">{activeConflict.suggested_path}</span>
             </div>
             <label className="checkbox-hit">
               <input
@@ -3769,7 +3806,7 @@ export default function App() {
           <div className="modal-dialog" ref={modalRef} id="delete-modal">
             <h2 id="delete-modal-title">{s.deleteModalTitle}</h2>
             <p>{s.deleteModalBody}</p>
-            <div className="card-subtle mono path-line">{deleteTarget.filepath}</div>
+            <div className="card-subtle mono path-line selectable">{deleteTarget.filepath}</div>
             <div className="actions-row" style={{ justifyContent: "flex-end" }}>
               <button type="button" id="btn-delete-cancel" className="btn" onClick={() => setDeleteTarget(null)}>
                 {s.deleteModalCancel}

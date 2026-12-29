@@ -99,7 +99,7 @@ Var RfRelaunchFlag
     !else
       DetailPrint "Offline WebView2 installer was not bundled in this build."
       ${IfNot} ${Silent}
-        MessageBox MB_OK|MB_ICONWARNING "Microsoft Edge WebView2 Evergreen Runtime is required but missing on this PC.$\r$\n$\r$\nInstall it from: ${RF_WV2_URL}$\r$\nSetup cannot verify an offline prerequisite in this build."
+        MessageBox MB_OK|MB_ICONEXCLAMATION "Microsoft Edge WebView2 Evergreen Runtime is required but missing on this PC.$\r$\n$\r$\nInstall it from: ${RF_WV2_URL}$\r$\nSetup cannot verify an offline prerequisite in this build."
       ${EndIf}
       Abort "Missing WebView2 Evergreen runtime."
     !endif

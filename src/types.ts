@@ -246,6 +246,7 @@ export interface MediaPreview {
   is_video_in_playlist: boolean;
   playlist_count: number | null;
   playlist_title: string | null;
+  is_audio_only: boolean;
   available_qualities: MediaQualityOption[];
   audio_tracks: AudioTrackOption[];
   subtitle_tracks: SubtitleTrackOption[];
@@ -331,49 +332,6 @@ export interface BackupImportResult {
   settings_restored: boolean;
   history_count: number;
   archive_count: number;
-}
-
-export interface LegacyDetection {
-  source_dir: string;
-  exists: boolean;
-  has_settings: boolean;
-  has_queue: boolean;
-  has_history: boolean;
-  has_archive: boolean;
-  queue_count: number;
-  history_count: number;
-  archive_count: number;
-}
-
-export interface LegacyMigrationPreview {
-  source_dir: string;
-  settings_present: boolean;
-  dpapi_proxy_present: boolean;
-  dpapi_proxy_decryptable: boolean;
-  queue_total: number;
-  queue_active_to_paused: number;
-  queue_orphaned_parents_cleared: number;
-  history_count: number;
-  archive_count: number;
-  warnings: string[];
-}
-
-export interface LegacyMigrationResult {
-  source_dir: string;
-  migrated_settings: boolean;
-  dpapi_proxy_migrated: boolean;
-  queue_imported: number;
-  queue_normalized_paused: number;
-  orphaned_parents_cleared: number;
-  history_imported: number;
-  archive_imported: number;
-  rollback_available: boolean;
-  warnings: string[];
-}
-
-export interface MigrationRollbackResult {
-  restored: boolean;
-  restored_files: number;
 }
 
 export interface AppErrorPayload {

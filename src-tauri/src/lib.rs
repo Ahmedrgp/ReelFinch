@@ -5176,6 +5176,13 @@ pub fn run() {
         .manage(state)
         .setup(move |app| {
             let handle = app.handle().clone();
+            // Built here instead of from the config so WebView2 allows the Paste button to read the
+            // clipboard without a browser permission prompt.
+            for window in &app.config().app.windows {
+                tauri::WebviewWindowBuilder::from_config(app, window)?
+                    .enable_clipboard_access()
+                    .build()?;
+            }
             apply_main_window_theme(&handle, initial_theme_dark, initial_theme_pure);
 
             if start_minimized {

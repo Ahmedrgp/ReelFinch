@@ -12,6 +12,7 @@
   "app": {
     "windows": [
       {
+        "create": false,
         "title": "ReelFinch",
         "width": 1120,
         "height": 780,

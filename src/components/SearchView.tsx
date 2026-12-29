@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { IconAlert, IconClock, IconDownload, IconSearch, IconVideo } from "./Icons";
+import { IconClock, IconDownload, IconInfo, IconSearch, IconVideo } from "./Icons";
 import { FinchError, FinchIdle, FinchPreview } from "./Illustrations";
 import { formatHms } from "./MediaTools";
 import { isRtl, type LocaleStrings } from "../i18n";
@@ -140,8 +140,8 @@ export function SearchView({ s, lang, onPreviewResult, onQuickAdd }: Props) {
                 : s.searchErrorTitle}
             </h3>
             <p>{errState.message}</p>
-            <div className="notice info">
-              <IconAlert />
+            <div className="notice">
+              <IconInfo />
               <span>{s.searchOutageNote}</span>
             </div>
             <button type="button" id="btn-search-retry" className="btn" onClick={() => void runSearch()}>
