@@ -149,6 +149,10 @@ jobs:
         shell: pwsh
         run: pnpm install --frozen-lockfile
 
+      - name: Fetch and verify pinned media tools
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\fetch_tools.ps1
+
       - name: Build verifier and run early signing smoke-check
         shell: pwsh
         env:
@@ -187,10 +191,6 @@ jobs:
             Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -ErrorAction SilentlyContinue
             Remove-Item -LiteralPath $smokeDir -Recurse -Force -ErrorAction SilentlyContinue
           }
-
-      - name: Fetch and verify pinned media tools
-        shell: pwsh
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\fetch_tools.ps1
 
       - name: Download and verify official Microsoft WebView2 installers (online and offline)
         id: wv2
