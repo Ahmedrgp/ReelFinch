@@ -321,6 +321,23 @@ pub fn build_windows_env_block(overrides: &[(&str, &str)]) -> Vec<u16> {
 #[cfg(windows)]
 static SPAWN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// Run `cmd` with piped stdout/stderr and null stdin while holding `SPAWN_LOCK` only across
+/// `spawn()`, preventing Windows handle-inheritance races with concurrent `spawn_in_job` calls.
+pub(crate) fn output_with_spawn_lock(
+    cmd: &mut std::process::Command,
+) -> std::io::Result<std::process::Output> {
+    use std::process::Stdio;
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let child = {
+        #[cfg(windows)]
+        let _spawn_guard = SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        cmd.spawn()?
+    };
+    child.wait_with_output()
+}
+
 /// Spawn a child process suspended with CREATE_NO_WINDOW, assign to Job Object, then resume.
 #[cfg(windows)]
 pub fn spawn_in_job(

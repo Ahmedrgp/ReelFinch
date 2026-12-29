@@ -111,6 +111,10 @@ export interface LocaleStrings {
   summaryEffectiveFormat: string;
   summaryAudioSubs: string;
   summaryAudioSubsDefault: string;
+  summaryAudioDefault: string;
+  summarySubsOff: string;
+  summarySubsEmbed: string;
+  summarySubsSrt: string;
   summaryDestination: string;
   formatMp4: string;
   formatMp3: string;
@@ -618,6 +622,10 @@ const AR: LocaleStrings = {
   summaryEffectiveFormat: "الصيغة والجودة",
   summaryAudioSubs: "الصوت والترجمة",
   summaryAudioSubsDefault: "افتراضي (بدون ترجمة إضافية)",
+  summaryAudioDefault: "الصوت الافتراضي",
+  summarySubsOff: "بدون ترجمة",
+  summarySubsEmbed: "ترجمة مدمجة",
+  summarySubsSrt: "ملف ترجمة SRT",
   summaryDestination: "مجلد الحفظ",
   formatMp4: "فيديو MP4",
   formatMp3: "صوت MP3",
@@ -1124,6 +1132,10 @@ const EN: LocaleStrings = {
   summaryEffectiveFormat: "Format and quality",
   summaryAudioSubs: "Audio and subtitles",
   summaryAudioSubsDefault: "Default (no extra subtitles)",
+  summaryAudioDefault: "Default audio",
+  summarySubsOff: "no subtitles",
+  summarySubsEmbed: "Embedded subtitles",
+  summarySubsSrt: "SRT subtitles",
   summaryDestination: "Destination",
   formatMp4: "Video MP4",
   formatMp3: "Audio MP3",

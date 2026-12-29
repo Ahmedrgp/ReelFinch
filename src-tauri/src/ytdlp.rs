@@ -105,29 +105,70 @@ pub struct YtdlpRunOptions<'a> {
     pub socket_timeout: u32,
     pub retries: u32,
     pub download_options: &'a DownloadOptions,
+    pub filename_template: Option<&'a str>,
+}
+
+/// Convert a user filename template into a safe yt-dlp output template strictly inside `stage_dir`.
+/// Strips path separators, traversal markers, colons, quotes, and Windows-reserved characters.
+fn render_safe_filename_template(raw: &str) -> String {
+    let mut cleaned = raw.trim().replace("..", "");
+    cleaned.retain(|ch| {
+        !ch.is_control()
+            && !matches!(ch, '/' | '\\' | ':' | '"' | '<' | '>' | '|' | '?' | '*')
+    });
+    let trimmed = cleaned.trim().trim_matches('.');
+    if trimmed.is_empty() {
+        return "%(title).120B.%(ext)s".to_string();
+    }
+    let mapped = trimmed
+        .replace("{title}", "%(title).120B")
+        .replace("{uploader}", "%(uploader).60B")
+        .replace("{channel}", "%(channel).60B")
+        .replace("{id}", "%(id)s")
+        .replace("{date}", "%(upload_date)s")
+        .replace("{upload_date}", "%(upload_date)s")
+        .replace("{resolution}", "%(resolution)s")
+        .replace("{playlist_index}", "%(playlist_index)02d")
+        .replace("{ext}", "%(ext)s");
+    let final_stem = mapped.trim().trim_matches('.');
+    if final_stem.is_empty() {
+        return "%(title).120B.%(ext)s".to_string();
+    }
+    if final_stem.contains("%(ext)s") {
+        final_stem.to_string()
+    } else {
+        format!("{final_stem}.%(ext)s")
+    }
 }
 
 /// Build yt-dlp CLI arguments outputting clean filenames into an isolated per-attempt staging directory.
 pub fn build_ytdlp_args(opts: &YtdlpRunOptions<'_>) -> Vec<String> {
     let dl_opts = opts.download_options;
-    let output_template = match dl_opts
+    let output_template = if let Some(prefix) = dl_opts
         .output_prefix
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        Some(prefix) => {
-            let safe = crate::verify::sanitize_filename_segment(prefix, "item", 120);
-            opts.stage_dir
-                .join(format!("{safe}.%(ext)s"))
-                .to_string_lossy()
-                .to_string()
-        }
-        None => opts
-            .stage_dir
-            .join("%(title).120B.%(ext)s")
+        let safe = crate::verify::sanitize_filename_segment(prefix, "item", 120);
+        opts.stage_dir
+            .join(format!("{safe}.%(ext)s"))
             .to_string_lossy()
-            .to_string(),
+            .to_string()
+    } else {
+        let effective_tpl = dl_opts
+            .filename_template
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                opts.filename_template
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            })
+            .unwrap_or("{title}");
+        let rendered = render_safe_filename_template(effective_tpl);
+        opts.stage_dir.join(rendered).to_string_lossy().to_string()
     };
 
     let mut args = vec![
@@ -538,6 +579,7 @@ mod tests {
             chapter_index: Some(2),
             chapter_title: Some("Highlight".to_string()),
             output_prefix: Some("02 - Highlight".to_string()),
+            filename_template: None,
             sponsorblock_mode: SponsorBlockMode::Remove,
             sponsorblock_categories: vec!["sponsor".to_string(), "intro".to_string(), "invalid".to_string()],
             embed_metadata: true,
@@ -556,6 +598,7 @@ mod tests {
             socket_timeout: 30,
             retries: 3,
             download_options: &dl_opts,
+            filename_template: None,
         });
         assert!(args.contains(&"--download-sections".to_string()));
         assert!(args.contains(&"*4.000-9.000".to_string()));

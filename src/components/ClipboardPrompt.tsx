@@ -2,7 +2,13 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { LOCALES } from "../i18n";
-import type { AppSettings, ClipboardPromptEvent, IntakeReceipt, Language } from "../types";
+import type {
+  AppSettings,
+  ClipboardPromptEvent,
+  IntakeReceipt,
+  Language,
+  ThemeState,
+} from "../types";
 
 export function ClipboardPrompt() {
   const [offer, setOffer] = useState<ClipboardPromptEvent | null>(null);
@@ -10,26 +16,42 @@ export function ClipboardPrompt() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    void invoke<AppSettings>("get_settings")
-      .then((st) => {
+    let active = true;
+
+    const syncThemeAndLang = async () => {
+      try {
+        const [st, ts] = await Promise.all([
+          invoke<AppSettings>("get_settings"),
+          invoke<ThemeState>("get_theme_state"),
+        ]);
+        if (!active) return;
         setLang(st.language);
         document.documentElement.lang = st.language;
         document.documentElement.dir = st.language === "ar" ? "rtl" : "ltr";
-        const isDark = st.theme_mode === "dark" || st.theme_mode === "system";
+        const isDark = ts.resolved_dark;
         document.documentElement.setAttribute("data-theme", isDark ? "dark" : "light");
-      })
-      .catch(() => {});
+        const isPure = (isDark && st.dark_true_black) || (!isDark && st.light_pure_white);
+        document.documentElement.setAttribute("data-variant", isPure ? "pure" : "standard");
+      } catch {
+        // Retain current theme attributes if IPC is momentarily unavailable.
+      }
+    };
+
+    void syncThemeAndLang();
 
     void invoke<ClipboardPromptEvent | null>("get_pending_clipboard_offer")
       .then((res) => {
-        if (res) setOffer(res);
+        if (active && res) setOffer(res);
       })
       .catch(() => {});
 
     const unlistenPromise = listen<ClipboardPromptEvent>("rf-clipboard-offer", (evt) => {
+      if (!active) return;
       setOffer(evt.payload);
+      void syncThemeAndLang();
     });
     return () => {
+      active = false;
       void unlistenPromise.then((fn) => fn());
     };
   }, []);
@@ -85,8 +107,9 @@ export function ClipboardPrompt() {
         maxWidth: 380,
         margin: "0 auto",
         padding: 14,
-        background: "var(--surface-card, #1c1c1c)",
-        border: "1px solid rgba(255,255,255,0.14)",
+        background: "var(--surface)",
+        color: "var(--text-primary)",
+        border: "1px solid var(--border-strong)",
         borderRadius: 12,
         display: "flex",
         flexDirection: "column",
@@ -106,13 +129,13 @@ export function ClipboardPrompt() {
           />
           <path d="M11.5 4.5L12.7 11.2L14.5 9.5" fill="#151515" opacity="0.35" />
         </svg>
-        <strong style={{ fontSize: 13 }}>{s.rf09ClipPromptTitle}</strong>
+        <strong style={{ fontSize: 13, color: "var(--text-primary)" }}>{s.rf09ClipPromptTitle}</strong>
       </div>
       <div
         className="mono"
         style={{
           fontSize: 12,
-          opacity: 0.85,
+          color: "var(--text-secondary)",
           overflow: "hidden",
           textOverflow: "ellipsis",
           whiteSpace: "nowrap",

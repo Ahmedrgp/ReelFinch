@@ -1,5 +1,5 @@
 use crate::error::AppError;
-use crate::models::{DownloadFormat, DownloadOptions, SubsMode};
+use crate::models::{AppSettings, DownloadFormat, DownloadOptions, SubsMode};
 use crate::verify::validate_media_url;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -377,6 +377,52 @@ pub fn build_intake_duplicate_key(
     format!(
         "{media_identity}|scope={effective_scope}|fmt={fmt_str}|q={q_str}|aud={aud_str}|trim={ts_str}..{te_str}|ch={ch_str}|subs={subs_mode_str}:{langs_str}"
     )
+}
+
+/// When `smart_download_enabled` is true, populate default DownloadOptions fields from
+/// saved user preferences without overriding explicit per-request values.
+pub fn apply_smart_defaults(
+    options: &mut DownloadOptions,
+    settings: &AppSettings,
+    explicit_subs_mode: bool,
+    explicit_subs_langs: bool,
+) {
+    if !settings.smart_download_enabled {
+        return;
+    }
+    if options
+        .audio_lang
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or("")
+        .is_empty()
+        && !settings.preferred_audio_lang.trim().is_empty()
+    {
+        options.audio_lang = Some(settings.preferred_audio_lang.trim().to_ascii_lowercase());
+    }
+    if !explicit_subs_mode && options.subs_mode == SubsMode::Off {
+        options.subs_mode = settings.preferred_subs_mode;
+    }
+    if !explicit_subs_langs && options.subs_langs.is_empty() {
+        options.subs_langs = settings
+            .preferred_sub_langs
+            .split(',')
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+            .collect();
+    }
+    if !explicit_subs_mode && !options.subs_auto {
+        options.subs_auto = settings.preferred_subs_auto;
+    }
+    if settings.embed_metadata {
+        options.embed_metadata = true;
+    }
+    if settings.embed_chapters {
+        options.embed_chapters = true;
+    }
+    if settings.embed_thumbnail {
+        options.embed_thumbnail = true;
+    }
 }
 
 /// Validate and normalize any intake request through the single centralized pipeline.

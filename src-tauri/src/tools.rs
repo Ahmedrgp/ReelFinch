@@ -123,7 +123,7 @@ fn run_capture_first_line(exe: &Path, args: &[&str]) -> Option<String> {
         .env("PYTHONIOENCODING", "utf-8");
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
-    let output = cmd.output().ok()?;
+    let output = crate::job::output_with_spawn_lock(&mut cmd).ok()?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     let combined = if !stdout.trim().is_empty() {
@@ -178,7 +178,7 @@ pub fn verify_quickjs_with_ytdlp(yt_dlp: &Option<PathBuf>, quickjs: &Option<Path
     .env("PYTHONIOENCODING", "utf-8");
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
-    let Ok(output) = cmd.output() else {
+    let Ok(output) = crate::job::output_with_spawn_lock(&mut cmd) else {
         return false;
     };
     if !output.status.success() {

@@ -53,9 +53,10 @@ use crate::queue::{
 use crate::store::{now_ms, AppStore};
 use crate::tools::ToolPaths;
 use crate::verify::{
-    attempt_stage_dir, check_disk_space_and_fat32, cleanup_stage_dir, commit_srt_sidecars,
-    commit_staged_file, ensure_path_inside_dir, resolve_conflict_plan, validate_dest_dir,
-    validate_media_url, verify_expected_section_duration, verify_staged_media, ConflictPlan,
+    attempt_stage_dir, check_disk_space_and_fat32, cleanup_failed_stage_dir, cleanup_stage_dir,
+    commit_srt_sidecars, commit_staged_file, ensure_path_inside_dir, resolve_conflict_plan,
+    validate_dest_dir, validate_media_url, verify_expected_section_duration, verify_staged_media,
+    ConflictPlan,
 };
 use crate::win_integration::{
     acquire_single_instance, HostPowerExecutor, PowerBroadcastListener, SingleInstanceGuard,
@@ -1023,6 +1024,7 @@ impl SchedulerCtx {
                 socket_timeout: settings.socket_timeout,
                 retries: settings.retries_count,
                 download_options: &task.options,
+                filename_template: Some(settings.filename_template.as_str()),
             };
             let args = build_ytdlp_args(&run_opts);
 
@@ -1091,7 +1093,11 @@ impl SchedulerCtx {
             let outcome = match run_res {
                 Ok(o) => o,
                 Err(e) => {
-                    let _ = cleanup_stage_dir(&dest_path, &task.attempt_id);
+                    let _ = cleanup_failed_stage_dir(
+                        &dest_path,
+                        &task.attempt_id,
+                        settings.auto_clean_temp,
+                    );
                     self.mark_error(task_id, &e.message);
                     return Err(());
                 }
@@ -1127,7 +1133,11 @@ impl SchedulerCtx {
             ) {
                 Ok(v) => v,
                 Err(ver_err) => {
-                    let _ = cleanup_stage_dir(&dest_path, &task.attempt_id);
+                    let _ = cleanup_failed_stage_dir(
+                        &dest_path,
+                        &task.attempt_id,
+                        settings.auto_clean_temp,
+                    );
                     let msg = if !outcome.stderr_tail.is_empty() && outcome.exit_code != 0 {
                         format!("{} ({})", ver_err.message, outcome.stderr_tail)
                     } else {
@@ -1146,7 +1156,11 @@ impl SchedulerCtx {
                 if let Err(sec_err) =
                     verify_expected_section_duration(&verified.probe_details, expected)
                 {
-                    let _ = cleanup_stage_dir(&dest_path, &task.attempt_id);
+                    let _ = cleanup_failed_stage_dir(
+                        &dest_path,
+                        &task.attempt_id,
+                        settings.auto_clean_temp,
+                    );
                     self.mark_error(task_id, &sec_err.message);
                     return Err(());
                 }
@@ -1168,7 +1182,11 @@ impl SchedulerCtx {
                 ) {
                     Ok(p) => p,
                     Err(e) => {
-                        let _ = cleanup_stage_dir(&dest_path, &task.attempt_id);
+                        let _ = cleanup_failed_stage_dir(
+                            &dest_path,
+                            &task.attempt_id,
+                            settings.auto_clean_temp,
+                        );
                         self.mark_error(task_id, &e.message);
                         return Err(());
                     }
@@ -1189,7 +1207,11 @@ impl SchedulerCtx {
                         ) {
                             Ok(fp) => (fp, committed_sidecars),
                             Err(e) => {
-                                let _ = cleanup_stage_dir(&dest_path, &task.attempt_id);
+                                let _ = cleanup_failed_stage_dir(
+                                    &dest_path,
+                                    &task.attempt_id,
+                                    settings.auto_clean_temp,
+                                );
                                 self.mark_error(task_id, &e.message);
                                 return Err(());
                             }
@@ -1570,7 +1592,7 @@ async fn expand_playlist_urls(
 async fn pick_batch_file() -> Result<Option<String>, AppError> {
     tauri::async_runtime::spawn_blocking(move || {
         let picked = rfd::FileDialog::new()
-            .add_filter("Batch Links", &["byload", "ytdn", "txt"])
+            .add_filter("Text Link Files", &["txt"])
             .pick_file();
         Ok(picked.map(|p| p.to_string_lossy().to_string()))
     })
@@ -3881,6 +3903,8 @@ impl BridgeHandler for AppBridgeHandler {
 
         let dl_fmt = norm_res.format;
         let settings = st.store.load_settings()?;
+        let mut quick_opts = DownloadOptions::default();
+        intake::apply_smart_defaults(&mut quick_opts, &settings, false, false);
         let dest_dir = payload
             .dest_dir
             .filter(|d| !d.trim().is_empty())
@@ -3895,7 +3919,7 @@ impl BridgeHandler for AppBridgeHandler {
             None,
             None,
             payload.quality,
-            DownloadOptions::default(),
+            quick_opts,
             payload.title,
             false,
         ) {
@@ -4307,6 +4331,8 @@ fn dispatch_inbound_cli_args(app: &AppHandle, args: &[String], restore_window: b
                             _ => DownloadFormat::Mp4,
                         };
                         if let Ok(settings) = st.store.load_settings() {
+                            let mut quick_opts = DownloadOptions::default();
+                            intake::apply_smart_defaults(&mut quick_opts, &settings, false, false);
                             let _ = enqueue_task_internal(
                                 app,
                                 &st,
@@ -4316,7 +4342,7 @@ fn dispatch_inbound_cli_args(app: &AppHandle, args: &[String], restore_window: b
                                 None,
                                 None,
                                 parsed.quality,
-                                DownloadOptions::default(),
+                                quick_opts,
                                 None,
                                 false,
                             );
@@ -4610,6 +4636,15 @@ fn submit_intake(
         });
     }
     let settings = state.store.load_settings()?;
+    let mut quick_opts = norm.options.clone();
+    let explicit_subs_mode = req.subs_mode.is_some();
+    let explicit_subs_langs = req.subs_langs.as_ref().is_some_and(|v| !v.is_empty());
+    intake::apply_smart_defaults(
+        &mut quick_opts,
+        &settings,
+        explicit_subs_mode,
+        explicit_subs_langs,
+    );
     let dest_dir = req
         .dest_dir
         .filter(|d| !d.trim().is_empty())
@@ -4624,7 +4659,7 @@ fn submit_intake(
         None,
         None,
         norm.quality_override.clone(),
-        norm.options.clone(),
+        quick_opts,
         req.title,
         req.force_duplicate,
     ) {
@@ -4634,7 +4669,7 @@ fn submit_intake(
             existing_task_id: None,
             canonical_url: intake::redact_url_for_log(&norm.canonical_url),
             effective_scope: norm.effective_scope,
-            duplicate_key: norm.duplicate_key,
+            duplicate_key: rec.duplicate_key.unwrap_or(norm.duplicate_key),
             error_code: None,
             message: "Enqueued cleanly.".to_string(),
             source: req.source.as_str().to_string(),

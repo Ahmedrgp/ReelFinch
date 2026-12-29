@@ -375,8 +375,10 @@ export default function App() {
   const modalRef = useRef<HTMLDivElement | null>(null);
   const libSearchRef = useRef(libSearch);
   const libFilterRef = useRef<LibraryFilter>(libFilter);
+  const settingsRef = useRef<AppSettings | null>(null);
   libSearchRef.current = libSearch;
   libFilterRef.current = libFilter;
+  settingsRef.current = settings;
 
   const s = LOCALES[lang];
   const resolvedDark = themeMode === "dark" || (themeMode === "system" && systemPrefersDark);
@@ -775,7 +777,8 @@ export default function App() {
   );
 
   // Immediately invalidate and clear preview-bound media state whenever the normalized URL changes,
-  // while preserving saved global preferences (quality, format, destDir, conflictPolicy, theme, lang).
+  // while preserving saved global preferences (destDir, conflictPolicy, theme, lang). When smart
+  // defaults are enabled, reset per-video quality/subtitle overrides back to saved defaults.
   const resetPreviewBinding = useCallback((nextNormalizedUrl: string) => {
     probeGenRef.current += 1;
     probeBoundUrlRef.current = nextNormalizedUrl;
@@ -791,7 +794,14 @@ export default function App() {
     setTrimEndText("");
     setAudioFormatId("");
     setPlaylistScope("single");
-  }, []);
+    const saved = settingsRef.current;
+    if (saved?.smart_download_enabled && nextNormalizedUrl) {
+      applyDefaultQuality(saved.default_quality);
+      setSubsMode(saved.preferred_subs_mode);
+      setSubsLangsText(saved.preferred_sub_langs);
+      setSubsAuto(saved.preferred_subs_auto);
+    }
+  }, [applyDefaultQuality]);
 
   const updateUrlInput = useCallback(
     (nextRaw: string) => {
@@ -844,11 +854,20 @@ export default function App() {
       setProbeElapsedSecs(0);
       setProbing(true);
       try {
+        const saved = settingsRef.current;
+        const prefQ = saved?.smart_download_enabled
+          ? saved.default_quality || "1080"
+          : wantedFormat === "mp3"
+            ? "mp3"
+            : wantedQuality;
+        const prefSubs = saved?.smart_download_enabled
+          ? saved.preferred_sub_langs
+          : settings?.preferred_sub_langs ?? "";
         const res = await invoke<MediaPreview>("probe_media_url", {
           url: target,
-          preferredQuality: wantedFormat === "mp3" ? "mp3" : wantedQuality,
+          preferredQuality: prefQ,
           preferredAudioLang: settings?.preferred_audio_lang ?? "",
-          preferredSubLangs: settings?.preferred_sub_langs ?? "",
+          preferredSubLangs: prefSubs,
         });
         // Discard stale/superseded responses unconditionally.
         if (myGen !== probeGenRef.current || norm !== probeBoundUrlRef.current) {
@@ -863,9 +882,10 @@ export default function App() {
         setPlaylistScope(res.is_playlist ? "playlist" : "single");
         const wantAud = (settings?.preferred_audio_lang ?? "").trim().toLowerCase();
         if (wantAud) {
-          const hit = res.audio_tracks.find(
-            (t) => t.language === wantAud || t.language.startsWith(`${wantAud}-`)
-          );
+          const hit = res.audio_tracks.find((t) => {
+            const tl = t.language.toLowerCase();
+            return tl === wantAud || tl.startsWith(`${wantAud}-`);
+          });
           if (hit) setAudioFormatId(hit.format_id);
         }
       } catch (err) {
@@ -946,6 +966,7 @@ export default function App() {
       embed_metadata: embedMetadata,
       embed_chapters: embedChapters,
       embed_thumbnail: embedThumbnail,
+      filename_template: filenameTemplate.trim() || null,
     };
   }, [
     activePreview?.audio_tracks,
@@ -953,6 +974,7 @@ export default function App() {
     embedChapters,
     embedMetadata,
     embedThumbnail,
+    filenameTemplate,
     previewMatchesCurrent,
     settings?.preferred_audio_lang,
     sponsorCats,
@@ -1284,6 +1306,23 @@ export default function App() {
     });
   const savePatch = (patch: Record<string, unknown>) => saveNow("update_settings", { patch });
 
+  const handleQuickPostQueueAction = useCallback(
+    (next: PostQueueAction) => {
+      const prevAction = settingsRef.current?.post_queue_action ?? postQueueAction;
+      setPostQueueAction(next);
+      void invoke<AppSettings>("update_settings", { patch: { post_queue_action: next } })
+        .then((st) => {
+          setSettings(st);
+          setPostQueueAction(st.post_queue_action);
+        })
+        .catch((err) => {
+          setPostQueueAction(prevAction);
+          pushToast("err", extractError(err));
+        });
+    },
+    [postQueueAction, pushToast]
+  );
+
   const applyHotkey = (enabled: boolean) => {
     setHotkeyError(null);
     setHotkeyErrorCode(null);
@@ -1376,6 +1415,37 @@ export default function App() {
   const verifiedBanner =
     sum.total_leaf > 0 && sum.active === 0 && sum.queued === 0 && sum.paused === 0 && sum.succeeded > 0 && sum.failed === 0 && sum.cancelled === 0;
   const isActivelySaving = queue.tasks.some((t) => t.status === "processing" || t.status === "verifying");
+
+  const audioSubsSummary = useMemo(() => {
+    const chosenAud =
+      previewMatchesCurrent && audioFormatId.trim()
+        ? activePreview?.audio_tracks.find((t) => t.format_id === audioFormatId.trim())
+        : undefined;
+    const audioText = chosenAud
+      ? `${chosenAud.label} [${chosenAud.language}]`
+      : s.summaryAudioDefault;
+    let subsModeLabel = s.summarySubsOff;
+    let subsCodes = "";
+    if (subsMode !== "off") {
+      subsModeLabel = subsMode === "embed" ? s.summarySubsEmbed : s.summarySubsSrt;
+      subsCodes = subsLangsText
+        .split(",")
+        .map((x) => x.trim().toLowerCase())
+        .filter(Boolean)
+        .join(", ");
+    }
+    return { audioText, audioIsTrack: Boolean(chosenAud), subsModeLabel, subsCodes };
+  }, [
+    activePreview?.audio_tracks,
+    audioFormatId,
+    previewMatchesCurrent,
+    s.summaryAudioDefault,
+    s.summarySubsEmbed,
+    s.summarySubsOff,
+    s.summarySubsSrt,
+    subsLangsText,
+    subsMode,
+  ]);
 
   const effectiveFormatLabel =
     format === "mp3"
@@ -1943,7 +2013,17 @@ export default function App() {
                 </div>
                 <div className="pre-summary-item">
                   <span className="pre-summary-label">{s.summaryAudioSubs}</span>
-                  <span className="pre-summary-value">{s.summaryAudioSubsDefault}</span>
+                  <span className="pre-summary-value" id="pre-summary-audio-subs">
+                    <bdi dir={audioSubsSummary.audioIsTrack ? "ltr" : "auto"}>{audioSubsSummary.audioText}</bdi>
+                    {" · "}
+                    <bdi>{audioSubsSummary.subsModeLabel}</bdi>
+                    {audioSubsSummary.subsCodes && (
+                      <>
+                        {" "}
+                        <bdi dir="ltr">({audioSubsSummary.subsCodes})</bdi>
+                      </>
+                    )}
+                  </span>
                 </div>
                 <div className="pre-summary-item">
                   <span className="pre-summary-label">{s.summaryDestination}</span>
@@ -2004,7 +2084,7 @@ export default function App() {
                 filenameTemplate={filenameTemplate}
                 onFilenameTemplateChange={setFilenameTemplate}
                 postQueueAction={postQueueAction}
-                onPostQueueActionChange={setPostQueueAction}
+                onPostQueueActionChange={handleQuickPostQueueAction}
                 useArchive={useArchive}
                 onUseArchiveChange={setUseArchive}
                 sponsorMode={sponsorMode}
@@ -3600,8 +3680,20 @@ export default function App() {
                               setBackupPath(picked);
                             }
                             const res = await invoke<BackupImportResult>("import_backup_zip", { inPath: target });
-                            await refreshDataPanel();
-                            await refreshLibrary(libSearch, libFilter);
+                            const [freshSettings, freshTheme, freshQueue] = await Promise.all([
+                              invoke<AppSettings>("get_settings"),
+                              invoke<ThemeState>("get_theme_state"),
+                              invoke<QueueSnapshot>("get_queue_snapshot"),
+                            ]);
+                            applySettings(freshSettings);
+                            setDestDir(freshSettings.default_dir);
+                            setSystemPrefersDark(freshTheme.system_prefers_dark);
+                            setQueue(freshQueue);
+                            await Promise.all([
+                              refreshDataPanel(),
+                              refreshLibrary(libSearch, libFilter),
+                              refreshAutomation(),
+                            ]);
                             pushToast("ok", `${s.backupImported} (${res.format})`);
                           })}>
                             <span>{s.btnImportBackup}</span>

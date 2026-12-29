@@ -695,7 +695,7 @@ pub fn commit_staged_file(
     Ok(clean_display_path(target_path))
 }
 
-/// Delete an attempt staging directory completely (used strictly on cancel/error).
+/// Delete an attempt staging directory completely (used strictly on cancel/remove or when auto_clean_temp is on).
 pub fn cleanup_stage_dir(dest_dir: &Path, attempt_id: &str) -> Result<usize, AppError> {
     let stage = attempt_stage_dir(dest_dir, attempt_id);
     if !stage.exists() {
@@ -711,6 +711,20 @@ pub fn cleanup_stage_dir(dest_dir: &Path, attempt_id: &str) -> Result<usize, App
     fs::remove_dir_all(&stage)
         .map_err(|e| AppError::io(format!("cleanup staging dir failed: {e}")))?;
     Ok(removed)
+}
+
+/// Clean up a failed attempt staging directory only when `auto_clean_temp` is enabled.
+/// Successful commits and explicit user cancels always remove staging files regardless.
+pub fn cleanup_failed_stage_dir(
+    dest_dir: &Path,
+    attempt_id: &str,
+    auto_clean_temp: bool,
+) -> Result<usize, AppError> {
+    if auto_clean_temp {
+        cleanup_stage_dir(dest_dir, attempt_id)
+    } else {
+        Ok(0)
+    }
 }
 
 #[cfg(test)]

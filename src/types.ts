@@ -23,6 +23,7 @@ export interface DownloadOptions {
   chapter_index?: number | null;
   chapter_title?: string | null;
   output_prefix?: string | null;
+  filename_template?: string | null;
   sponsorblock_mode: SponsorBlockMode;
   sponsorblock_categories: string[];
   embed_metadata: boolean;

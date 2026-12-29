@@ -142,6 +142,8 @@ pub struct DownloadOptions {
     #[serde(default)]
     pub output_prefix: Option<String>,
     #[serde(default)]
+    pub filename_template: Option<String>,
+    #[serde(default)]
     pub sponsorblock_mode: SponsorBlockMode,
     #[serde(default)]
     pub sponsorblock_categories: Vec<String>,
