@@ -1,6 +1,6 @@
 # Building ReelFinch From Corresponding Source (Windows x64)
 
-ReelFinch is licensed under **GPL-3.0-only**. This document provides reproducible instructions to build both the Windows x64 NSIS Installer and the Portable Lite ZIP from the Corresponding Source archive (`ReelFinch_1.0.0_source.zip`).
+ReelFinch is licensed under **GPL-3.0-only**. This document provides reproducible instructions to build both the Windows x64 NSIS Installer and the Portable Lite ZIP from the Corresponding Source archive (`ReelFinch_1.1.0_source.zip`).
 
 ## 1. Prerequisites
 
@@ -14,7 +14,7 @@ ReelFinch is licensed under **GPL-3.0-only**. This document provides reproducibl
 ## 2. Unpack and Install Dependencies
 
 ```powershell
-Expand-Archive -Path .\ReelFinch_1.0.0_source.zip -DestinationPath .\ReelFinch-build
+Expand-Archive -Path .\ReelFinch_1.1.0_source.zip -DestinationPath .\ReelFinch-build
 Set-Location .\ReelFinch-build
 pnpm install --frozen-lockfile
 ```
@@ -41,14 +41,14 @@ Provide an `-OutDir` path outside the source tree:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\package_release.ps1 `
-  -Version 1.0.0 `
+  -Version 1.1.0 `
   -OutDir ..\ReelFinch-out `
   -SkipSourceArchive
 ```
 
 Outputs placed in `..\ReelFinch-out\`:
-- `ReelFinch_1.0.0_x64-setup.exe` (NSIS per-user installer, `webviewInstallMode: skip`)
-- `ReelFinch_1.0.0_x64-portable.zip` (Portable Lite with `portable.marker` and `rf_portable_updater.exe`)
+- `ReelFinch_1.1.0_x64-setup.exe` (NSIS per-user installer, `webviewInstallMode: skip`)
+- `ReelFinch_1.1.0_x64-portable.zip` (Portable Lite with `portable.marker` and `rf_portable_updater.exe`)
 - `SHA256SUMS.txt`
 - `installer-latest.json` and `portable-latest.json`
 - `RELEASE_NOTES.md`

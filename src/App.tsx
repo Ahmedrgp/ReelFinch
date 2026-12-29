@@ -3327,7 +3327,7 @@ export default function App() {
 
                       <div className="rf-update-meta-line" id="app-update-version-mode">
                         <span className="mono num" id="app-update-version">
-                          v{appUpdate?.current_version ?? runtimeMode?.app_version ?? "1.0.1"}
+                          v{appUpdate?.current_version ?? runtimeMode?.app_version ?? "1.1.0"}
                         </span>
                         <span aria-hidden="true">·</span>
                         <span id="app-update-pkg-kind">
@@ -3446,7 +3446,7 @@ export default function App() {
                               .catch((err) => {
                                 const msg = extractError(err);
                                 setAppUpdate((prev) => ({
-                                  current_version: prev?.current_version ?? runtimeMode?.app_version ?? "1.0.1",
+                                  current_version: prev?.current_version ?? runtimeMode?.app_version ?? "1.1.0",
                                   package_kind: prev?.package_kind ?? (runtimeMode?.is_portable ? "portable" : "installer"),
                                   status: "error",
                                   latest_version: prev?.latest_version ?? null,
@@ -3721,7 +3721,7 @@ export default function App() {
                           <div className="stack-sm">
                             <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                               <h2 className="card-title" style={{ margin: 0 }}>{s.aboutTitle}</h2>
-                              <span className="badge num mono">v{aboutInfo?.version ?? "1.0.0"}</span>
+                              <span className="badge num mono">v{aboutInfo?.version ?? "1.1.0"}</span>
                               <span className="badge ok mono">{aboutInfo?.license ?? "GPL-3.0-only"}</span>
                             </div>
                             <span className="settings-hint">{s.aboutCopyrightText}</span>

@@ -1,161 +1,159 @@
 <p align="center">
-  <img src="docs/assets/reelfinch-hero-banner.svg" alt="ReelFinch: Desktop YouTube and media downloader for Windows 10/11 x64" width="100%" />
-</p>
-
-<p align="center">
-  <strong>Desktop YouTube &amp; media downloader for Windows 10/11 x64.</strong><br />
-  Built with Rust, Tauri 2, and React. Every completed download is staged, verified with <code>ffprobe</code>, and committed atomically.
-</p>
-
-<p align="center">
-  <img src="https://img.shields.io/badge/Windows-10%2F11%20x64-1F1F1F?style=flat-square&amp;labelColor=151515&amp;color=FF812D" alt="Platform Windows 10/11 x64" />
-  <img src="https://img.shields.io/badge/Rust%20%2B%20Tauri%202-React-1F1F1F?style=flat-square&amp;labelColor=151515&amp;color=C8BCB0" alt="Stack Rust Tauri 2 React" />
-  <img src="https://img.shields.io/badge/License-GPL--3.0--only-1F1F1F?style=flat-square&amp;labelColor=151515&amp;color=63D49B" alt="License GPL-3.0-only" />
-  <img src="https://img.shields.io/badge/Privacy-Zero%20Telemetry-1F1F1F?style=flat-square&amp;labelColor=151515&amp;color=63D49B" alt="Privacy Zero Telemetry" />
-  <img src="https://img.shields.io/badge/UI-AR%20RTL%20%C2%B7%20EN%20LTR-1F1F1F?style=flat-square&amp;labelColor=151515&amp;color=FF9644" alt="Languages Arabic RTL and English LTR" />
-  <a href="https://t.me/ApkBlitz"><img src="https://img.shields.io/badge/Telegram-ApkBlitz-1F1F1F?style=flat-square&amp;labelColor=151515&amp;color=FF812D" alt="Telegram ApkBlitz" /></a>
-</p>
-
----
-
-## Interface Preview
-
-<p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/preview-en-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/preview-en-light.png" />
-    <img src="docs/assets/preview-en-dark.png" alt="ReelFinch Download view showing live preview, format selection, and dark glass interface" width="92%" />
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-banner-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-banner-light.svg" />
+    <img src="docs/assets/hero-banner-dark.svg" alt="ReelFinch 1.1.0: YouTube and media downloader for Windows 10/11" width="100%" />
   </picture>
 </p>
 
-<table align="center">
+<p align="center">
+  <strong>English</strong> &nbsp;|&nbsp; <a href="README.ar.md">العربية</a>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Windows-10%2F11%20x64-FF812D?style=flat-square&amp;labelColor=151515" alt="Windows 10/11 x64" />
+  <img src="https://img.shields.io/badge/version-1.1.0-FF812D?style=flat-square&amp;labelColor=151515" alt="Version 1.1.0" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--only-FF812D?style=flat-square&amp;labelColor=151515" alt="License GPL-3.0-only" /></a>
+  <img src="https://img.shields.io/badge/telemetry-zero-FF812D?style=flat-square&amp;labelColor=151515" alt="Zero telemetry" />
+  <a href="https://t.me/ApkBlitz"><img src="https://img.shields.io/badge/Telegram-ApkBlitz-FF812D?style=flat-square&amp;labelColor=151515" alt="Telegram channel ApkBlitz" /></a>
+</p>
+
+<p align="center">
+  <a href="#download">Download</a> ·
+  <a href="#screenshots">Screenshots</a> ·
+  <a href="#how-it-works">How It Works</a> ·
+  <a href="#browser-extension">Browser Extension</a> ·
+  <a href="#build-from-source">Build from Source</a>
+</p>
+
+ReelFinch is a free Windows app that downloads videos, audio, playlists, and channels from YouTube and other sites supported by [yt-dlp](https://github.com/yt-dlp/yt-dlp). It checks every finished file with `ffprobe` before moving it to your folder, so a broken download never shows up as done.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-download-en-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-download-en-light.png" />
+    <img src="docs/assets/hero-download-en-dark.png" alt="ReelFinch download screen with a video preview, the qualities that video has, and the save folder" width="100%" />
+  </picture>
+</p>
+
+## Screenshots
+
+<table>
   <tr>
-    <td align="center" width="33.3%">
-      <img src="docs/assets/preview-ar-dark.png" alt="ReelFinch native Arabic RTL interface" width="100%" /><br />
-      <sub><strong>Native Arabic RTL</strong> (bundled Cairo)</sub>
+    <td width="50%" valign="top">
+      <img src="docs/assets/download-ar-dark.png" alt="ReelFinch download screen in Arabic, laid out right to left" width="100%" /><br />
+      <strong>Arabic, right to left</strong><br />
+      <sub>The whole window mirrors, not only the text.</sub>
     </td>
-    <td align="center" width="33.3%">
-      <img src="docs/assets/automation-ar-dark.png" alt="ReelFinch Channel Monitoring and Scheduler" width="100%" /><br />
-      <sub><strong>Baseline Channel Monitoring &amp; Scheduler</strong></sub>
+    <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-download-en-light.png" />
+        <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-download-en-dark.png" />
+        <img src="docs/assets/hero-download-en-light.png" alt="The same download screen in another theme" width="100%" />
+      </picture><br />
+      <strong>4 themes</strong><br />
+      <sub>Graphite, true black, ivory, and white. The Windows 11 title bar follows.</sub>
     </td>
-    <td align="center" width="33.3%">
-      <img src="docs/assets/queue-en-dark.png" alt="ReelFinch Verified Queue view" width="100%" /><br />
-      <sub><strong>Verified Queue &amp; Real Progress</strong></sub>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/assets/queue-en-dark.png" alt="ReelFinch queue with three saved videos and a fourth one in preparation" width="100%" /><br />
+      <strong>Saved means checked</strong><br />
+      <sub>An item shows Saved only after <code>ffprobe</code> has read the file. You can pause, reorder, or retry items.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/assets/update-dialog-dark.png" alt="ReelFinch update window with the download size, release notes, Update now, and Remind me later" width="100%" /><br />
+      <strong>Updates of about 7 MB</strong><br />
+      <sub>You see the size and the notes first. Remind me later hides the prompt for 7 days.</sub>
     </td>
   </tr>
 </table>
 
----
+<p align="center">
+  <img src="docs/assets/settings-ar-oled.png" alt="ReelFinch settings in Arabic on true black: the four tabs, and the three browser extension steps" width="100%" /><br />
+  <sub>Settings in 4 tabs, shown in Arabic on true black. Switches save right away. The browser extension steps are on the left.</sub>
+</p>
 
-<div dir="rtl" align="right">
+<p align="center">
+  <img src="docs/assets/installer-dark-bilingual.png" alt="ReelFinch setup window in English and in Arabic, side by side" width="100%" /><br />
+  <sub>The Windows setup in English and Arabic. It follows your Windows language.</sub>
+</p>
 
-## نظرة سريعة بالعربية
+## Download
 
-**ReelFinch** برنامج سطح مكتب مفتوح المصدر لتنزيل الفيديوهات والصوتيات وقوائم التشغيل على **Windows 10/11 x64**، مبني بـ **Rust + Tauri 2 + React** بواجهة عربية وإنجليزية.
+Get the files from the [latest release](../../releases/latest).
 
-- **التحقق من الملفات:** يُحفظ كل ملف في مجلد مؤقت ويُفحص عبر `ffprobe` قبل نقله إلى المكتبة، دون حالات نجاح وهمية.
-- **الخصوصية:** بدون تتبع أو حسابات سحابية، مع تشفير إعدادات البروكسي ورموز الاقتران عبر Windows DPAPI، وقائمة Jump List ثابتة بلا روابط خاصة.
-- **أهم الميزات:** معاينة فورية للرابط، قص زمني، اختيار فصول محددة، اختيار مسارات الصوت والترجمة، متابعة القنوات الجديدة دون تنزيل القديم، جدولة التنزيلات، وإضافة متصفح Manifest V3 باقتران من 6 أرقام.
-- **قناة المجتمع الرسمية على تيليجرام:** [t.me/ApkBlitz](https://t.me/ApkBlitz)
+| Package | Size | Best for | WebView2 |
+| --- | --- | --- | --- |
+| **`ReelFinch_1.1.0_x64-setup.exe`** | ~86&nbsp;MB | Most people. Start here. | Downloaded from Microsoft only if your PC does not have it |
+| `ReelFinch_1.1.0_x64-offline-setup.exe` | ~370&nbsp;MB | PCs with no internet | Included |
+| `ReelFinch_1.1.0_x64-portable.zip` | ~107&nbsp;MB | USB drives and folders you move around | Uses the one on the PC, and tells you if it is missing |
 
-</div>
+- **Updates:** after the first install, the app downloads one `core.zip` of about 7 MB. Its Minisign signature and SHA-256 are checked before anything is replaced.
+- **Portable:** settings, queue, and logs stay in `data\` next to the app, downloads go to `.\downloads`, and nothing is written to AppData.
+- **SmartScreen:** the files do not have a Windows (Authenticode) publisher signature yet, so Windows may show an unknown publisher warning. Compare the file with `SHA256SUMS.txt` from the release page.
 
----
+## What it does
 
-## Core Capabilities
-
-| Area | What ReelFinch Does |
+| Area | Details |
 | --- | --- |
-| **Live Preview &amp; Formats** | URL-bound preview with monotonic request cancellation, bounded timeout, MP4/MP3 output, quality fallback warnings, live-stream detection, and bilingual retry. |
-| **Visual Trim &amp; Chapters** | Interactive dual-handle timeline trim (`HH:MM:SS`) with duration validation, plus selective non-contiguous chapter downloads as cleanly numbered standalone files. |
-| **Audio, Subtitles &amp; Smart Presets** | Audio track selection, embedded or `.srt` sidecar subtitles, optional SponsorBlock mark/remove, metadata/chapter/thumbnail embedding, and saved Smart Download defaults. |
-| **Search &amp; Baseline Channel Monitoring** | Built-in YouTube video/channel search plus baseline-seeded subscriptions that track only new uploads without downloading historical backlogs; partial enqueue errors are retained honestly. |
-| **Wake-Safe Scheduler &amp; System Tray** | One-time/daily/weekly schedules with single-fire sleep/wake catch-up and missed-schedule review after full exit; System Tray tooltip with live speed/ETA, per-job Pause/Resume, and Privacy Mode. |
-| **Unified Intake &amp; Companion Extension** | Single validated Rust intake pipeline for direct URLs, batch files (`.byload`, `.ytdn`, `.txt`), `reelfinch://`/`byload://` protocol URIs, drag-and-drop, and Chromium MV3 extension with canonical media+options deduplication. |
-| **Native Windows Integration** | `ITaskbarList3` progress with pinned-job support, high-contrast numeric overlay badge trial, Explorer restart rebind, grouped completion notifications with Privacy Mode, opt-in Win32 clipboard listener (OFF by default), opt-in global paste hotkey with conflict detection, and static Jump List tasks. |
-| **Crash-Safe Storage &amp; Dual-Channel Updates** | Atomic queue writes with coalesced background saving, `queue.recovery.json` fallback banner with Retry Save, journaled portable self-updates with interrupted-swap recovery, and detached Minisign-verified HTTPS update channels (`installer` and `portable`). |
+| **Preview** | A YouTube link shows its title, length, and real quality list in about 4 to 5 seconds on our test connection. Save as MP4 or MP3. |
+| **Queue** | Files download to a temporary folder, get checked, then move into place. The queue survives a crash or a restart. |
+| **Cut and choose** | Trim by time, pick chapters, choose the audio track, and save subtitles inside the video or as `.srt`. SponsorBlock can mark or remove sponsor segments. |
+| **Channels** | Follow a channel and get only new uploads. The old ones are recorded as already seen, not downloaded. |
+| **Schedule** | Run once, daily, or weekly. If the PC was asleep, the job runs once after it wakes up. |
+| **Windows** | Tray menu, grouped notifications, a global paste shortcut, and `.txt` link lists. |
+| **Privacy** | No account and no telemetry. Proxy settings are encrypted with Windows DPAPI and kept out of the logs. |
 
----
+## How It Works
 
-## Windows Installer vs Portable Lite ZIP
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/architecture-light.svg" />
+    <img src="docs/assets/architecture-dark.svg" alt="Download path: browser extension, rf_native_host.exe, ReelFinch, yt-dlp with QuickJS, ffprobe check, then your folder. Update path: core.zip, verify, rf_updater.exe, first 60 seconds, keep or roll back." width="100%" />
+  </picture>
+</p>
 
-ReelFinch ships two separate Windows x64 packages sharing the same core engine and bundled media tools (`yt-dlp.exe`, `ffmpeg.exe`, `ffprobe.exe`, `qjs.exe`):
+- `yt-dlp`, `ffmpeg`, and `qjs` run inside a Windows Job Object, so cancelling a download also ends every process it started.
+- `rf_native_host.exe` answers only the ReelFinch extension ID. The extension never sees a token, a port, or a full folder path.
+- The updater keeps the old files until the new version reports that it started. If the new version crashes in its first 60 seconds, the old files come back.
 
-| Feature | Windows Setup EXE (`x64-setup.exe`) | Portable Lite ZIP (`x64-portable.zip`) |
-| --- | --- | --- |
-| **Storage location** | Standard user profile (`%LOCALAPPDATA%\ReelFinch`) | Strictly isolated next to `reelfinch.exe` (`data/`, `downloads/`) |
-| **WebView2 Evergreen runtime** | Verified offline Microsoft Evergreen installer bundled and run **only if missing** | Omitted to keep ZIP compact; shows bilingual guidance dialog with official Microsoft link if missing |
-| **Updates** | Signed `installer` HTTPS channel (`Minisign` + `SHA-256`) | Signed `portable` HTTPS channel with journaled crash-safe rollback |
-| **Shortcuts &amp; uninstall** | Desktop/Start Menu options; preserves user downloads &amp; data by default on upgrade/uninstall | Extract anywhere (USB/folder); zero registry writes by default |
-| **Browser extension** | Optional pairing guidance only (never silently installs) | Optional pairing guidance only (never silently installs) |
+## Browser Extension
 
----
+<p align="center">
+  <img src="docs/assets/extension-youtube-dark.png" alt="A YouTube video page with the ReelFinch button, next to the toolbar popup with quality, format, and folder choices" width="100%" />
+</p>
 
-## Browser Companion Extension (`browser_extension/`)
+Click the ReelFinch icon in the browser toolbar, choose the quality, video or audio, and the folder, then click **Send to ReelFinch**. You can also right-click a page or a link. It works in Chrome, Edge, and Brave.
 
-ReelFinch includes a lightweight, local-only **Manifest V3** companion extension located inside `browser_extension/`. It never injects authentication tokens into web pages, never installs silently, and pairs explicitly via a short-lived **6-digit code** approved inside ReelFinch (`Settings -> Browser Companion`).
+The extension also adds a ReelFinch button under YouTube videos. The current YouTube layout cuts off the panel that this button opens, so use the toolbar popup for now.
 
-### Supported Chromium Browsers (Manual Load Unpacked)
-- **Google Chrome** (`chrome://extensions`)
-- **Brave** (`brave://extensions`)
-- **Comet** (`chrome://extensions`)
-- **Microsoft Edge** (`edge://extensions`)
-- **Opera** (`opera://extensions`)
-- **Vivaldi** (`vivaldi://extensions`)
+It is not on the Chrome Web Store, and setup never installs it for you. To add it:
 
-To load locally:
-1. Open your browser's Extensions page and enable **Developer mode**.
-2. Click **Load unpacked** and select the `browser_extension` folder inside your ReelFinch installation or portable directory.
-3. Click **Pair** in the extension popup, confirm the matching 6-digit code in ReelFinch Settings, and click **Approve Pairing**.
+1. Open your browser's extensions page (`chrome://extensions`, `edge://extensions`, or `brave://extensions`).
+2. Turn on **Developer mode**.
+3. Click **Load unpacked** and pick the `browser_extension` folder from the ReelFinch folder.
 
-Features include a single ReelFinch button under YouTube videos (off the player controls, auto-hidden in fullscreen), an on-demand popover for Quality/Audio/Folder, quick Hide/Snooze/Disable controls, toolbar popup fallback, and instant client revocation (`HTTP 401`).
+The same steps are in **Settings, System and Browser**, with buttons that open the page and copy the folder path. There is no pairing code. The portable version asks before it connects to your browsers.
 
-> **Note:** Firefox (WebExtensions MV2/MV3 packaging) is planned separately and is not yet bundled in `v1.0.0`.
+## Build from Source
 
----
+You need Rust (MSVC), Node.js 22 or newer, pnpm 10, and the Visual Studio C++ build tools.
 
-## Security, Verification &amp; Signing Transparency
-
-- **Cryptographic Release Verification:** Every release candidate generates `SHA256SUMS.txt`, detached `Minisign` `.sig` files, and signed dual-channel manifests (`installer-latest.json.sig`, `portable-latest.json.sig`). Update checks strictly enforce version (rejecting downgrades/replays), architecture (`x86_64`), channel separation, exact byte size, and SHA-256 match.
-- **Production vs Test Isolation:** Test updater override variables are compiled out of default production release binaries (`test-updater-overrides` disabled).
-- **Authenticode Code-Signing Status:** Binaries are currently **`NotSigned`** for Windows Authenticode pending certificate provisioning (free open-source code signing via SignPath.io or an owner-provisioned certificate is tracked for public release). Minisign update verification is independent of Authenticode.
-- **Privacy:** Zero telemetry, zero analytics beacons, zero cloud accounts. Sensitive proxy settings and paired extension client records are encrypted at rest with Windows DPAPI and redacted from logs, notifications, and Jump Lists.
-- **Build &amp; Audit Docs:**
-  - [BUILD_FROM_SOURCE.md](BUILD_FROM_SOURCE.md) for reproducing builds from source or `ReelFinch_1.0.0_source.zip`
-  - [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [docs/LICENSE_AND_PACKAGE_AUDIT.md](docs/LICENSE_AND_PACKAGE_AUDIT.md) for exact per-artifact license and dependency details
-  - [NOTICE](NOTICE) for formal copyright and attribution terms
-
----
-
-## Community &amp; Support
-
-If you find ReelFinch useful:
-- Star this repository on GitHub.
-- Join the Telegram channel for updates and feedback: **[t.me/ApkBlitz](https://t.me/ApkBlitz)**.
-
-Settings also includes an **About ReelFinch** section and a one-time dismissible reminder after 5 completed downloads.
-
----
-
-## Environment Overrides (Testing &amp; Isolation)
-
-- `REELFINCH_DATA_DIR`: Redirects `settings.json`, `queue.json`, `history.json`, and `error.log` to an isolated folder.
-- `REELFINCH_TOOLS_DIR`: Overrides discovery of `yt-dlp.exe`, `ffmpeg.exe`, `ffprobe.exe`, and `qjs.exe`.
-- `REELFINCH_REPO_URL`: Optional compile-time variable to enable the in-app GitHub repository / Star button without hardcoding personal repository paths in source.
-
----
-
-## Copyright &amp; GNU GPL v3.0 Enforcement Notice
-
-```text
-ReelFinch
-Copyright (c) 2026 ReelFinch Project
-License: GNU General Public License v3.0 only (GPL-3.0-only)
+```powershell
+pnpm install --frozen-lockfile
+powershell -ExecutionPolicy Bypass -File .\scripts\fetch_tools.ps1
+pnpm build
+cargo test --manifest-path .\src-tauri\Cargo.toml
 ```
 
-This program is free software licensed exclusively under the **GNU General Public License v3.0 (`GPL-3.0-only`)**. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+`fetch_tools.ps1` downloads `yt-dlp`, `ffmpeg`, `ffprobe`, and `qjs`, and checks their SHA-256. Packaging and signing steps are in [BUILD_FROM_SOURCE.md](BUILD_FROM_SOURCE.md). Licenses of the bundled tools are in [LICENSE_AND_PACKAGE_AUDIT.md](docs/LICENSE_AND_PACKAGE_AUDIT.md).
 
-In compliance with GNU GPL v3.0 Sections 4, 5, and 7:
-- Redistributions and forks **must preserve** all original copyright notices, `LICENSE`, and `NOTICE` files intact.
-- Anyone conveying modified binaries, installers, or portable bundles **must prominently mark** the work as modified and provide the complete **Corresponding Source code** under `GPL-3.0-only`.
-- Removing attribution notices or distributing closed-source derivatives violates GNU GPL v3.0.
+## License and Community
+
+ReelFinch is licensed under [GPL-3.0-only](LICENSE). If you share a modified build, keep [NOTICE](NOTICE) and the copyright lines, say that you changed it, and publish the matching source. Third-party licenses are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+Release news and questions: [t.me/ApkBlitz](https://t.me/ApkBlitz). If the app is useful to you, a star on this repository helps other people find it.
+
+Copyright (c) 2026 ReelFinch Project

@@ -80,10 +80,19 @@ fn rf11_readme_notice_and_hero_svg_hygiene() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
     let readme = fs::read_to_string(root.join("README.md")).expect("README.md exists");
     let notice = fs::read_to_string(root.join("NOTICE")).expect("NOTICE exists");
-    let svg = fs::read_to_string(root.join("docs/assets/reelfinch-hero-banner.svg"))
-        .expect("hero svg exists");
+    let readme_ar = fs::read_to_string(root.join("README.ar.md")).expect("README.ar.md exists");
+    let hero_dark = fs::read_to_string(root.join("docs/assets/hero-banner-dark.svg"))
+        .expect("dark hero svg exists");
+    let hero_light = fs::read_to_string(root.join("docs/assets/hero-banner-light.svg"))
+        .expect("light hero svg exists");
 
-    for (label, text) in [("README.md", &readme), ("NOTICE", &notice), ("hero.svg", &svg)] {
+    for (label, text) in [
+        ("README.md", &readme),
+        ("README.ar.md", &readme_ar),
+        ("NOTICE", &notice),
+        ("hero-banner-dark.svg", &hero_dark),
+        ("hero-banner-light.svg", &hero_light),
+    ] {
         assert!(!text.contains('\u{2014}'), "em dash found in {label}");
         assert!(!text.contains('\u{2013}'), "en dash found in {label}");
         assert!(!text.contains('@'), "unexpected '@' (email/handle check) in {label}");
@@ -91,18 +100,28 @@ fn rf11_readme_notice_and_hero_svg_hygiene() {
     assert!(readme.contains("https://t.me/ApkBlitz"));
     assert!(notice.contains("Copyright (c) 2026 ReelFinch Project"));
     assert!(notice.contains("GPL-3.0-only"));
-    assert!(readme.contains("docs/assets/reelfinch-hero-banner.svg"));
-    assert!(readme.contains("docs/assets/preview-en-dark.png"));
-    assert!(readme.contains("docs/assets/preview-en-light.png"));
-    assert!(readme.contains("docs/assets/preview-ar-dark.png"));
-    assert!(readme.contains("docs/assets/automation-ar-dark.png"));
-    assert!(readme.contains("docs/assets/queue-en-dark.png"));
+    // Every local asset each README points to must exist on disk.
+    for (label, text) in [("README.md", &readme), ("README.ar.md", &readme_ar)] {
+        let assets: Vec<&str> = text
+            .split('"')
+            .filter(|part| part.starts_with("docs/assets/"))
+            .collect();
+        assert!(assets.contains(&"docs/assets/hero-banner-dark.svg"), "dark hero missing in {label}");
+        assert!(assets.contains(&"docs/assets/hero-banner-light.svg"), "light hero missing in {label}");
+        for asset in assets {
+            assert!(root.join(asset).is_file(), "{label} points to a missing file: {asset}");
+        }
+    }
 
     if let Ok(user) = std::env::var("USERNAME") {
         if user.len() >= 4 {
             assert!(
                 !readme.to_lowercase().contains(&user.to_lowercase()),
                 "host username leaked in README.md"
+            );
+            assert!(
+                !readme_ar.to_lowercase().contains(&user.to_lowercase()),
+                "host username leaked in README.ar.md"
             );
             assert!(
                 !notice.to_lowercase().contains(&user.to_lowercase()),
