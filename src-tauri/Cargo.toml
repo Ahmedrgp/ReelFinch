@@ -1,6 +1,6 @@
 [package]
 name = "reelfinch"
-version = "1.0.0"
+version = "1.0.1"
 description = "ReelFinch desktop media downloader"
 license = "GPL-3.0-only"
 edition = "2021"
@@ -17,10 +17,12 @@ path = "src/main.rs"
 [[bin]]
 name = "rf_bench"
 path = "src/bin/rf_bench.rs"
+required-features = ["dev-tools"]
 
 [[bin]]
 name = "rf_verify_update"
 path = "src/bin/rf_verify_update.rs"
+required-features = ["dev-tools"]
 
 [[bin]]
 name = "rf_portable_updater"
@@ -34,6 +36,8 @@ default = []
 # Compile-time gate enabling test/staging updater endpoint, key, metered, and pause-barrier overrides.
 # Production release builds MUST NOT enable this feature.
 test-updater-overrides = []
+# Developer-only CLI binaries (benchmarks and signature verifier). Never bundled into user installs.
+dev-tools = []
 
 [dependencies]
 tauri = { version = "2", features = ["tray-icon"] }

@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version (e.g. 1.0.0; defaults to Cargo.toml version)"
+        description: "Release version (e.g. 1.0.1; defaults to Cargo.toml version)"
         required: false
         default: ""
       prerelease:
@@ -40,7 +40,7 @@ jobs:
               $ver = "${{ github.ref_name }}".TrimStart("v")
             } else {
               $cargo = Get-Content "src-tauri/Cargo.toml" -Raw
-              if ($cargo -match '(?m)^version\s*=\s*"([^"]+)"') {
+              if ($cargo -match '(?ms)\[package\].*?^version\s*=\s*"([^"]+)"') {
                 $ver = $Matches[1]
               } else {
                 throw "Could not determine version from src-tauri/Cargo.toml"
@@ -49,6 +49,9 @@ jobs:
           }
           if ($ver -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
             throw "Invalid version format: $ver"
+          }
+          if ($ver -eq "1.0.0") {
+            throw "Refusing to build or publish version 1.0.0 from CI (legacy private tag)."
           }
           $tag = "v$ver"
           $repoUrl = "${{ github.server_url }}/${{ github.repository }}"
@@ -60,6 +63,57 @@ jobs:
           "download_base=$downloadBase" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "prod_update_base=$prodUpdateBase" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           Write-Output "Resolved version=$ver tag=$tag repo=$repoUrl"
+
+      - name: Check version parity and release notes
+        shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\check_release.ps1 `
+            -Version "${{ steps.meta.outputs.version }}"
+
+      - name: Check tag and existing release safety guards
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $headSha = (git rev-parse HEAD).Trim()
+
+          # Check if remote tag exists and peels to a different commit.
+          $tagLines = @(git ls-remote --tags origin "refs/tags/$tag" "refs/tags/$tag^{}" 2>&1)
+          if ($LASTEXITCODE -ne 0) {
+            throw "Failed querying remote tags for ${tag}: $($tagLines | Out-String)"
+          }
+          $peeledSha = ""
+          $lightSha = ""
+          foreach ($line in $tagLines) {
+            if ($line -match '^([0-9a-f]{40})\s+refs/tags/[^^]+\^\{\}$') {
+              $peeledSha = $Matches[1]
+            } elseif ($line -match '^([0-9a-f]{40})\s+refs/tags/') {
+              $lightSha = $Matches[1]
+            }
+          }
+          $remoteTagCommit = if ($peeledSha) { $peeledSha } else { $lightSha }
+          if (-not [string]::IsNullOrWhiteSpace($remoteTagCommit) -and $remoteTagCommit -ne $headSha) {
+            throw "Remote tag $tag already exists on commit $remoteTagCommit, which differs from HEAD $headSha. Refusing to attach new binaries to old source."
+          }
+
+          # Refuse to clobber files on an already-published (non-draft) GitHub Release.
+          $ErrorActionPreference = "Continue"
+          $relOut = gh release view $tag --json isDraft,url 2>&1
+          $ghExit = $LASTEXITCODE
+          $ErrorActionPreference = "Stop"
+          if ($ghExit -eq 0) {
+            $rel = ($relOut | Out-String) | ConvertFrom-Json
+            if (-not $rel.isDraft) {
+              throw "A published GitHub Release already exists for $tag ($($rel.url)). Refusing to clobber published release artifacts."
+            }
+            Write-Output "Existing draft release found for $tag; continuing."
+          } else {
+            $msg = ($relOut | Out-String)
+            if ($msg -notmatch 'release not found|HTTP 404') {
+              throw "Failed checking GitHub Release state for ${tag}: $msg"
+            }
+          }
 
       - name: Verify signing secrets are configured
         shell: pwsh
@@ -93,25 +147,82 @@ jobs:
         shell: pwsh
         run: pnpm install --frozen-lockfile
 
+      - name: Build verifier and run early signing smoke-check
+        shell: pwsh
+        env:
+          MINISIGN_PRIV: ${{ secrets.REELFINCH_MINISIGN_PRIVATE_KEY }}
+          MINISIGN_PUB: ${{ secrets.REELFINCH_MINISIGN_PUBLIC_KEY }}
+          MINISIGN_PW: ${{ secrets.REELFINCH_MINISIGN_PASSWORD }}
+        run: |
+          cargo build --manifest-path src-tauri/Cargo.toml --features dev-tools --bin rf_verify_update
+          if ($LASTEXITCODE -ne 0) { throw "Failed building rf_verify_update for signing smoke-check ($LASTEXITCODE)" }
+
+          $smokeDir = Join-Path $env:RUNNER_TEMP "rf-signing-smoke"
+          New-Item -ItemType Directory -Path $smokeDir -Force | Out-Null
+          $keyPath = Join-Path $smokeDir "reelfinch.key"
+          $pubPath = Join-Path $smokeDir "reelfinch.pub"
+          $payloadPath = Join-Path $smokeDir "smoke.bin"
+
+          $cleanKey = ($env:MINISIGN_PRIV -replace '\s', '')
+          [System.IO.File]::WriteAllText($keyPath, $cleanKey, [System.Text.UTF8Encoding]::new($false))
+          $pubTrimmed = $env:MINISIGN_PUB.Trim()
+          if ($pubTrimmed.StartsWith("untrusted comment:", [System.StringComparison]::Ordinal)) {
+            $cleanPub = (($pubTrimmed -split "`r?`n") | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" }) -join "`n"
+          } else {
+            $cleanPub = ($pubTrimmed -replace '\s', '')
+          }
+          [System.IO.File]::WriteAllText($pubPath, $cleanPub, [System.Text.UTF8Encoding]::new($false))
+          [System.IO.File]::WriteAllText($payloadPath, "reelfinch-signing-smoke-check", [System.Text.UTF8Encoding]::new($false))
+
+          $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = $env:MINISIGN_PW
+          try {
+            & pnpm tauri signer sign -f $keyPath $payloadPath | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "Early signing smoke-check failed: tauri signer sign returned $LASTEXITCODE" }
+            & "src-tauri\target\debug\rf_verify_update.exe" --verify-file $payloadPath --sig "$payloadPath.sig" --pubkey $pubPath
+            if ($LASTEXITCODE -ne 0) { throw "Early signing smoke-check failed: signature verification returned $LASTEXITCODE" }
+            Write-Output "PASS: Early Minisign signing and verification smoke-check succeeded."
+          } finally {
+            Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $smokeDir -Recurse -Force -ErrorAction SilentlyContinue
+          }
+
       - name: Fetch and verify pinned media tools
         shell: pwsh
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\fetch_tools.ps1
 
-      - name: Download and verify official Microsoft WebView2 Evergreen offline installer
+      - name: Download and verify official Microsoft WebView2 installers (online and offline)
         id: wv2
         shell: pwsh
         run: |
           $ProgressPreference = "SilentlyContinue"
           $wv2Dir = Join-Path $env:RUNNER_TEMP "rf-prereqs"
           New-Item -ItemType Directory -Path $wv2Dir -Force | Out-Null
-          $wv2Path = Join-Path $wv2Dir "MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
-          Invoke-WebRequest -Uri "https://go.microsoft.com/fwlink/p/?LinkId=2124703" -OutFile $wv2Path -UseBasicParsing
-          $sig = Get-AuthenticodeSignature -FilePath $wv2Path
-          if ($sig.Status -ne "Valid" -or $sig.SignerCertificate.Subject -notlike "*Microsoft Corporation*") {
-            throw "WebView2 installer signature verification failed: status=$($sig.Status) subject=$($sig.SignerCertificate.Subject)"
+
+          $onlinePath = Join-Path $wv2Dir "MicrosoftEdgeWebView2Setup.exe"
+          Invoke-WebRequest -Uri "https://go.microsoft.com/fwlink/p/?LinkId=2124703" -OutFile $onlinePath -UseBasicParsing
+          $onlineSig = Get-AuthenticodeSignature -FilePath $onlinePath
+          $onlineSize = (Get-Item -LiteralPath $onlinePath).Length
+          if ($onlineSig.Status -ne "Valid" -or $onlineSig.SignerCertificate.Subject -notlike "*Microsoft Corporation*") {
+            throw "WebView2 online bootstrapper signature verification failed: status=$($onlineSig.Status) subject=$($onlineSig.SignerCertificate.Subject)"
           }
-          Write-Output "Verified Microsoft WebView2 installer ($((Get-Item $wv2Path).Length) bytes)"
-          "path=$wv2Path" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          if ($onlineSize -le 102400 -or $onlineSize -ge (10L * 1024L * 1024L)) {
+            throw "WebView2 online bootstrapper size unexpected: $onlineSize bytes (expected > 100 KB and < 10 MB)."
+          }
+
+          $offlinePath = Join-Path $wv2Dir "MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
+          Invoke-WebRequest -Uri "https://go.microsoft.com/fwlink/p/?LinkId=2124701" -OutFile $offlinePath -UseBasicParsing
+          $offlineSig = Get-AuthenticodeSignature -FilePath $offlinePath
+          $offlineSize = (Get-Item -LiteralPath $offlinePath).Length
+          if ($offlineSig.Status -ne "Valid" -or $offlineSig.SignerCertificate.Subject -notlike "*Microsoft Corporation*") {
+            throw "WebView2 offline installer signature verification failed: status=$($offlineSig.Status) subject=$($offlineSig.SignerCertificate.Subject)"
+          }
+          if ($offlineSize -le (150L * 1024L * 1024L)) {
+            throw "WebView2 offline installer size unexpected: $offlineSize bytes (expected > 150 MB)."
+          }
+
+          Write-Output "Verified WebView2 online bootstrapper ($onlineSize bytes) and offline installer ($offlineSize bytes)."
+          "online_path=$onlinePath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "offline_path=$offlinePath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
       - name: Run test suite
         shell: pwsh
@@ -119,20 +230,22 @@ jobs:
           pnpm build
           node --test browser_extension/bridge-client.test.mjs
           cargo test --manifest-path src-tauri/Cargo.toml
+          cargo check --manifest-path src-tauri/Cargo.toml --features dev-tools --bins
 
       - name: Package and sign Windows x64 release
         shell: pwsh
         env:
           MINISIGN_PRIV: ${{ secrets.REELFINCH_MINISIGN_PRIVATE_KEY }}
           MINISIGN_PUB: ${{ secrets.REELFINCH_MINISIGN_PUBLIC_KEY }}
-          MINISIGN_PW: ${{ secrets.REELFINCH_MINISIGN_PASSWORD }}
+          REELFINCH_SIGN_PASSWORD: ${{ secrets.REELFINCH_MINISIGN_PASSWORD }}
         run: |
           $keyDir = Join-Path $env:RUNNER_TEMP "rf-signing"
           $outDir = Join-Path $env:RUNNER_TEMP "rf-release-out"
           New-Item -ItemType Directory -Path $keyDir -Force | Out-Null
           New-Item -ItemType Directory -Path $outDir -Force | Out-Null
           $keyPath = Join-Path $keyDir "reelfinch.key"
-          [System.IO.File]::WriteAllText($keyPath, $env:MINISIGN_PRIV.Trim() + "`n", [System.Text.UTF8Encoding]::new($false))
+          $cleanKey = ($env:MINISIGN_PRIV -replace '\s', '')
+          [System.IO.File]::WriteAllText($keyPath, $cleanKey, [System.Text.UTF8Encoding]::new($false))
           try {
             powershell -NoProfile -ExecutionPolicy Bypass -File scripts\package_release.ps1 `
               -Version "${{ steps.meta.outputs.version }}" `
@@ -142,37 +255,54 @@ jobs:
               -ProdUpdatePubkey $env:MINISIGN_PUB.Trim() `
               -RepoUrl "${{ steps.meta.outputs.repo_url }}" `
               -SignKeyPath $keyPath `
-              -SignPassword $env:MINISIGN_PW `
-              -WebView2InstallerPath "${{ steps.wv2.outputs.path }}"
+              -WebView2Mode "online" `
+              -WebView2InstallerPath "${{ steps.wv2.outputs.online_path }}" `
+              -OfflineWebView2InstallerPath "${{ steps.wv2.outputs.offline_path }}"
+            if ($LASTEXITCODE -ne 0) { throw "package_release.ps1 failed ($LASTEXITCODE)" }
           } finally {
+            Remove-Item Env:REELFINCH_SIGN_PASSWORD -ErrorAction SilentlyContinue
             Remove-Item -LiteralPath $keyDir -Recurse -Force -ErrorAction SilentlyContinue
           }
 
-      - name: Verify signed artifacts and clean release output
+      - name: Verify signed artifacts cryptographically
         shell: pwsh
+        env:
+          MINISIGN_PUB: ${{ secrets.REELFINCH_MINISIGN_PUBLIC_KEY }}
         run: |
           $outDir = Join-Path $env:RUNNER_TEMP "rf-release-out"
           $ver = "${{ steps.meta.outputs.version }}"
-          $required = @(
-            "ReelFinch_${ver}_x64-setup.exe",
-            "ReelFinch_${ver}_x64-setup.exe.sig",
-            "ReelFinch_${ver}_x64-portable.zip",
-            "ReelFinch_${ver}_x64-portable.zip.sig",
-            "ReelFinch_${ver}_source.zip",
-            "installer-latest.json",
-            "installer-latest.json.sig",
-            "portable-latest.json",
-            "portable-latest.json.sig",
-            "SHA256SUMS.txt",
-            "RELEASE_NOTES.md"
-          )
-          foreach ($f in $required) {
-            $p = Join-Path $outDir $f
-            if (-not (Test-Path -LiteralPath $p)) {
-              throw "Missing expected release artifact: $f"
-            }
+          $pubDir = Join-Path $env:RUNNER_TEMP "rf-verify-pub"
+          New-Item -ItemType Directory -Path $pubDir -Force | Out-Null
+          $pubPath = Join-Path $pubDir "reelfinch.pub"
+          $pubTrimmed = $env:MINISIGN_PUB.Trim()
+          if ($pubTrimmed.StartsWith("untrusted comment:", [System.StringComparison]::Ordinal)) {
+            $cleanPub = (($pubTrimmed -split "`r?`n") | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" }) -join "`n"
+          } else {
+            $cleanPub = ($pubTrimmed -replace '\s', '')
           }
-          Write-Output "All 11 signed release artifacts verified."
+          [System.IO.File]::WriteAllText($pubPath, $cleanPub, [System.Text.UTF8Encoding]::new($false))
+          try {
+            powershell -NoProfile -ExecutionPolicy Bypass -File scripts\check_release.ps1 `
+              -Version $ver `
+              -VerifyReleaseDir $outDir `
+              -PubkeyFile $pubPath `
+              -VerifierExe "src-tauri\target\release\rf_verify_update.exe" `
+              -RequireOfflineSetup
+            if ($LASTEXITCODE -ne 0) { throw "check_release.ps1 verification failed ($LASTEXITCODE)" }
+
+            $nsiPath = "src-tauri\target\release\nsis\x64\installer.nsi"
+            if (Test-Path -LiteralPath $nsiPath -PathType Leaf) {
+              $nsiText = [System.IO.File]::ReadAllText($nsiPath, [System.Text.Encoding]::UTF8)
+              foreach ($devBin in @("rf_bench.exe", "rf_verify_update.exe")) {
+                if ($nsiText.IndexOf($devBin, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                  throw "Developer binary $devBin leaked into installer.nsi."
+                }
+              }
+            }
+            Write-Output "All signed release artifacts verified cryptographically."
+          } finally {
+            Remove-Item -LiteralPath $pubDir -Recurse -Force -ErrorAction SilentlyContinue
+          }
 
       - name: Publish GitHub Release
         shell: pwsh
@@ -186,6 +316,8 @@ jobs:
           $files = @(
             (Join-Path $outDir "ReelFinch_${ver}_x64-setup.exe"),
             (Join-Path $outDir "ReelFinch_${ver}_x64-setup.exe.sig"),
+            (Join-Path $outDir "ReelFinch_${ver}_x64-offline-setup.exe"),
+            (Join-Path $outDir "ReelFinch_${ver}_x64-offline-setup.exe.sig"),
             (Join-Path $outDir "ReelFinch_${ver}_x64-portable.zip"),
             (Join-Path $outDir "ReelFinch_${ver}_x64-portable.zip.sig"),
             (Join-Path $outDir "ReelFinch_${ver}_source.zip"),
@@ -196,15 +328,23 @@ jobs:
             (Join-Path $outDir "SHA256SUMS.txt")
           )
           $ErrorActionPreference = "Continue"
-          gh release view $tag 2>&1 | Out-Null
-          $releaseExists = ($LASTEXITCODE -eq 0)
+          $relOut = gh release view $tag --json isDraft,url 2>&1
+          $ghExit = $LASTEXITCODE
           $ErrorActionPreference = "Stop"
-          if ($releaseExists) {
+          if ($ghExit -eq 0) {
+            $rel = ($relOut | Out-String) | ConvertFrom-Json
+            if (-not $rel.isDraft) {
+              throw "A published GitHub Release already exists for $tag ($($rel.url)). Refusing to clobber published release artifacts."
+            }
             gh release upload $tag @files --clobber
             if ($LASTEXITCODE -ne 0) { throw "gh release upload failed ($LASTEXITCODE)" }
             gh release edit $tag --notes-file $notes --title "ReelFinch $tag"
             if ($LASTEXITCODE -ne 0) { throw "gh release edit failed ($LASTEXITCODE)" }
           } else {
+            $msg = ($relOut | Out-String)
+            if ($msg -notmatch 'release not found|HTTP 404') {
+              throw "Failed checking GitHub Release state for ${tag}: $msg"
+            }
             $pre = if ("${{ inputs.prerelease }}" -eq "true") { @("--prerelease") } else { @() }
             gh release create $tag @files --target "${{ github.sha }}" --title "ReelFinch $tag" --notes-file $notes @pre
             if ($LASTEXITCODE -ne 0) { throw "gh release create failed ($LASTEXITCODE)" }

@@ -1,0 +1,15 @@
+{
+  "version": "1.0.1",
+  "notes_en": [
+    "Pre-release build that fixes Minisign key newline handling in release builds and checks signing before compiling.",
+    "Adds version parity checks across all manifests and stops CI if a tag already points to another commit or a release is already published.",
+    "Publishes two clearly named Windows setups: the smaller online setup (downloads WebView2 from Microsoft if missing) and the full offline setup (bundles WebView2 for PCs without internet).",
+    "Removes developer tools (rf_bench.exe and rf_verify_update.exe) from end-user installs and reads release notes from one JSON file."
+  ],
+  "notes_ar": [
+    "إصدار تجريبي يصلح التعامل مع أسطر مفتاح Minisign عند البناء ويفحص التوقيع قبل بدء التجميع.",
+    "يضيف التحقق من تطابق رقم الإصدار في جميع الملفات، ويوقف البناء إذا كان الوسم يشير إلى تعديل قديم أو كان الإصدار منشورا بالفعل.",
+    "ينشر ملفي تثبيت بأسماء واضحة: المثبت العادي الأصغر (ينزل WebView2 من Microsoft عند عدم وجوده) والمثبت الكامل دون إنترنت (يضم WebView2 للأجهزة غير المتصلة).",
+    "يزيل أداتي المطورين (rf_bench.exe و rf_verify_update.exe) من تثبيت المستخدمين، ويقرأ ملاحظات الإصدار من ملف JSON واحد."
+  ]
+}

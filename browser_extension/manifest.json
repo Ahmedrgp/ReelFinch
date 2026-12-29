@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ReelFinch Companion",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Send YouTube videos, Shorts, playlists, and media previews cleanly to ReelFinch with explicit pairing and confirmed local receipt.",
   "permissions": [
     "contextMenus",

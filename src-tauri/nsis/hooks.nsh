@@ -1,6 +1,6 @@
 ; ReelFinch custom NSIS installer hooks (Windows x64 per-user setup)
 ; - Verifies usable Microsoft Edge WebView2 Evergreen runtime (>= 109.0.0.0)
-; - Runs bundled verified offline WebView2 Evergreen installer when missing (or /FORCEWEBVIEW2INSTALL)
+; - Runs staged WebView2 executable honestly according to RF_WV2_MODE ("online" bootstrapper vs "offline" standalone)
 ; - Shows honest failure dialogs with Retry / Cancel (never silently succeeding)
 ; - Reports disk space requirement and preserves user downloads + app state across upgrades and uninstall
 ; - Finishes without post-install dialogs; the browser extension path goes to the install log only (NEVER silently installs browser extensions)
@@ -8,7 +8,27 @@
 !define RF_WV2_GUID "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 !define RF_WV2_MIN_VER "109.0.0.0"
 !define RF_WV2_URL "https://developer.microsoft.com/en-us/microsoft-edge/webview2/"
+; Staged path holds whichever WebView2 file the packager places here (online bootstrapper or offline standalone).
+; RF_WV2_MODE (written to prereqs\rf_wv2_mode.nsh or passed via /DRF_WV2_MODE=...) determines which copy is compiled.
 !define RF_WV2_OFFLINE_SRC "${TAURIDIR}\prereqs\MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
+!define RF_WV2_MODE_FILE "${TAURIDIR}\prereqs\rf_wv2_mode.nsh"
+
+!ifndef RF_WV2_MODE
+  !if /FileExists "${RF_WV2_MODE_FILE}"
+    !include "${RF_WV2_MODE_FILE}"
+  !endif
+!endif
+!ifndef RF_WV2_MODE
+  !define RF_WV2_MODE "unspecified"
+!endif
+
+!if "${RF_WV2_MODE}" != "online"
+  !if "${RF_WV2_MODE}" != "offline"
+    !if "${RF_WV2_MODE}" != "unspecified"
+      !error "Invalid RF_WV2_MODE '${RF_WV2_MODE}': expected 'online' or 'offline'."
+    !endif
+  !endif
+!endif
 
 Var RfWv2Ver
 Var RfWv2Cmp
@@ -55,13 +75,25 @@ Var RfRelaunchFlag
 
   ${If} $RfForceWv2 = 1
     StrCpy $RfNeedWv2 1
-    DetailPrint "Offline WebView2 prerequisite check forced via /FORCEWEBVIEW2INSTALL."
+    !if "${RF_WV2_MODE}" == "offline"
+      DetailPrint "Bundled offline WebView2 installer check forced via /FORCEWEBVIEW2INSTALL."
+    !else if "${RF_WV2_MODE}" == "online"
+      DetailPrint "Online WebView2 bootstrapper check forced via /FORCEWEBVIEW2INSTALL."
+    !else
+      DetailPrint "WebView2 prerequisite check forced via /FORCEWEBVIEW2INSTALL."
+    !endif
   ${EndIf}
 
   ; 2. Compute approximate disk requirement and check available space honestly.
   StrCpy $RfReqMB 320
   ${If} $RfNeedWv2 = 1
-    IntOp $RfReqMB $RfReqMB + 550
+    !if "${RF_WV2_MODE}" == "offline"
+      ; Full offline standalone installer (~295 MB extracted) plus installed WebView2 runtime.
+      IntOp $RfReqMB $RfReqMB + 650
+    !else
+      ; Online bootstrapper (~2 MB) downloads and installs WebView2 runtime from Microsoft.
+      IntOp $RfReqMB $RfReqMB + 350
+    !endif
   ${EndIf}
   StrCpy $RfDiskRoot $INSTDIR 3
   ${DriveSpace} "$RfDiskRoot" "/D=F /S=M" $RfFreeMB
@@ -75,31 +107,63 @@ Var RfRelaunchFlag
     ${EndIf}
   ${EndIf}
 
-  ; 3. If WebView2 is missing (or forced), run bundled offline Evergreen standalone installer.
+  ; 3. If WebView2 is missing (or forced), run the staged WebView2 executable with honest copy.
   ${If} $RfNeedWv2 = 1
   ${AndIf} $UpdateMode <> 1
     !if /FileExists "${RF_WV2_OFFLINE_SRC}"
-      DetailPrint "Extracting verified offline WebView2 Evergreen installer..."
+      !if "${RF_WV2_MODE}" == "offline"
+        DetailPrint "Extracting bundled offline WebView2 Evergreen standalone installer..."
+      !else if "${RF_WV2_MODE}" == "online"
+        DetailPrint "Extracting Microsoft Edge WebView2 Evergreen online bootstrapper..."
+      !else
+        DetailPrint "Extracting staged Microsoft Edge WebView2 Evergreen setup helper..."
+      !endif
       File "/oname=$PLUGINSDIR\MicrosoftEdgeWebView2RuntimeInstallerX64.exe" "${RF_WV2_OFFLINE_SRC}"
       rf_wv2_retry:
-      DetailPrint "Running offline Microsoft Edge WebView2 Evergreen installer (/silent /install)..."
+      !if "${RF_WV2_MODE}" == "offline"
+        DetailPrint "Running bundled offline Microsoft Edge WebView2 Evergreen installer (/silent /install)..."
+      !else if "${RF_WV2_MODE}" == "online"
+        DetailPrint "Running Microsoft Edge WebView2 online bootstrapper (/silent /install); downloads WebView2 from Microsoft if missing (internet required)..."
+      !else
+        DetailPrint "Running staged Microsoft Edge WebView2 setup helper (/silent /install); internet may be required if online bootstrapper is staged..."
+      !endif
       ExecWait '"$PLUGINSDIR\MicrosoftEdgeWebView2RuntimeInstallerX64.exe" /silent /install' $RfWv2Exit
-      DetailPrint "WebView2 offline installer exit code: $RfWv2Exit"
+      !if "${RF_WV2_MODE}" == "offline"
+        DetailPrint "Offline WebView2 installer exit code: $RfWv2Exit"
+      !else if "${RF_WV2_MODE}" == "online"
+        DetailPrint "WebView2 online bootstrapper exit code: $RfWv2Exit"
+      !else
+        DetailPrint "WebView2 setup helper exit code: $RfWv2Exit"
+      !endif
       ; Accept 0 (success) or 3010 (success, reboot suggested) as valid runtime install outcomes.
       ${If} $RfWv2Exit <> 0
       ${AndIf} $RfWv2Exit <> 3010
         ${If} ${Silent}
-          Abort "WebView2 offline installer failed with exit code $RfWv2Exit."
+          !if "${RF_WV2_MODE}" == "offline"
+            Abort "Offline WebView2 installer failed with exit code $RfWv2Exit."
+          !else if "${RF_WV2_MODE}" == "online"
+            Abort "WebView2 online bootstrapper failed with exit code $RfWv2Exit. Internet is required when WebView2 is missing."
+          !else
+            Abort "WebView2 setup helper failed with exit code $RfWv2Exit."
+          !endif
         ${Else}
-          MessageBox MB_RETRYCANCEL|MB_ICONSTOP "Microsoft Edge WebView2 Evergreen installation failed (exit code $RfWv2Exit).$\r$\n$\r$\nOfficial download page: ${RF_WV2_URL}$\r$\n$\r$\nClick Retry to try again, or Cancel to abort setup cleanly." IDRETRY rf_wv2_retry
-          Abort "WebView2 prerequisite installation aborted (exit code $RfWv2Exit)."
+          !if "${RF_WV2_MODE}" == "offline"
+            MessageBox MB_RETRYCANCEL|MB_ICONSTOP "Microsoft Edge WebView2 Evergreen offline installation failed (exit code $RfWv2Exit).$\r$\n$\r$\nOfficial download page: ${RF_WV2_URL}$\r$\n$\r$\nClick Retry to try again, or Cancel to abort setup." IDRETRY rf_wv2_retry
+            Abort "Offline WebView2 prerequisite installation aborted (exit code $RfWv2Exit)."
+          !else if "${RF_WV2_MODE}" == "online"
+            MessageBox MB_RETRYCANCEL|MB_ICONSTOP "Microsoft Edge WebView2 Evergreen download or installation failed (exit code $RfWv2Exit).$\r$\n$\r$\nThis online setup downloads WebView2 from Microsoft when missing and requires an internet connection. Use the offline setup if this PC has no internet, or install WebView2 from: ${RF_WV2_URL}$\r$\n$\r$\nClick Retry to try again, or Cancel to abort setup." IDRETRY rf_wv2_retry
+            Abort "WebView2 online bootstrapper aborted (exit code $RfWv2Exit)."
+          !else
+            MessageBox MB_RETRYCANCEL|MB_ICONSTOP "Microsoft Edge WebView2 Evergreen installation failed (exit code $RfWv2Exit).$\r$\n$\r$\nIf this build contains the online bootstrapper, an internet connection is required when WebView2 is missing.$\r$\nOfficial download page: ${RF_WV2_URL}$\r$\n$\r$\nClick Retry to try again, or Cancel to abort setup." IDRETRY rf_wv2_retry
+            Abort "WebView2 prerequisite installation aborted (exit code $RfWv2Exit)."
+          !endif
         ${EndIf}
       ${EndIf}
       Delete "$PLUGINSDIR\MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
     !else
-      DetailPrint "Offline WebView2 installer was not bundled in this build."
+      DetailPrint "No WebView2 installer or bootstrapper was bundled in this build."
       ${IfNot} ${Silent}
-        MessageBox MB_OK|MB_ICONEXCLAMATION "Microsoft Edge WebView2 Evergreen Runtime is required but missing on this PC.$\r$\n$\r$\nInstall it from: ${RF_WV2_URL}$\r$\nSetup cannot verify an offline prerequisite in this build."
+        MessageBox MB_OK|MB_ICONEXCLAMATION "Microsoft Edge WebView2 Evergreen Runtime is required but missing on this PC.$\r$\n$\r$\nThis build does not include a WebView2 installer. Install it from: ${RF_WV2_URL}"
       ${EndIf}
       Abort "Missing WebView2 Evergreen runtime."
     !endif
