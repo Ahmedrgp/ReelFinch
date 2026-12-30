@@ -327,8 +327,14 @@ try {
         Copy-Item -LiteralPath $updaterExeSrc -Destination (Join-Path $peCheckDir "rf_updater.exe") -Force
         Copy-Item -LiteralPath $nativeHostExeSrc -Destination (Join-Path $peCheckDir "rf_native_host.exe") -Force
         $env:REELFINCH_PE_CHECK_DIR = $peCheckDir
-        $peOut = (& cargo test --release --locked --target-dir $peTargetDir --manifest-path src-tauri/Cargo.toml --test rf29_pe -- --nocapture 2>&1 | Out-String)
-        $peRc = $LASTEXITCODE
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        try {
+            $peOut = (& cargo test --release --locked --target-dir $peTargetDir --manifest-path src-tauri/Cargo.toml --test rf29_pe -- --nocapture 2>&1 | Out-String)
+            $peRc = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $prevEap
+        }
         Write-Output $peOut
         if ($peRc -ne 0) {
             throw "PE subsystem gate failed (exit code $peRc)."
