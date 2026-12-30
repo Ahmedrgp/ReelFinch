@@ -2,9 +2,10 @@ import {
   NATIVE_HOST_NAME,
   classifyMediaUrl,
   enqueueViaNative,
+  evaluateUrlEligibility,
   formatCompactBytes,
   getNativeStatus,
-  isPlausibleManualMediaUrl,
+  isKnownNonMediaPage,
   normalizeQualityChoice,
   openAppViaNative,
   parseYouTubeTabInfo,
@@ -26,7 +27,9 @@ const COPY = {
     pasteHintCtrlV: "Press Ctrl+V to paste the link.",
     checkingLink: "Checking link...",
     noMediaFound: "No playable video or audio found at this link.",
-    probeUnavailableManual: "Could not inspect sizes. You can still preview in app.",
+    nonMediaPage: "This page is not a supported video or audio link.",
+    probeUnavailableManual: "Could not inspect sizes. You can preview in app.",
+    previewOnlyHint: "This link cannot be confirmed here. Open it in preview to check.",
     modeLabel: "Format",
     modeVideo: "Video MP4",
     modeAudio: "Audio MP3",
@@ -75,7 +78,9 @@ const COPY = {
     pasteHintCtrlV: "اضغط على Ctrl+V للصق الرابط.",
     checkingLink: "جارٍ فحص الرابط...",
     noMediaFound: "لم يتم العثور على فيديو أو صوت قابل للتنزيل في هذا الرابط.",
+    nonMediaPage: "هذه الصفحة ليست رابط فيديو أو صوت مدعوما.",
     probeUnavailableManual: "تعذر فحص الأحجام. يمكنك المعاينة داخل التطبيق.",
+    previewOnlyHint: "تعذر التأكد من هذا الرابط هنا. افتحه في المعاينة للتحقق.",
     modeLabel: "الصيغة",
     modeVideo: "فيديو MP4",
     modeAudio: "صوت MP3",
@@ -133,6 +138,8 @@ let activeTasks = [];
 let activeTabYtInfo = null;
 let activeTabTitle = "";
 let mediaControlsVisible = false;
+let canDownloadCurrent = false;
+let canPreviewCurrent = false;
 let audioOnlyLock = false;
 let userEditedInput = false;
 let userToggledLang = false;
@@ -169,6 +176,7 @@ const els = {
   btnPaste: document.getElementById("ext-btn-paste"),
   urlHint: document.getElementById("ext-url-hint"),
   mediaControls: document.getElementById("ext-media-controls"),
+  modeField: document.getElementById("ext-mode-field"),
   modeThumb: document.getElementById("ext-mode-thumb"),
   modeVideo: document.getElementById("ext-mode-video"),
   modeAudio: document.getElementById("ext-mode-audio"),
@@ -181,6 +189,7 @@ const els = {
   qualityNote: document.getElementById("ext-quality-note"),
   qualityPills: document.getElementById("ext-quality-pills"),
   qualityOverflow: document.getElementById("ext-quality-overflow"),
+  folderField: document.getElementById("ext-folder-field"),
   folderSelect: document.getElementById("ext-folder-select"),
   btnBrowseFolder: document.getElementById("ext-btn-browse-folder"),
   btnSend: document.getElementById("ext-btn-send"),
@@ -342,8 +351,10 @@ function updateSegThumb(thumbEl, idx) {
 function resolveCurrentActionTarget() {
   const raw = els.urlInput.value.trim();
   if (!raw) return null;
-  const cls = classifyMediaUrl(raw);
-  if (cls.kind === "clear" || cls.kind === "ambiguous") {
+  const elig = evaluateUrlEligibility(raw);
+  if (!elig.syntaxValid) return null;
+  const cls = elig.cls;
+  if (cls && (cls.kind === "clear" || cls.kind === "ambiguous")) {
     if (cls.ytInfo && cls.ytInfo.kind === "watch" && cls.ytInfo.listId) {
       const scope = selectedScope === "playlist" ? "playlist" : "single";
       return {
@@ -353,6 +364,8 @@ function resolveCurrentActionTarget() {
         quality: audioOnlyLock || selectedMode === "audio" ? "mp3" : selectedQuality,
         folderId: selectedFolderId,
         cls,
+        canDownload: elig.canDownload,
+        canPreview: elig.canPreview,
       };
     }
     const scope = cls.isPlaylistOnly ? "playlist" : "single";
@@ -363,17 +376,20 @@ function resolveCurrentActionTarget() {
       quality: audioOnlyLock || selectedMode === "audio" ? "mp3" : selectedQuality,
       folderId: selectedFolderId,
       cls,
+      canDownload: elig.canDownload,
+      canPreview: elig.canPreview,
     };
   }
-  const manual = isPlausibleManualMediaUrl(raw);
-  if (manual.ok) {
+  if (!elig.knownNonMedia) {
     return {
-      url: manual.url,
+      url: elig.url,
       scope: "single",
       mode: audioOnlyLock ? "audio" : selectedMode,
       quality: audioOnlyLock || selectedMode === "audio" ? "mp3" : selectedQuality,
       folderId: selectedFolderId,
       cls: null,
+      canDownload: false,
+      canPreview: true,
     };
   }
   return null;
@@ -387,41 +403,56 @@ function isHostBlocked() {
   );
 }
 
+function setVisibility(node, visible) {
+  if (!node) return;
+  node.classList.toggle("hidden", !visible);
+  node.hidden = !visible;
+}
+
 function syncControlsEnabledState() {
-  const show = mediaControlsVisible;
-  els.mediaControls.classList.toggle("hidden", !show);
-  els.mediaControls.hidden = !show;
+  const showAny = mediaControlsVisible && (canDownloadCurrent || canPreviewCurrent);
+  const showDownload = mediaControlsVisible && canDownloadCurrent;
+  const showPreview = mediaControlsVisible && canPreviewCurrent;
+
+  setVisibility(els.mediaControls, showAny);
+  setVisibility(els.modeField, showDownload);
+  setVisibility(els.qualityWrap, showDownload);
+  setVisibility(els.folderField, showDownload);
+  setVisibility(els.btnSend, showDownload);
+  setVisibility(els.btnPreview, showAny);
+  els.btnPreview?.parentElement?.classList?.toggle("preview-only", showPreview && !showDownload);
 
   const blocked = isHostBlocked();
-  const baseDisabled = !show;
+  const dlDisabled = !showDownload;
 
-  els.modeVideo.disabled = baseDisabled || audioOnlyLock;
-  els.modeAudio.disabled = baseDisabled;
+  els.modeVideo.disabled = dlDisabled || audioOnlyLock;
+  els.modeAudio.disabled = dlDisabled;
 
   const raw = els.urlInput.value.trim();
   const yt = parseYouTubeTabInfo(raw);
-  const hasListSwitch = Boolean(show && yt && yt.kind === "watch" && yt.listId);
-  els.scopeWrap.classList.toggle("hidden", !hasListSwitch);
-  els.scopeWrap.hidden = !hasListSwitch;
+  const hasListSwitch = Boolean(showDownload && yt && yt.kind === "watch" && yt.listId);
+  setVisibility(els.scopeWrap, hasListSwitch);
   els.scopeSingle.disabled = !hasListSwitch;
   els.scopePlaylist.disabled = !hasListSwitch;
 
-  els.folderSelect.disabled = baseDisabled || pickerBusy;
-  els.btnBrowseFolder.disabled = baseDisabled || pickerBusy || blocked;
-  els.btnSend.disabled = baseDisabled || sending || blocked;
-  els.btnPreview.disabled = baseDisabled || sending || blocked;
+  els.folderSelect.disabled = dlDisabled || pickerBusy;
+  els.btnBrowseFolder.disabled = dlDisabled || pickerBusy || blocked;
+  els.btnSend.disabled = dlDisabled || sending || blocked;
+  els.btnPreview.disabled = !showPreview || sending || blocked;
 
   for (const btn of els.qualityPills.querySelectorAll("button")) {
-    btn.disabled = baseDisabled;
+    btn.disabled = dlDisabled;
   }
   for (const btn of els.qualityOverflow.querySelectorAll("button")) {
-    btn.disabled = baseDisabled;
+    btn.disabled = dlDisabled;
   }
 }
 
-function setMediaControlsVisible(visible) {
-  mediaControlsVisible = Boolean(visible);
-  if (!mediaControlsVisible) {
+function setMediaControlsVisible(visible, { canDownload = visible, canPreview = visible } = {}) {
+  mediaControlsVisible = Boolean(visible && (canDownload || canPreview));
+  canDownloadCurrent = Boolean(mediaControlsVisible && canDownload);
+  canPreviewCurrent = Boolean(mediaControlsVisible && canPreview);
+  if (!canDownloadCurrent) {
     audioOnlyLock = false;
     qualityOverflowOpen = false;
   }
@@ -445,9 +476,8 @@ function syncModeUI() {
 
 function syncScopeUI() {
   const yt = parseYouTubeTabInfo(els.urlInput.value.trim());
-  const hasList = Boolean(mediaControlsVisible && yt && yt.kind === "watch" && yt.listId);
-  els.scopeWrap.classList.toggle("hidden", !hasList);
-  els.scopeWrap.hidden = !hasList;
+  const hasList = Boolean(mediaControlsVisible && canDownloadCurrent && yt && yt.kind === "watch" && yt.listId);
+  setVisibility(els.scopeWrap, hasList);
   els.ytPlaylistBadge.classList.toggle("hidden", !(activeTabYtInfo && activeTabYtInfo.listId));
 
   const isPlaylist = hasList && selectedScope === "playlist";
@@ -461,9 +491,12 @@ function syncScopeUI() {
 function syncYtPreviewUI() {
   const dict = COPY[currentLang];
   const raw = els.urlInput.value.trim();
+  const ytNow = parseYouTubeTabInfo(raw);
   const matchesActiveTab = Boolean(
     activeTabYtInfo &&
-      (raw === activeTabYtInfo.videoUrl || raw === activeTabYtInfo.playlistUrl)
+      ytNow &&
+      ((activeTabYtInfo.kind === "playlist" && ytNow.kind === "playlist" && ytNow.listId === activeTabYtInfo.listId) ||
+        (activeTabYtInfo.id && ytNow.id === activeTabYtInfo.id))
   );
   if (matchesActiveTab && activeTabYtInfo.thumbUrl) {
     els.ytCard.classList.remove("hidden");
@@ -807,12 +840,19 @@ async function runProbeForTarget({ url, scope, isAmbiguous, fromActiveTab = fals
   if (gen !== probeGeneration) return;
   if (fromActiveTab && userEditedInput) return;
 
+  if (!fromActiveTab) {
+    const tgtNow = resolveCurrentActionTarget();
+    if (!tgtNow || tgtNow.url !== url || tgtNow.scope !== scope) {
+      return;
+    }
+  }
+
   if (res && res.ok) {
     if (fromActiveTab) {
       els.urlInput.value = url;
-      setMediaControlsVisible(true);
-    } else if (!mediaControlsVisible) {
-      setMediaControlsVisible(true);
+      setMediaControlsVisible(true, { canDownload: true, canPreview: true });
+    } else {
+      setMediaControlsVisible(true, { canDownload: true, canPreview: true });
     }
     setUrlHint("");
     probeResult = res;
@@ -848,12 +888,12 @@ async function runProbeForTarget({ url, scope, isAmbiguous, fromActiveTab = fals
     syncControlsEnabledState();
   }
 
-  if (errCode === "no_media") {
+  if (errCode === "no_media" || errCode === "invalid_url") {
     probeState = "idle";
     probeResult = null;
     if (!fromActiveTab) {
-      setMediaControlsVisible(false);
-      setUrlHint(dict.noMediaFound, { isError: true });
+      setMediaControlsVisible(false, { canDownload: false, canPreview: false });
+      setUrlHint(errCode === "no_media" ? dict.noMediaFound : dict.outcomeInvalidUrl, { isError: true });
     }
     return;
   }
@@ -865,11 +905,17 @@ async function runProbeForTarget({ url, scope, isAmbiguous, fromActiveTab = fals
 
   probeState = "fallback";
   probeResult = null;
-  if (isAmbiguous) {
-    setMediaControlsVisible(true);
-    setUrlHint(dict.probeUnavailableManual);
-  } else {
+  const eligNow = evaluateUrlEligibility(els.urlInput.value.trim());
+  if (eligNow.recognizedKind === "clear" || eligNow.directMedia) {
+    setMediaControlsVisible(true, { canDownload: true, canPreview: true });
     setUrlHint("");
+  } else if (isAmbiguous || eligNow.canPreview) {
+    // Unconfirmed ambiguous or unrecognized manual link: Preview in app ONLY, never enable Download.
+    setMediaControlsVisible(true, { canDownload: false, canPreview: true });
+    setUrlHint(isAmbiguous ? dict.probeUnavailableManual : dict.previewOnlyHint);
+  } else {
+    setMediaControlsVisible(false, { canDownload: false, canPreview: false });
+    setUrlHint(dict.nonMediaPage, { isError: true });
   }
   renderQualityChips();
   syncControlsEnabledState();
@@ -887,6 +933,8 @@ function handleUrlValueChanged({ immediate = false } = {}) {
   audioOnlyLock = false;
   qualityOverflowOpen = false;
   clearOutcome();
+  // Synchronously revoke previous controls before any debounce or async probe.
+  setMediaControlsVisible(false, { canDownload: false, canPreview: false });
 
   const raw = els.urlInput.value;
   const trimmed = raw.trim();
@@ -895,45 +943,55 @@ function handleUrlValueChanged({ immediate = false } = {}) {
     activeTabYtInfo = null;
     activeTabTitle = "";
     setUrlHint("");
-    setMediaControlsVisible(false);
     syncYtPreviewUI();
     return;
   }
 
   const ytNow = parseYouTubeTabInfo(trimmed);
-  if (!ytNow || !activeTabYtInfo || ytNow.id !== activeTabYtInfo.id) {
+  if (!ytNow || !activeTabYtInfo || (ytNow.kind === "playlist" ? ytNow.listId !== activeTabYtInfo.listId : ytNow.id !== activeTabYtInfo.id)) {
     activeTabYtInfo = null;
     activeTabTitle = "";
   }
   syncYtPreviewUI();
 
   if (/[\r\n]/.test(trimmed)) {
-    setMediaControlsVisible(false);
     setUrlHint(dict.outcomeInvalidUrl, { isError: true });
     return;
   }
 
-  const valid = validateTargetUrl(trimmed);
-  if (!valid.ok) {
-    setMediaControlsVisible(false);
+  const elig = evaluateUrlEligibility(trimmed);
+  if (!elig.syntaxValid) {
     setUrlHint("");
     return;
   }
 
-  const cls = classifyMediaUrl(trimmed);
+  if (elig.knownNonMedia) {
+    setUrlHint(dict.nonMediaPage, { isError: true });
+    return;
+  }
+
   const startEvaluation = () => {
-    if (cls.kind === "clear") {
+    const currentTrimmed = els.urlInput.value.trim();
+    if (currentTrimmed !== trimmed) return;
+    const cls = elig.cls;
+    if (elig.recognizedKind === "clear" && cls) {
       if (cls.isPlaylistOnly) selectedScope = "playlist";
       setUrlHint("");
-      setMediaControlsVisible(true);
+      setMediaControlsVisible(true, { canDownload: true, canPreview: true });
       const tgt = resolveCurrentActionTarget();
       if (tgt) {
         void runProbeForTarget({ url: tgt.url, scope: tgt.scope, isAmbiguous: false });
       }
       return;
     }
-    if (cls.kind === "ambiguous") {
-      setMediaControlsVisible(false);
+    if (elig.directMedia && cls) {
+      setUrlHint("");
+      setMediaControlsVisible(true, { canDownload: true, canPreview: true });
+      void runProbeForTarget({ url: cls.canonicalUrl, scope: "single", isAmbiguous: false });
+      return;
+    }
+    if (elig.recognizedKind === "ambiguous" && cls) {
+      setMediaControlsVisible(false, { canDownload: false, canPreview: false });
       void runProbeForTarget({
         url: cls.canonicalUrl,
         scope: cls.isPlaylistOnly ? "playlist" : "single",
@@ -941,15 +999,13 @@ function handleUrlValueChanged({ immediate = false } = {}) {
       });
       return;
     }
-    const manual = isPlausibleManualMediaUrl(trimmed);
-    if (manual.ok) {
-      setMediaControlsVisible(true);
-      setUrlHint("");
-      void runProbeForTarget({ url: manual.url, scope: "single", isAmbiguous: false });
+    if (elig.canPreview && !elig.knownNonMedia) {
+      setMediaControlsVisible(true, { canDownload: false, canPreview: true });
+      setUrlHint(dict.previewOnlyHint);
       return;
     }
-    setMediaControlsVisible(false);
-    setUrlHint(dict.outcomeInvalidUrl, { isError: true });
+    setMediaControlsVisible(false, { canDownload: false, canPreview: false });
+    setUrlHint(dict.nonMediaPage, { isError: true });
   };
 
   if (immediate) {
@@ -1171,10 +1227,17 @@ async function handlePickFolder() {
 
 async function handleSend({ previewOnly = false } = {}) {
   if (!mediaControlsVisible) return;
+  if (previewOnly ? !canPreviewCurrent : !canDownloadCurrent) return;
   const dict = COPY[currentLang];
   const target = resolveCurrentActionTarget();
   if (!target) {
     showOutcome("err", dict.outcomeInvalidUrl);
+    return;
+  }
+  if (!previewOnly && !target.canDownload && !(probeState === "settled" && probeResult && probeResult.ok)) {
+    return;
+  }
+  if (previewOnly && !target.canPreview && !(probeState === "settled" && probeResult && probeResult.ok)) {
     return;
   }
 
@@ -1286,15 +1349,22 @@ async function init() {
       setUrlHint(COPY[currentLang].outcomeInvalidUrl, { isError: true });
       return;
     }
-    if (!mediaControlsVisible) {
+    if (isKnownNonMediaPage(trimmed)) {
+      setMediaControlsVisible(false, { canDownload: false, canPreview: false });
+      setUrlHint(COPY[currentLang].nonMediaPage, { isError: true });
+      return;
+    }
+    if (!mediaControlsVisible || inputDebounceTimer !== null) {
       handleUrlValueChanged({ immediate: true });
       if (!validateTargetUrl(trimmed).ok) {
         setUrlHint(COPY[currentLang].outcomeInvalidUrl, { isError: true });
       }
       return;
     }
-    if (!els.btnSend.disabled) {
+    if (canDownloadCurrent && !els.btnSend.disabled) {
       void handleSend({ previewOnly: false });
+    } else if (canPreviewCurrent && !els.btnPreview.disabled) {
+      void handleSend({ previewOnly: true });
     }
   });
 
@@ -1385,8 +1455,11 @@ async function init() {
           if (cls.isPlaylistOnly) {
             selectedScope = "playlist";
           }
-          els.urlInput.value = cls.canonicalUrl;
-          setMediaControlsVisible(true);
+          els.urlInput.value =
+            cls.ytInfo && cls.ytInfo.kind === "watch" && cls.ytInfo.listId
+              ? cls.ytInfo.playlistUrl
+              : cls.canonicalUrl;
+          setMediaControlsVisible(true, { canDownload: true, canPreview: true });
           syncYtPreviewUI();
           const tgt = resolveCurrentActionTarget();
           if (tgt) {

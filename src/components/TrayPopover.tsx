@@ -39,6 +39,8 @@ function taskStateLabel(task: TrayPopoverTask, lang: Language): string {
 export function TrayPopover() {
   const [snap, setSnap] = useState<TrayPopoverSnapshot | null>(null);
   const [dispatching, setDispatching] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
 
   const applyThemeAndLocale = useCallback((next: TrayPopoverSnapshot) => {
@@ -55,18 +57,43 @@ export function TrayPopover() {
     document.getElementById("rf-boot-bg")?.remove();
   }, []);
 
+  const loadSnapshotWithRetry = useCallback(async () => {
+    setLoadError(false);
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const res = await invoke<TrayPopoverSnapshot>("get_tray_popover_snapshot");
+        applyThemeAndLocale(res);
+        setSnap(res);
+        setLoadError(false);
+        return;
+      } catch {
+        if (attempt === 0) {
+          await new Promise((r) => window.setTimeout(r, 120));
+        }
+      }
+    }
+    setLoadError(true);
+  }, [applyThemeAndLocale]);
+
   useEffect(() => {
     let active = true;
 
     const loadInitial = async () => {
-      try {
-        const res = await invoke<TrayPopoverSnapshot>("get_tray_popover_snapshot");
-        if (!active) return;
-        applyThemeAndLocale(res);
-        setSnap(res);
-      } catch {
-        // Ignore if snapshot not yet available
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          const res = await invoke<TrayPopoverSnapshot>("get_tray_popover_snapshot");
+          if (!active) return;
+          applyThemeAndLocale(res);
+          setSnap(res);
+          setLoadError(false);
+          return;
+        } catch {
+          if (attempt === 0) {
+            await new Promise((r) => window.setTimeout(r, 120));
+          }
+        }
       }
+      if (active) setLoadError(true);
     };
 
     void loadInitial();
@@ -75,13 +102,17 @@ export function TrayPopover() {
       if (!active || !evt.payload) return;
       applyThemeAndLocale(evt.payload);
       setSnap(evt.payload);
+      setLoadError(false);
+      setActionError(null);
       setDispatching(false);
     });
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        void invoke("tray_popover_hide").catch(() => {});
+        void invoke("tray_popover_hide").catch((err) => {
+          if (active) setActionError(String(err?.message ?? err));
+        });
         return;
       }
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -124,7 +155,9 @@ export function TrayPopover() {
           void invoke("tray_popover_resize", {
             widthDip: POPOVER_WIDTH_DIP,
             heightDip: measured,
-          }).catch(() => {});
+          }).catch(() => {
+            // Window may already be closing or hidden; resize sync is best-effort.
+          });
         }
       });
     };
@@ -141,13 +174,20 @@ export function TrayPopover() {
     (action: TrayPopoverAction) => {
       if (dispatching) return;
       setDispatching(true);
+      setActionError(null);
       void invoke("tray_popover_action", { action })
-        .catch(() => {})
+        .catch((err) => {
+          const msg =
+            err && typeof err === "object" && "message" in err && typeof err.message === "string"
+              ? err.message
+              : LOCALES[snap?.language ?? "ar"].trayActionFailed;
+          setActionError(msg);
+        })
         .finally(() => {
           setDispatching(false);
         });
     },
-    [dispatching]
+    [dispatching, snap?.language]
   );
 
   const lang: Language = snap?.language ?? "ar";
@@ -183,6 +223,21 @@ export function TrayPopover() {
       <div className="rf-tray-sep" role="separator" />
 
       <div className="rf-tray-scroll">
+        {(loadError || actionError) && (
+          <div className="rf-tray-error" role="alert" style={{ padding: "8px 10px", fontSize: 12, color: "var(--err)" }}>
+            <p style={{ margin: 0 }}>{actionError || s.trayLoadFailed}</p>
+            {loadError && (
+              <button
+                type="button"
+                className="btn"
+                style={{ marginTop: 6, minHeight: 36 }}
+                onClick={() => void loadSnapshotWithRetry()}
+              >
+                {s.trayRetry}
+              </button>
+            )}
+          </div>
+        )}
         {tasks.length > 0 && (
           <section className="rf-tray-tasks" id="rf-tray-tasks" aria-label={s.trayActiveTasksLabel}>
             {tasks.map((task) => {
@@ -216,7 +271,13 @@ export function TrayPopover() {
                     className="rf-tray-task-toggle"
                     aria-label={toggleLabel}
                     disabled={!canToggle || dispatching}
-                    onClick={() => dispatchAction({ kind: "toggle_task", task_id: task.task_id })}
+                    onClick={() =>
+                      dispatchAction(
+                        isPaused
+                          ? { kind: "resume_task", task_id: task.task_id }
+                          : { kind: "pause_task", task_id: task.task_id }
+                      )
+                    }
                   >
                     {isPaused ? <IconPlayCircle size={22} /> : <IconPauseCircle size={22} />}
                   </button>

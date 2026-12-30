@@ -121,7 +121,7 @@
 
 لتركيب الإضافة في 3 خطوات من **الإعدادات** ثم **النظام والمتصفح**:
 
-1. **اختر المتصفح**. ينسخ ReelFinch عنوان صفحة الإضافات (`chrome://extensions` أو `edge://extensions` أو `brave://extensions`) ويحدّد مجلد `browser_extension` في مستكشف الملفات.
+1. **اختر المتصفح**. ينسخ ReelFinch عنوان صفحة الإضافات (`chrome://extensions` أو `edge://extensions` أو `brave://extensions`) ويطلب فتح مستكشف الملفات لمجلد `browser_extension`.
 2. **افتح صفحة الإضافات**. في المتصفح، اضغط على `Ctrl+L` ثم `Ctrl+V` ثم `Enter`. فعّل **وضع المطوّر** (Developer mode).
 3. **اسحب المجلد إلى الصفحة**. اسحب مجلد `browser_extension` من مستكشف الملفات. إذا تعذّر السحب، اختر «تحميل إضافة غير مضغوطة» (Load unpacked) وحدّد المجلد.
 

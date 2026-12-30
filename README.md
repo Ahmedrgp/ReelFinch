@@ -110,7 +110,7 @@
 <p>تضيف الإضافة زر ReelFinch تحت فيديوهات YouTube ونافذة في شريط المتصفح لاختيار الصيغة والجودة والمجلد ومتابعة التنزيلات الجارية. لتركيبها في 3 خطوات:</p>
 
 <ol>
-  <li><strong>اختر المتصفح</strong> من <strong>الإعدادات</strong> ثم <strong>النظام والمتصفح</strong>. ينسخ ReelFinch عنوان صفحة الإضافات ويحدّد مجلد <code dir="ltr">browser_extension</code> في مستكشف الملفات.</li>
+  <li><strong>اختر المتصفح</strong> من <strong>الإعدادات</strong> ثم <strong>النظام والمتصفح</strong>. ينسخ ReelFinch عنوان صفحة الإضافات ويطلب فتح مستكشف الملفات لمجلد <code dir="ltr">browser_extension</code>.</li>
   <li><strong>افتح صفحة الإضافات</strong>. في المتصفح، اضغط على <code dir="ltr">Ctrl+L</code> ثم <code dir="ltr">Ctrl+V</code> ثم <code dir="ltr">Enter</code> (<code dir="ltr">chrome://extensions</code> أو <code dir="ltr">edge://extensions</code> أو <code dir="ltr">brave://extensions</code>). فعّل <strong>وضع المطوّر</strong> (<span dir="ltr">Developer mode</span>).</li>
   <li><strong>اسحب المجلد إلى الصفحة</strong>. اسحب مجلد <code dir="ltr">browser_extension</code> من مستكشف الملفات. إذا تعذّر السحب، اختر «تحميل إضافة غير مضغوطة» (<span dir="ltr">Load unpacked</span>) وحدّد المجلد.</li>
 </ol>
@@ -207,7 +207,7 @@ The companion extension works in **Chrome**, **Edge**, and **Brave**. Paste a vi
 
 Because it is not listed on the Chrome Web Store, install it in 3 steps from **Settings > System & Browser**:
 
-1. **Choose your browser**. ReelFinch copies the extensions address (`chrome://extensions`, `edge://extensions`, or `brave://extensions`) and selects the `browser_extension` folder in File Explorer.
+1. **Choose your browser**. ReelFinch copies the extensions address (`chrome://extensions`, `edge://extensions`, or `brave://extensions`) and requests File Explorer for the `browser_extension` folder.
 2. **Open the extensions page**. In the browser, press `Ctrl+L`, `Ctrl+V`, then `Enter`. Turn on **Developer mode**.
 3. **Drag the folder onto the page**. Drag `browser_extension` from File Explorer. If dragging is unavailable, choose **Load unpacked** and select the folder.
 

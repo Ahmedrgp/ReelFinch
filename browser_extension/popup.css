@@ -626,6 +626,10 @@ select:hover {
   padding-top: 2px;
 }
 
+.cta-stack.preview-only {
+  grid-template-columns: 1fr;
+}
+
 .btn-cta {
   min-height: 44px;
   padding: 0 14px;

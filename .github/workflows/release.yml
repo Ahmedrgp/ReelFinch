@@ -22,7 +22,7 @@ permissions:
 jobs:
   build-windows-x64:
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
 
     steps:
       - name: Checkout repository
@@ -317,6 +317,7 @@ jobs:
           $tag = "${{ steps.meta.outputs.tag }}"
           $ver = "${{ steps.meta.outputs.version }}"
           $notes = Join-Path $outDir "RELEASE_NOTES.md"
+          $isPre = ("${{ inputs.prerelease }}" -eq "true")
           $files = @(
             (Join-Path $outDir "ReelFinch_${ver}_x64-core.zip"),
             (Join-Path $outDir "ReelFinch_${ver}_x64-core.zip.sig"),
@@ -336,7 +337,7 @@ jobs:
             (Join-Path $outDir "SHA256SUMS.txt")
           )
           $ErrorActionPreference = "Continue"
-          $relOut = gh release view $tag --json isDraft,url 2>&1
+          $relOut = gh release view $tag --json isDraft,targetCommitish,url 2>&1
           $ghExit = $LASTEXITCODE
           $ErrorActionPreference = "Stop"
           if ($ghExit -eq 0) {
@@ -344,16 +345,26 @@ jobs:
             if (-not $rel.isDraft) {
               throw "A published GitHub Release already exists for $tag ($($rel.url)). Refusing to clobber published release artifacts."
             }
+            if ($rel.targetCommitish -and $rel.targetCommitish -ne "${{ github.sha }}" -and $rel.targetCommitish -ne $tag) {
+              throw "Existing draft release for $tag targets $($rel.targetCommitish), not ${{ github.sha }}. Refusing to clobber an unrelated draft."
+            }
             gh release upload $tag @files --clobber
             if ($LASTEXITCODE -ne 0) { throw "gh release upload failed ($LASTEXITCODE)" }
-            gh release edit $tag --notes-file $notes --title "ReelFinch $tag"
-            if ($LASTEXITCODE -ne 0) { throw "gh release edit failed ($LASTEXITCODE)" }
+            if ($isPre) {
+              gh release edit $tag --notes-file $notes --title "ReelFinch $tag" --draft=false --prerelease=true --latest=false
+            } else {
+              gh release edit $tag --notes-file $notes --title "ReelFinch $tag" --draft=false --prerelease=false --latest
+            }
+            if ($LASTEXITCODE -ne 0) { throw "gh release edit/publish failed ($LASTEXITCODE)" }
           } else {
             $msg = ($relOut | Out-String)
             if ($msg -notmatch 'release not found|HTTP 404') {
               throw "Failed checking GitHub Release state for ${tag}: $msg"
             }
-            $pre = if ("${{ inputs.prerelease }}" -eq "true") { @("--prerelease") } else { @() }
-            gh release create $tag @files --target "${{ github.sha }}" --title "ReelFinch $tag" --notes-file $notes @pre
+            if ($isPre) {
+              gh release create $tag @files --target "${{ github.sha }}" --title "ReelFinch $tag" --notes-file $notes --prerelease --latest=false
+            } else {
+              gh release create $tag @files --target "${{ github.sha }}" --title "ReelFinch $tag" --notes-file $notes --latest
+            }
             if ($LASTEXITCODE -ne 0) { throw "gh release create failed ($LASTEXITCODE)" }
           }

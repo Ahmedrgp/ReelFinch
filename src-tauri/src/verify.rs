@@ -127,6 +127,30 @@ pub fn is_approved_extension_probe_host(host: &str) -> bool {
 /// extractors can follow arbitrary redirects beyond an initial DNS check; users can still
 /// open explicit desktop preview.
 pub fn validate_extension_probe_url(raw: &str, check_dns: bool) -> Result<String, AppError> {
+    validate_extension_probe_url_with_resolver(raw, check_dns, |host, port| {
+        use std::net::ToSocketAddrs;
+        (host, port)
+            .to_socket_addrs()
+            .map(|iter| iter.collect())
+            .map_err(|_| {
+                AppError::new(
+                    "probe_unavailable",
+                    "Could not resolve destination host safely.",
+                )
+            })
+    })
+}
+
+/// Strictly validate an extension probe target URL using an injectable DNS resolver
+/// so unit tests can simulate slow or hostile DNS without blocking the bridge accept loop.
+pub fn validate_extension_probe_url_with_resolver<F>(
+    raw: &str,
+    check_dns: bool,
+    resolver: F,
+) -> Result<String, AppError>
+where
+    F: FnOnce(&str, u16) -> Result<Vec<std::net::SocketAddr>, AppError>,
+{
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.len() > 4096 {
         return Err(AppError::new("invalid_url", "URL is missing or too long."));
@@ -197,17 +221,8 @@ pub fn validate_extension_probe_url(raw: &str, check_dns: bool) -> Result<String
         ));
     }
     if check_dns {
-        use std::net::ToSocketAddrs;
         let port = parsed.port_or_known_default().unwrap_or(443);
-        let addrs: Vec<std::net::SocketAddr> = (clean_host.as_str(), port)
-            .to_socket_addrs()
-            .map_err(|_| {
-                AppError::new(
-                    "probe_unavailable",
-                    "Could not resolve destination host safely.",
-                )
-            })?
-            .collect();
+        let addrs = resolver(clean_host.as_str(), port)?;
         if addrs.is_empty() || addrs.iter().any(|sa| is_non_public_ip(sa.ip())) {
             return Err(AppError::new(
                 "invalid_url",

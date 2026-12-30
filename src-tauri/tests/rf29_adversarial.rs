@@ -264,3 +264,79 @@ fn rf29_tray_placement_capabilities_and_release_metadata_consistency() {
         assert!(illus.contains(comp), "Missing scene component {comp}");
     }
 }
+
+#[test]
+fn rf29_r1_window_command_policy_is_deny_by_default_and_isolates_restricted_windows() {
+    use reelfinch_lib::is_command_allowed_for_window;
+
+    // main window allowed
+    assert!(is_command_allowed_for_window("main", "get_runtime_mode"));
+    assert!(is_command_allowed_for_window("main", "update_settings"));
+
+    // tray-popover strictly allowlisted
+    for cmd in [
+        "get_tray_popover_snapshot",
+        "tray_popover_resize",
+        "tray_popover_hide",
+        "tray_popover_action",
+    ] {
+        assert!(is_command_allowed_for_window("tray-popover", cmd), "Expected allowed: {cmd}");
+    }
+    for cmd in [
+        "get_runtime_mode",
+        "get_settings",
+        "update_settings",
+        "enqueue_download",
+        "future_unlisted_command",
+    ] {
+        assert!(!is_command_allowed_for_window("tray-popover", cmd), "Expected denied: {cmd}");
+    }
+
+    // clipboard-prompt strictly allowlisted
+    for cmd in [
+        "get_settings",
+        "get_theme_state",
+        "get_pending_clipboard_offer",
+        "submit_intake",
+        "dismiss_clipboard_prompt",
+    ] {
+        assert!(is_command_allowed_for_window("clipboard-prompt", cmd), "Expected allowed: {cmd}");
+    }
+    for cmd in [
+        "get_runtime_mode",
+        "update_settings",
+        "tray_popover_action",
+        "future_unlisted_command",
+    ] {
+        assert!(!is_command_allowed_for_window("clipboard-prompt", cmd), "Expected denied: {cmd}");
+    }
+
+    // Unknown window denied everything
+    assert!(!is_command_allowed_for_window("evil-popup", "get_settings"));
+    assert!(!is_command_allowed_for_window("evil-popup", "get_runtime_mode"));
+
+    // Capability file for clipboard-prompt exists and stays minimal
+    let root = repo_root();
+    let clip_cap: Value = serde_json::from_str(
+        &std::fs::read_to_string(root.join("src-tauri/capabilities/clipboard-prompt.json"))
+            .expect("clipboard-prompt.json"),
+    )
+    .expect("parse clipboard-prompt.json");
+    assert_eq!(clip_cap["windows"], json!(["clipboard-prompt"]));
+    assert_eq!(clip_cap["permissions"], json!(["core:event:default"]));
+}
+
+#[test]
+fn rf29_r1_tray_action_rejects_legacy_toggle_and_requires_explicit_pause_or_resume() {
+    use reelfinch_lib::tray::TrayPopoverAction;
+
+    let p: TrayPopoverAction =
+        serde_json::from_str(r#"{"kind":"pause_task","task_id":42}"#).expect("pause_task");
+    assert_eq!(p, TrayPopoverAction::PauseTask { task_id: 42 });
+
+    let r: TrayPopoverAction =
+        serde_json::from_str(r#"{"kind":"resume_task","task_id":42}"#).expect("resume_task");
+    assert_eq!(r, TrayPopoverAction::ResumeTask { task_id: 42 });
+
+    assert!(serde_json::from_str::<TrayPopoverAction>(r#"{"kind":"toggle_task","task_id":42}"#).is_err());
+}

@@ -224,6 +224,42 @@ pub struct AppState {
     pub tray_popover_last_shown_ms: Arc<AtomicU64>,
     pub pending_main_action: Arc<Mutex<Option<String>>>,
     pub channels_check_in_flight: Arc<AtomicBool>,
+    pub tray_action_lock: Arc<Mutex<()>>,
+}
+
+/// Deny-by-default command policy per Tauri window label.
+/// Any unknown window label or unlisted command for a restricted window is rejected.
+pub fn is_command_allowed_for_window(window_label: &str, command: &str) -> bool {
+    match window_label {
+        "main" => true,
+        tray::TRAY_POPOVER_LABEL => matches!(
+            command,
+            "get_tray_popover_snapshot"
+                | "tray_popover_resize"
+                | "tray_popover_hide"
+                | "tray_popover_action"
+        ),
+        "clipboard-prompt" => matches!(
+            command,
+            "get_settings"
+                | "get_theme_state"
+                | "get_pending_clipboard_offer"
+                | "submit_intake"
+                | "dismiss_clipboard_prompt"
+        ),
+        _ => false,
+    }
+}
+
+fn snapshot_queue_tasks_and_conflicts(st: &AppState) -> (Vec<TaskRecord>, HashSet<u64>) {
+    st.queue
+        .lock()
+        .ok()
+        .map(|q| {
+            let cs = q.pending_conflicts().iter().map(|c| c.task_id).collect();
+            (q.tasks().to_vec(), cs)
+        })
+        .unwrap_or_default()
 }
 
 fn require_main_window(window: &tauri::WebviewWindow) -> Result<(), AppError> {
@@ -256,13 +292,18 @@ fn require_non_tray_window(window: &tauri::WebviewWindow) -> Result<(), AppError
     Ok(())
 }
 
-fn build_current_tray_popover_snapshot(st: &AppState) -> tray::TrayPopoverSnapshot {
+fn build_current_tray_popover_snapshot_with_tasks(
+    st: &AppState,
+    tasks: &[TaskRecord],
+    conflicts: &HashSet<u64>,
+) -> tray::TrayPopoverSnapshot {
     let settings = st.store.load_settings().ok();
     let lang = settings.as_ref().map(|s| s.language).unwrap_or(Language::Ar);
+    // Fail closed: mask titles if settings cannot be read.
     let privacy = settings
         .as_ref()
         .map(|s| s.notification_privacy_mode)
-        .unwrap_or(false);
+        .unwrap_or(true);
     let reduced_motion = settings
         .as_ref()
         .map(|s| s.reduced_motion)
@@ -271,15 +312,6 @@ fn build_current_tray_popover_snapshot(st: &AppState) -> tray::TrayPopoverSnapsh
         .as_ref()
         .map(resolve_titlebar_theme)
         .unwrap_or((true, false));
-    let (tasks, conflicts): (Vec<TaskRecord>, HashSet<u64>) = st
-        .queue
-        .lock()
-        .ok()
-        .map(|q| {
-            let cs = q.pending_conflicts().iter().map(|c| c.task_id).collect();
-            (q.tasks().to_vec(), cs)
-        })
-        .unwrap_or_default();
     let has_enabled_channels = monitor::has_enabled_subscriptions(&st.store);
     let channels_checking = st.channels_check_in_flight.load(Ordering::Acquire);
     tray::build_tray_popover_snapshot(
@@ -289,11 +321,30 @@ fn build_current_tray_popover_snapshot(st: &AppState) -> tray::TrayPopoverSnapsh
         pure_variant,
         reduced_motion,
         privacy,
-        &tasks,
-        &conflicts,
+        tasks,
+        conflicts,
         has_enabled_channels,
         channels_checking,
     )
+}
+
+fn build_current_tray_popover_snapshot(st: &AppState) -> tray::TrayPopoverSnapshot {
+    let (tasks, conflicts) = snapshot_queue_tasks_and_conflicts(st);
+    build_current_tray_popover_snapshot_with_tasks(st, &tasks, &conflicts)
+}
+
+fn emit_tray_popover_snapshot_if_visible_with_tasks(
+    app: &AppHandle,
+    st: &AppState,
+    tasks: &[TaskRecord],
+    conflicts: &HashSet<u64>,
+) {
+    if let Some(pop) = app.get_webview_window(tray::TRAY_POPOVER_LABEL) {
+        if pop.is_visible().unwrap_or(false) {
+            let snap = build_current_tray_popover_snapshot_with_tasks(st, tasks, conflicts);
+            let _ = app.emit_to(tray::TRAY_POPOVER_LABEL, "rf-tray-popover-snapshot", snap);
+        }
+    }
 }
 
 fn emit_tray_popover_snapshot_if_visible(app: &AppHandle, st: &AppState) {
@@ -484,20 +535,22 @@ fn main_hwnd_isize(app: &AppHandle) -> isize {
     0
 }
 
-fn sync_taskbar_and_tray(
+fn sync_taskbar_and_tray_with_conflicts(
     app: &AppHandle,
     store: &AppStore,
     tasks: &[TaskRecord],
+    conflicts: Option<&HashSet<u64>>,
     last_tray_ms: &AtomicU64,
     last_tb_slot: &Mutex<Option<taskbar::TaskbarState>>,
     force_tray: bool,
 ) {
     let settings = store.load_settings().ok();
     let lang = settings.as_ref().map(|s| s.language).unwrap_or(Language::Ar);
+    // Fail closed: mask titles if settings cannot be read.
     let privacy = settings
         .as_ref()
         .map(|s| s.notification_privacy_mode)
-        .unwrap_or(false);
+        .unwrap_or(true);
     let overlay_on = settings
         .as_ref()
         .map(|s| s.taskbar_numeric_overlay_enabled)
@@ -534,8 +587,31 @@ fn sync_taskbar_and_tray(
         last_tray_ms.store(now, Ordering::Release);
         tray::refresh_tray_progress(app, lang, tasks, privacy);
         let st_ref = app.state::<AppState>();
-        emit_tray_popover_snapshot_if_visible(app, &st_ref);
+        if let Some(cs) = conflicts {
+            emit_tray_popover_snapshot_if_visible_with_tasks(app, &st_ref, tasks, cs);
+        } else {
+            emit_tray_popover_snapshot_if_visible(app, &st_ref);
+        }
     }
+}
+
+fn sync_taskbar_and_tray(
+    app: &AppHandle,
+    store: &AppStore,
+    tasks: &[TaskRecord],
+    last_tray_ms: &AtomicU64,
+    last_tb_slot: &Mutex<Option<taskbar::TaskbarState>>,
+    force_tray: bool,
+) {
+    sync_taskbar_and_tray_with_conflicts(
+        app,
+        store,
+        tasks,
+        None,
+        last_tray_ms,
+        last_tb_slot,
+        force_tray,
+    );
 }
 
 fn show_clipboard_prompt_window(app: &AppHandle, offer: &ClipboardPromptEvent) {
@@ -4024,11 +4100,9 @@ fn set_extension_enabled(
         extension_enabled: Some(enabled),
         ..Default::default()
     })?;
-    if !enabled {
-        if let Ok(br) = state.bridge.lock() {
-            if let Some(ref srv) = *br {
-                srv.invalidate_probe_cache();
-            }
+    if let Ok(br) = state.bridge.lock() {
+        if let Some(ref srv) = *br {
+            srv.invalidate_probe_cache();
         }
     }
     Ok(updated)
@@ -4124,6 +4198,9 @@ struct OpenBrowserExtResult {
     opened: bool,
     browser_opened: bool,
     explorer_opened: bool,
+    explorer_launch_requested: bool,
+    browser_launch_requested: bool,
+    browser_focus_confirmed: bool,
     url: String,
     browser_name: String,
     folder_path: Option<String>,
@@ -4234,9 +4311,8 @@ fn focus_existing_browser_window(exe_path: &str) -> bool {
             ShowWindow(ctx.found, SW_RESTORE);
         }
         let _ = BringWindowToTop(ctx.found);
-        let _ = SetForegroundWindow(ctx.found);
+        SetForegroundWindow(ctx.found) != 0
     }
-    true
 }
 
 #[cfg(not(windows))]
@@ -4252,8 +4328,8 @@ fn open_browser_extensions_page(browser_id: String) -> Result<OpenBrowserExtResu
         .find(|b| b.id.eq_ignore_ascii_case(browser_id.trim()))
         .ok_or_else(|| AppError::not_found("Selected browser was not found on this PC."))?;
 
-    // 1. Resolve extension folder and highlight it in File Explorer first so browser focus wins after.
-    let (folder_path, explorer_opened, explorer_error) = match locate_extension_folder() {
+    // 1. Resolve extension folder and request File Explorer launch first (no false selection claim).
+    let (folder_path, explorer_launch_requested, explorer_error) = match locate_extension_folder() {
         Ok(dir) => {
             let path_str = dir.to_string_lossy().to_string();
             match launch_explorer_select(&dir) {
@@ -4264,24 +4340,26 @@ fn open_browser_extensions_page(browser_id: String) -> Result<OpenBrowserExtResu
         Err(_) => (None, false, Some("extension_folder_missing".to_string())),
     };
 
-    if explorer_opened {
-        thread::sleep(Duration::from_millis(120));
-    }
-
-    // 2. Focus an existing matching browser window or launch it WITHOUT any internal chrome:// URL argument.
-    let (browser_opened, browser_error) = if focus_existing_browser_window(&target.exe_path) {
-        (true, None)
-    } else {
-        match std::process::Command::new(&target.exe_path).spawn() {
-            Ok(_) => (true, None),
-            Err(_) => (false, Some("browser_launch_failed".to_string())),
-        }
-    };
+    // 2. Focus an existing matching browser window (confirmed only when SetForegroundWindow succeeds)
+    // or request launching it WITHOUT any internal chrome:// URL argument.
+    let (browser_focus_confirmed, browser_launch_requested, browser_error) =
+        if focus_existing_browser_window(&target.exe_path) {
+            (true, false, None)
+        } else {
+            match std::process::Command::new(&target.exe_path).spawn() {
+                Ok(_) => (false, true, None),
+                Err(_) => (false, false, Some("browser_launch_failed".to_string())),
+            }
+        };
+    let browser_opened = browser_focus_confirmed || browser_launch_requested;
 
     Ok(OpenBrowserExtResult {
-        opened: browser_opened && explorer_opened,
+        opened: browser_opened && explorer_launch_requested,
         browser_opened,
-        explorer_opened,
+        explorer_opened: explorer_launch_requested,
+        explorer_launch_requested,
+        browser_launch_requested,
+        browser_focus_confirmed,
         url: target.extensions_url,
         browser_name: target.name,
         folder_path,
@@ -4568,10 +4646,11 @@ impl BridgeHandler for AppBridgeHandler {
 
     fn on_extension_allowed(&self) -> bool {
         let st = self.app.state::<AppState>();
+        // Fail closed: deny extension access if settings cannot be read.
         st.store
             .load_settings()
             .map(|s| s.extension_enabled)
-            .unwrap_or(true)
+            .unwrap_or(false)
     }
 
     fn on_app_lang(&self) -> &'static str {
@@ -4922,7 +5001,11 @@ struct RuntimeModeInfo {
 }
 
 #[tauri::command]
-fn get_runtime_mode(state: tauri::State<'_, AppState>) -> Result<RuntimeModeInfo, AppError> {
+fn get_runtime_mode(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppState>,
+) -> Result<RuntimeModeInfo, AppError> {
+    require_main_window(&window)?;
     let settings = state.store.load_settings()?;
     if let Some(pctx) = portable::resolve_portable_context() {
         return Ok(RuntimeModeInfo {
@@ -6181,16 +6264,16 @@ fn set_taskbar_pin(
         pinned_taskbar_task_id: Some(task_id.unwrap_or(0)),
         ..SettingsPatch::default()
     })?;
-    if let Ok(q) = state.queue.lock() {
-        sync_taskbar_and_tray(
-            &app,
-            &state.store,
-            q.tasks(),
-            &state.last_tray_refresh_ms,
-            &state.last_taskbar_state,
-            true,
-        );
-    }
+    let (tasks, conflicts) = snapshot_queue_tasks_and_conflicts(&state);
+    sync_taskbar_and_tray_with_conflicts(
+        &app,
+        &state.store,
+        &tasks,
+        Some(&conflicts),
+        &state.last_tray_refresh_ms,
+        &state.last_taskbar_state,
+        true,
+    );
     Ok(updated)
 }
 
@@ -6204,16 +6287,16 @@ fn set_taskbar_overlay_enabled(
         taskbar_numeric_overlay_enabled: Some(enabled),
         ..SettingsPatch::default()
     })?;
-    if let Ok(q) = state.queue.lock() {
-        sync_taskbar_and_tray(
-            &app,
-            &state.store,
-            q.tasks(),
-            &state.last_tray_refresh_ms,
-            &state.last_taskbar_state,
-            true,
-        );
-    }
+    let (tasks, conflicts) = snapshot_queue_tasks_and_conflicts(&state);
+    sync_taskbar_and_tray_with_conflicts(
+        &app,
+        &state.store,
+        &tasks,
+        Some(&conflicts),
+        &state.last_tray_refresh_ms,
+        &state.last_taskbar_state,
+        true,
+    );
     Ok(updated)
 }
 
@@ -6292,16 +6375,16 @@ fn set_notification_privacy_mode(
         notification_privacy_mode: Some(privacy_mode),
         ..SettingsPatch::default()
     })?;
-    if let Ok(q) = state.queue.lock() {
-        sync_taskbar_and_tray(
-            &app,
-            &state.store,
-            q.tasks(),
-            &state.last_tray_refresh_ms,
-            &state.last_taskbar_state,
-            true,
-        );
-    }
+    let (tasks, conflicts) = snapshot_queue_tasks_and_conflicts(&state);
+    sync_taskbar_and_tray_with_conflicts(
+        &app,
+        &state.store,
+        &tasks,
+        Some(&conflicts),
+        &state.last_tray_refresh_ms,
+        &state.last_taskbar_state,
+        true,
+    );
     Ok(updated)
 }
 
@@ -6311,10 +6394,11 @@ fn flush_notifications_now(
     state: State<'_, AppState>,
 ) -> Option<notifications::CompletionNotice> {
     let cfg = state.store.load_settings().ok();
+    // Fail closed: mask details if settings cannot be read.
     let privacy = cfg
         .as_ref()
         .map(|c| c.notification_privacy_mode)
-        .unwrap_or(false);
+        .unwrap_or(true);
     let lang = cfg.as_ref().map(|c| c.language).unwrap_or(Language::Ar);
     let notice = state
         .notification_grouper
@@ -6462,6 +6546,7 @@ fn tray_popover_action(
             let app_c = app.clone();
             thread::spawn(move || {
                 let st = app_c.state::<AppState>();
+                let _serial = st.tray_action_lock.lock();
                 let has_running = st
                     .queue
                     .lock()
@@ -6471,6 +6556,13 @@ fn tray_popover_action(
                     })
                     .unwrap_or(false);
                 if !has_running {
+                    surface_tray_action_error(
+                        &app_c,
+                        &st,
+                        "pause_all_stale",
+                        "لا توجد تنزيلات نشطة لإيقافها.",
+                        "No active downloads to pause.",
+                    );
                     return;
                 }
                 let ctx = SchedulerCtx::from_state(&app_c, &st);
@@ -6499,6 +6591,7 @@ fn tray_popover_action(
             let app_c = app.clone();
             thread::spawn(move || {
                 let st = app_c.state::<AppState>();
+                let _serial = st.tray_action_lock.lock();
                 let ctx = SchedulerCtx::from_state(&app_c, &st);
                 let mut resumed = 0usize;
                 if let Ok(mut q) = st.queue.lock() {
@@ -6527,77 +6620,123 @@ fn tray_popover_action(
                     ctx.persist_queue();
                     ctx.emit_queue();
                     ctx.pump();
+                } else {
+                    surface_tray_action_error(
+                        &app_c,
+                        &st,
+                        "resume_all_stale",
+                        "لا توجد تنزيلات متوقفة يمكن استئنافها الآن.",
+                        "No paused downloads can be resumed right now.",
+                    );
                 }
             });
         }
-        tray::TrayPopoverAction::ToggleTask { task_id } => {
+        tray::TrayPopoverAction::PauseTask { task_id } => {
             let app_c = app.clone();
             thread::spawn(move || {
                 let st = app_c.state::<AppState>();
-                let decision = st.queue.lock().ok().and_then(|q| {
+                let _serial = st.tray_action_lock.lock();
+                let can_pause = st.queue.lock().ok().and_then(|q| {
                     let task = q.get(task_id)?;
-                    if task.is_parent {
-                        return None;
-                    }
-                    let has_conflict = q
-                        .pending_conflicts()
-                        .iter()
-                        .any(|c| c.task_id == task_id);
-                    if task.status.is_queued_or_active() {
-                        Some("pause")
-                    } else if task.status == TaskStatus::Paused && !has_conflict {
-                        Some("resume")
+                    if !task.is_parent && task.status.is_queued_or_active() {
+                        Some(())
                     } else {
                         None
                     }
                 });
-                let Some(kind) = decision else {
+                if can_pause.is_none() {
+                    surface_tray_action_error(
+                        &app_c,
+                        &st,
+                        "pause_task_stale",
+                        "تغيرت حالة هذا التنزيل بالفعل.",
+                        "This download is no longer active to pause.",
+                    );
+                    emit_tray_popover_snapshot_if_visible(&app_c, &st);
                     return;
-                };
-                let ctx = SchedulerCtx::from_state(&app_c, &st);
-                if kind == "resume" {
-                    if let Ok(mut q) = st.queue.lock() {
-                        let still_ok = q
-                            .get(task_id)
-                            .map(|t| t.status == TaskStatus::Paused)
-                            .unwrap_or(false)
-                            && !q.pending_conflicts().iter().any(|c| c.task_id == task_id);
-                        if !still_ok {
-                            return;
-                        }
-                        q.update_task(task_id, |t| {
-                            t.status = TaskStatus::Queued;
-                            t.error_detail = None;
-                            t.updated_at_ms = now_ms();
-                        });
-                    }
-                    ctx.persist_queue();
-                    ctx.emit_queue();
-                    ctx.pump();
-                } else {
-                    let ctrl_opt = st.controls.lock().ok().and_then(|m| m.get(&task_id).cloned());
-                    if let Some(ctrl) = ctrl_opt {
-                        ctrl.pause_requested.store(true, Ordering::Release);
-                        let _ = ctrl.terminate_job();
-                    }
-                    if let Ok(mut q) = st.queue.lock() {
-                        let still_active = q
-                            .get(task_id)
-                            .map(|t| t.status.is_queued_or_active())
-                            .unwrap_or(false);
-                        if !still_active {
-                            return;
-                        }
+                }
+                let ctrl_opt = st.controls.lock().ok().and_then(|m| m.get(&task_id).cloned());
+                if let Some(ctrl) = ctrl_opt {
+                    ctrl.pause_requested.store(true, Ordering::Release);
+                    let _ = ctrl.terminate_job();
+                }
+                let updated = if let Ok(mut q) = st.queue.lock() {
+                    let still_active = q
+                        .get(task_id)
+                        .map(|t| !t.is_parent && t.status.is_queued_or_active())
+                        .unwrap_or(false);
+                    if still_active {
                         q.update_task(task_id, |t| {
                             t.status = TaskStatus::Paused;
                             t.speed_bps = None;
                             t.eta_secs = None;
                             t.updated_at_ms = now_ms();
                         });
+                        true
+                    } else {
+                        false
                     }
-                    ctx.persist_queue();
-                    ctx.emit_queue();
+                } else {
+                    false
+                };
+                if !updated {
+                    surface_tray_action_error(
+                        &app_c,
+                        &st,
+                        "pause_task_stale",
+                        "تغيرت حالة هذا التنزيل بالفعل.",
+                        "This download is no longer active to pause.",
+                    );
+                    emit_tray_popover_snapshot_if_visible(&app_c, &st);
+                    return;
                 }
+                let ctx = SchedulerCtx::from_state(&app_c, &st);
+                ctx.persist_queue();
+                ctx.emit_queue();
+            });
+        }
+        tray::TrayPopoverAction::ResumeTask { task_id } => {
+            let app_c = app.clone();
+            thread::spawn(move || {
+                let st = app_c.state::<AppState>();
+                let _serial = st.tray_action_lock.lock();
+                let ctx = SchedulerCtx::from_state(&app_c, &st);
+                let resumed = if let Ok(mut q) = st.queue.lock() {
+                    let has_conflict = q
+                        .pending_conflicts()
+                        .iter()
+                        .any(|c| c.task_id == task_id);
+                    let still_paused = q
+                        .get(task_id)
+                        .map(|t| !t.is_parent && t.status == TaskStatus::Paused && !has_conflict)
+                        .unwrap_or(false);
+                    if still_paused {
+                        q.update_task(task_id, |t| {
+                            t.status = TaskStatus::Queued;
+                            t.error_detail = None;
+                            t.updated_at_ms = now_ms();
+                        });
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+                if !resumed {
+                    surface_tray_action_error(
+                        &app_c,
+                        &st,
+                        "resume_task_stale",
+                        "لا يمكن استئناف هذا التنزيل في حالته الحالية.",
+                        "This download cannot be resumed in its current state.",
+                    );
+                    emit_tray_popover_snapshot_if_visible(&app_c, &st);
+                    return;
+                }
+                ctx.persist_queue();
+                ctx.emit_queue();
+                ctx.pump();
             });
         }
         tray::TrayPopoverAction::OpenDownloadsFolder => {
@@ -6783,6 +6922,7 @@ pub fn run() {
         tray_popover_last_shown_ms: Arc::new(AtomicU64::new(0)),
         pending_main_action: Arc::new(Mutex::new(None)),
         channels_check_in_flight: Arc::new(AtomicBool::new(false)),
+        tray_action_lock: Arc::new(Mutex::new(())),
     };
 
     let startup_args = cli_args;
@@ -7161,7 +7301,28 @@ pub fn run() {
 
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler({
+            fn wrap_invoke_handler<F>(
+                inner: F,
+            ) -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static
+            where
+                F: Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static,
+            {
+                move |invoke| {
+                    let webview = invoke.message.webview();
+                    let win_label = webview.label();
+                    let cmd = invoke.message.command();
+                    if !is_command_allowed_for_window(win_label, cmd) {
+                        invoke.resolver.reject(serde_json::json!({
+                            "code": "forbidden_window",
+                            "message": "This command is not permitted from this window."
+                        }));
+                        return true;
+                    }
+                    inner(invoke)
+                }
+            }
+            wrap_invoke_handler(tauri::generate_handler![
             get_settings,
             update_settings,
             get_theme_state,
@@ -7299,7 +7460,8 @@ pub fn run() {
             open_downloads_folder,
             get_extension_folder_path,
             open_extension_folder,
-        ]);
+            ])
+        });
 
     let app_result = builder.build(tauri::generate_context!());
     match app_result {

@@ -83,7 +83,8 @@ pub enum TrayPopoverAction {
     CheckChannelsNow,
     OpenApp,
     FullExit,
-    ToggleTask { task_id: u64 },
+    PauseTask { task_id: u64 },
+    ResumeTask { task_id: u64 },
 }
 
 /// Select the crisp triangle-free tray PNG bytes matching the current Windows small-icon DPI size.

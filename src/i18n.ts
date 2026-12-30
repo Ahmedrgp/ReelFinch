@@ -552,7 +552,11 @@ export interface LocaleStrings {
   extSetupExplorerOkPart: string;
   extSetupExplorerFailedPart: string;
   extSetupBrowserOkPart: string;
+  extSetupBrowserLaunchRequestedPart: string;
   extSetupBrowserFailedPart: string;
+  trayActionFailed: string;
+  trayLoadFailed: string;
+  trayRetry: string;
 }
 
 const AR: LocaleStrings = {
@@ -1087,7 +1091,7 @@ const AR: LocaleStrings = {
   extPortableConnectedNote: "تم ربط هذه النسخة المحمولة بمتصفحات حساب Windows الحالي.",
   extPortableOtherInstalledNote: "توجد نسخة مثبّتة مسجلة حاليا ولن يتم استبدالها.",
   extGuideStep1Title: "اختر المتصفح",
-  extGuideStep1Body: "ينسخ ReelFinch عنوان صفحة الإضافات ويحدّد مجلد الإضافة في مستكشف الملفات.",
+  extGuideStep1Body: "ينسخ ReelFinch عنوان صفحة الإضافات ويطلب فتح مستكشف الملفات لمجلد الإضافة.",
   extGuideStep2Title: "افتح صفحة الإضافات",
   extGuideStep2Body: "في المتصفح، اضغط على Ctrl+L ثم Ctrl+V ثم Enter. فعّل وضع المطوّر.",
   extGuideStep3Title: "اسحب المجلد إلى الصفحة",
@@ -1100,13 +1104,17 @@ const AR: LocaleStrings = {
   btnCopyExtFolder: "نسخ مسار المجلد",
   extUrlCopied: "تم نسخ عنوان صفحة الإضافات",
   extFolderCopied: "تم نسخ مسار المجلد",
-  extSetupAllReadyHint: "تم نسخ {url} وتحديد مجلد الإضافة في مستكشف الملفات وفتح {browser}.",
-  extSetupCopiedPart: "تم نسخ {url}.",
-  extSetupClipboardFailedPart: "تعذّر النسخ إلى الحافظة تلقائيا؛ انسخ العنوان أدناه.",
-  extSetupExplorerOkPart: "تم تحديد مجلد الإضافة في مستكشف الملفات.",
+  extSetupAllReadyHint: "تم نسخ عنوان صفحة الإضافات. في {browser}، اضغط على Ctrl+L ثم Ctrl+V ثم Enter.",
+  extSetupCopiedPart: "تم نسخ العنوان. في {browser}، اضغط على Ctrl+L ثم Ctrl+V ثم Enter.",
+  extSetupClipboardFailedPart: "انسخ العنوان أدناه.",
+  extSetupExplorerOkPart: "تم طلب فتح مستكشف الملفات لمجلد browser_extension.",
   extSetupExplorerFailedPart: "تعذّر فتح مستكشف الملفات؛ استخدم أزرار المجلد في الخطوة 3.",
-  extSetupBrowserOkPart: "تم فتح {browser}.",
+  extSetupBrowserOkPart: "تم العثور على {browser} وتفعيله.",
+  extSetupBrowserLaunchRequestedPart: "تم طلب فتح {browser}.",
   extSetupBrowserFailedPart: "تعذّر فتح {browser} تلقائيا؛ افتحه يدويا.",
+  trayActionFailed: "تعذر تنفيذ الإجراء. أعد المحاولة أو افتح البرنامج.",
+  trayLoadFailed: "تعذر تحميل القائمة.",
+  trayRetry: "إعادة المحاولة",
 };
 
 const EN: LocaleStrings = {
@@ -1641,7 +1649,7 @@ const EN: LocaleStrings = {
   extPortableConnectedNote: "This portable copy is connected to browsers in this Windows account.",
   extPortableOtherInstalledNote: "A working installed copy is already registered and will not be overwritten.",
   extGuideStep1Title: "Choose your browser",
-  extGuideStep1Body: "ReelFinch copies the extensions address and selects the extension folder in File Explorer.",
+  extGuideStep1Body: "ReelFinch copies the extensions address and requests File Explorer for the extension folder.",
   extGuideStep2Title: "Open the extensions page",
   extGuideStep2Body: "In the browser, press Ctrl+L, Ctrl+V, then Enter. Turn on Developer mode.",
   extGuideStep3Title: "Drag the folder onto the page",
@@ -1654,13 +1662,17 @@ const EN: LocaleStrings = {
   btnCopyExtFolder: "Copy folder path",
   extUrlCopied: "Extensions page address copied",
   extFolderCopied: "Folder path copied",
-  extSetupAllReadyHint: "Copied {url}, selected browser_extension in File Explorer, and opened {browser}.",
-  extSetupCopiedPart: "Copied {url}.",
-  extSetupClipboardFailedPart: "Clipboard access was denied; copy the address below.",
-  extSetupExplorerOkPart: "Selected browser_extension in File Explorer.",
+  extSetupAllReadyHint: "Address copied. In {browser}, press Ctrl+L, Ctrl+V, then Enter.",
+  extSetupCopiedPart: "Address copied. In {browser}, press Ctrl+L, Ctrl+V, then Enter.",
+  extSetupClipboardFailedPart: "Copy the address below.",
+  extSetupExplorerOkPart: "Requested File Explorer for browser_extension.",
   extSetupExplorerFailedPart: "Could not open File Explorer; use the folder buttons in step 3.",
-  extSetupBrowserOkPart: "Opened {browser}.",
+  extSetupBrowserOkPart: "Brought {browser} to front.",
+  extSetupBrowserLaunchRequestedPart: "Requested launching {browser}.",
   extSetupBrowserFailedPart: "Could not open {browser} automatically; open it manually.",
+  trayActionFailed: "Action failed. Retry or open the app.",
+  trayLoadFailed: "Could not load menu.",
+  trayRetry: "Retry",
 };
 
 export const LOCALES: Record<Language, LocaleStrings> = { ar: AR, en: EN };

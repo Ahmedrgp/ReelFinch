@@ -163,6 +163,60 @@ function isNonPublicHost(host) {
   return !clean.includes(".");
 }
 
+const KNOWN_NON_MEDIA_HOSTS = new Set([
+  "github.com",
+  "www.github.com",
+  "gitlab.com",
+  "www.gitlab.com",
+  "google.com",
+  "www.google.com",
+  "bing.com",
+  "www.bing.com",
+  "duckduckgo.com",
+  "www.duckduckgo.com",
+  "developer.mozilla.org",
+  "stackoverflow.com",
+  "www.stackoverflow.com",
+  "stackexchange.com",
+  "wikipedia.org",
+  "en.wikipedia.org",
+  "ar.wikipedia.org",
+  "docs.rs",
+  "npmjs.com",
+  "www.npmjs.com",
+  "crates.io",
+  "pypi.org",
+]);
+
+const KNOWN_NON_MEDIA_PATH_RE = /(?:^|\/)(?:docs|documentation|wiki|article|articles|blog|search|help|support|faq|issues|pull|pulls|releases|settings|account|login|signup|pricing|about|terms|privacy)(?:\/|$)/i;
+
+export function isKnownNonMediaPage(rawUrl) {
+  const checked = validateTargetUrl(rawUrl);
+  if (!checked.ok) return false;
+  let parsed;
+  try {
+    parsed = new URL(checked.url);
+  } catch {
+    return false;
+  }
+  const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
+  const pathLow = parsed.pathname.toLowerCase();
+  if (DIRECT_MEDIA_EXTS.some((ext) => pathLow.endsWith(ext))) {
+    return false;
+  }
+  if (
+    KNOWN_NON_MEDIA_HOSTS.has(host) ||
+    host.startsWith("docs.") ||
+    host.endsWith(".readthedocs.io") ||
+    host.endsWith(".wikipedia.org") ||
+    /^www\.google\.[a-z.]{2,6}$/.test(host) ||
+    /^google\.[a-z.]{2,6}$/.test(host)
+  ) {
+    return true;
+  }
+  return KNOWN_NON_MEDIA_PATH_RE.test(pathLow);
+}
+
 export function isPlausibleManualMediaUrl(rawUrl) {
   const checked = validateTargetUrl(rawUrl);
   if (!checked.ok) return { ok: false, isDirectMedia: false, url: "" };
@@ -177,7 +231,122 @@ export function isPlausibleManualMediaUrl(rawUrl) {
   }
   const pathLow = parsed.pathname.toLowerCase();
   const isDirectMedia = DIRECT_MEDIA_EXTS.some((ext) => pathLow.endsWith(ext));
+  if (!isDirectMedia && isKnownNonMediaPage(checked.url)) {
+    return { ok: false, isDirectMedia: false, url: "" };
+  }
   return { ok: true, isDirectMedia, url: parsed.toString() };
+}
+
+export function evaluateUrlEligibility(rawUrl) {
+  const checked = validateTargetUrl(rawUrl);
+  if (!checked.ok) {
+    return {
+      syntaxValid: false,
+      recognizedKind: "none",
+      directMedia: false,
+      knownNonMedia: false,
+      canDownload: false,
+      canPreview: false,
+      url: "",
+      cls: null,
+      reason: "invalid_url",
+    };
+  }
+  const cls = classifyMediaUrl(checked.url);
+  if (cls.kind === "clear") {
+    return {
+      syntaxValid: true,
+      recognizedKind: "clear",
+      directMedia: false,
+      knownNonMedia: false,
+      canDownload: true,
+      canPreview: true,
+      url: cls.ytInfo && cls.ytInfo.kind === "watch" && cls.ytInfo.listId
+        ? cls.ytInfo.playlistUrl
+        : cls.canonicalUrl,
+      cls,
+      reason: "ok",
+    };
+  }
+  if (cls.kind === "ambiguous" && cls.directMedia) {
+    return {
+      syntaxValid: true,
+      recognizedKind: "ambiguous",
+      directMedia: true,
+      knownNonMedia: false,
+      canDownload: true,
+      canPreview: true,
+      url: cls.canonicalUrl,
+      cls,
+      reason: "direct_media",
+    };
+  }
+  if (cls.kind === "ambiguous") {
+    return {
+      syntaxValid: true,
+      recognizedKind: "ambiguous",
+      directMedia: false,
+      knownNonMedia: false,
+      canDownload: false,
+      canPreview: false,
+      url: cls.canonicalUrl,
+      cls,
+      reason: "needs_probe",
+    };
+  }
+  let parsed;
+  try {
+    parsed = new URL(checked.url);
+  } catch {
+    return {
+      syntaxValid: false,
+      recognizedKind: "none",
+      directMedia: false,
+      knownNonMedia: false,
+      canDownload: false,
+      canPreview: false,
+      url: "",
+      cls: null,
+      reason: "invalid_url",
+    };
+  }
+  if (isNonPublicHost(parsed.hostname)) {
+    return {
+      syntaxValid: false,
+      recognizedKind: "none",
+      directMedia: false,
+      knownNonMedia: false,
+      canDownload: false,
+      canPreview: false,
+      url: "",
+      cls: null,
+      reason: "invalid_url",
+    };
+  }
+  if (isKnownNonMediaPage(checked.url)) {
+    return {
+      syntaxValid: true,
+      recognizedKind: "none",
+      directMedia: false,
+      knownNonMedia: true,
+      canDownload: false,
+      canPreview: false,
+      url: checked.url,
+      cls: null,
+      reason: "non_media_page",
+    };
+  }
+  return {
+    syntaxValid: true,
+    recognizedKind: "none",
+    directMedia: false,
+    knownNonMedia: false,
+    canDownload: false,
+    canPreview: true,
+    url: checked.url,
+    cls: null,
+    reason: "preview_only",
+  };
 }
 
 export function isAllowedYouTubeOrigin(rawUrl) {

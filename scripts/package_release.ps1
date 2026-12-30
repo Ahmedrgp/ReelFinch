@@ -627,21 +627,41 @@ try {
         $notesLines.Add("- $line")
     }
     $notesLines.Add("")
-    $notesLines.Add("## Windows x64 Downloads")
-    $notesLines.Add("| File | WebView2 | Typical Size | Best For |")
-    $notesLines.Add("| --- | --- | --- | --- |")
-    $notesLines.Add("| ReelFinch_${Version}_x64-core.zip | App-only update (requires existing install) | ~6.5 MB | Automatic updates |")
-    if ($WebView2Mode -eq "offline") {
-        $notesLines.Add("| ReelFinch_${Version}_x64-setup.exe | Bundled offline installer (no internet needed) | ~387 MB | PCs without internet |")
+    $fmtMb = { param([long]$bytes)
+        if ($bytes -le 0) { return "varies" }
+        $mb = $bytes / 1MB
+        if ($mb -ge 10) { return "{0:N0} MB" -f $mb }
+        return "{0:N1} MB" -f $mb
+    }
+    $coreMbText = & $fmtMb $coreSize
+    $instMbText = & $fmtMb $instSize
+    $portMbText = & $fmtMb $portSize
+    $offlineMbText = if ($builtOffline -and (Test-Path -LiteralPath $offlineInstTarget -PathType Leaf)) {
+        & $fmtMb (Get-Item -LiteralPath $offlineInstTarget).Length
     } else {
-        $notesLines.Add("| ReelFinch_${Version}_x64-setup.exe | Online bootstrapper (downloads from Microsoft if missing) | ~92 MB | Default download on PCs with internet |")
+        "varies"
+    }
+    $srcMbText = if (Test-Path -LiteralPath $srcZipTarget -PathType Leaf) {
+        & $fmtMb (Get-Item -LiteralPath $srcZipTarget).Length
+    } else {
+        "varies"
+    }
+
+    $notesLines.Add("## Windows x64 Downloads")
+    $notesLines.Add("| File | WebView2 | Size | Best For |")
+    $notesLines.Add("| --- | --- | --- | --- |")
+    $notesLines.Add("| ReelFinch_${Version}_x64-core.zip | App-only update (requires existing install) | $coreMbText | Automatic updates |")
+    if ($WebView2Mode -eq "offline") {
+        $notesLines.Add("| ReelFinch_${Version}_x64-setup.exe | Bundled offline installer (no internet needed) | $instMbText | PCs without internet |")
+    } else {
+        $notesLines.Add("| ReelFinch_${Version}_x64-setup.exe | Online bootstrapper (downloads from Microsoft if missing) | $instMbText | Default download on PCs with internet |")
     }
     if ($builtOffline) {
-        $notesLines.Add("| ReelFinch_${Version}_x64-offline-setup.exe | Bundled offline standalone x64 installer (no internet needed) | ~387 MB | PCs without internet |")
+        $notesLines.Add("| ReelFinch_${Version}_x64-offline-setup.exe | Bundled offline standalone x64 installer (no internet needed) | $offlineMbText | PCs without internet |")
     }
-    $notesLines.Add("| ReelFinch_${Version}_x64-portable.zip | Not included (requires WebView2 already installed) | ~112 MB | USB drives and portable folders |")
+    $notesLines.Add("| ReelFinch_${Version}_x64-portable.zip | Not included (requires WebView2 already installed) | $portMbText | USB drives and portable folders |")
     if (Test-Path -LiteralPath $srcZipTarget -PathType Leaf) {
-        $notesLines.Add("| ReelFinch_${Version}_source.zip | Source archive (GPL-3.0-only) | varies | Building from source |")
+        $notesLines.Add("| ReelFinch_${Version}_source.zip | Source archive (GPL-3.0-only) | $srcMbText | Building from source |")
     }
     $notesLines.Add("")
     $notesLines.Add("## Integrity and Signing")

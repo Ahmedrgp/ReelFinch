@@ -21,7 +21,9 @@ interface LaunchFeedback {
   browserName: string;
   clipboardOk: boolean;
   browserOpened: boolean;
-  explorerOpened: boolean;
+  browserFocusConfirmed: boolean;
+  browserLaunchRequested: boolean;
+  explorerLaunchRequested: boolean;
   explorerError: string | null;
   browserError: string | null;
 }
@@ -103,7 +105,9 @@ export function ExtensionGuide({
             browserName: browser.name,
             clipboardOk,
             browserOpened: false,
-            explorerOpened: false,
+            browserFocusConfirmed: false,
+            browserLaunchRequested: false,
+            explorerLaunchRequested: false,
             browserError: "browser_launch_failed",
             explorerError: "explorer_launch_failed",
           });
@@ -117,7 +121,9 @@ export function ExtensionGuide({
           browserName: launchRes.browser_name || browser.name,
           clipboardOk,
           browserOpened: launchRes.browser_opened,
-          explorerOpened: launchRes.explorer_opened,
+          browserFocusConfirmed: launchRes.browser_focus_confirmed,
+          browserLaunchRequested: launchRes.browser_launch_requested,
+          explorerLaunchRequested: launchRes.explorer_launch_requested,
           browserError: launchRes.browser_error,
           explorerError: launchRes.explorer_error,
         });
@@ -165,8 +171,9 @@ export function ExtensionGuide({
 
   const renderFeedback = () => {
     if (!feedback) return null;
-    const allOk = feedback.clipboardOk && feedback.browserOpened && feedback.explorerOpened;
-    if (allOk) {
+    const allConfirmed =
+      feedback.clipboardOk && feedback.browserFocusConfirmed && feedback.explorerLaunchRequested;
+    if (allConfirmed) {
       return (
         <p className="settings-hint" id="ext-open-browser-note" role="status" style={{ margin: 0 }}>
           {s.extSetupAllReadyHint
@@ -178,17 +185,23 @@ export function ExtensionGuide({
 
     const parts: string[] = [];
     if (feedback.clipboardOk) {
-      parts.push(s.extSetupCopiedPart.replace("{url}", feedback.url));
+      parts.push(
+        s.extSetupCopiedPart
+          .replace("{browser}", feedback.browserName)
+          .replace("{url}", feedback.url)
+      );
     } else {
       parts.push(s.extSetupClipboardFailedPart);
     }
-    if (feedback.explorerOpened) {
+    if (feedback.explorerLaunchRequested) {
       parts.push(s.extSetupExplorerOkPart);
     } else {
       parts.push(s.extSetupExplorerFailedPart);
     }
-    if (feedback.browserOpened) {
+    if (feedback.browserFocusConfirmed) {
       parts.push(s.extSetupBrowserOkPart.replace("{browser}", feedback.browserName));
+    } else if (feedback.browserLaunchRequested) {
+      parts.push(s.extSetupBrowserLaunchRequestedPart.replace("{browser}", feedback.browserName));
     } else {
       parts.push(s.extSetupBrowserFailedPart.replace("{browser}", feedback.browserName));
     }

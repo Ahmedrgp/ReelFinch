@@ -541,6 +541,9 @@ export interface OpenBrowserExtResult {
   opened: boolean;
   browser_opened: boolean;
   explorer_opened: boolean;
+  explorer_launch_requested: boolean;
+  browser_launch_requested: boolean;
+  browser_focus_confirmed: boolean;
   url: string;
   browser_name: string;
   folder_path: string | null;
@@ -672,4 +675,5 @@ export type TrayPopoverAction =
   | { kind: "check_channels_now" }
   | { kind: "open_app" }
   | { kind: "full_exit" }
-  | { kind: "toggle_task"; task_id: number };
+  | { kind: "pause_task"; task_id: number }
+  | { kind: "resume_task"; task_id: number };

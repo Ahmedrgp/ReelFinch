@@ -2,18 +2,21 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import vm from "node:vm";
 import crypto from "node:crypto";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   NATIVE_HOST_NAME,
   classifyMediaUrl,
   classifyNativeError,
   compareSemver,
   enqueueViaNative,
+  evaluateUrlEligibility,
   formatCompactBytes,
   getNativeStatus,
   isAllowedMessageSender,
   isAllowedYouTubeVideoUrl,
+  isKnownNonMediaPage,
   isPlausibleManualMediaUrl,
   listFolders,
   makeDedupFingerprint,
@@ -149,9 +152,18 @@ test("SPEC-RF29-3 table-driven URL media classifier covers all 10 providers, loo
     assert.equal(res.kind, "none", `Expected none for ${u}, got ${res.kind}`);
   }
 
-  // Plausible manual media URL allows direct public media, blocks local/private
+  // Plausible manual media URL allows direct public media, blocks local/private and known non-media pages
   assert.equal(isPlausibleManualMediaUrl("https://cdn.example.org/clip.mp4").isDirectMedia, true);
   assert.equal(isPlausibleManualMediaUrl("http://127.0.0.1/clip.mp4").ok, false);
+  assert.equal(isKnownNonMediaPage("https://github.com/example/docs"), true);
+  assert.equal(isKnownNonMediaPage("https://www.google.com/search?q=test"), true);
+  assert.equal(isKnownNonMediaPage("https://www.youtube.com/watch?v=dQw4w9WgXcQ"), false);
+  assert.equal(evaluateUrlEligibility("https://github.com/example/docs").canDownload, false);
+  assert.equal(evaluateUrlEligibility("https://github.com/example/docs").canPreview, false);
+  assert.equal(evaluateUrlEligibility("https://example.org/some-video-page").canDownload, false);
+  assert.equal(evaluateUrlEligibility("https://example.org/some-video-page").canPreview, true);
+  assert.equal(evaluateUrlEligibility("https://cdn.example.org/clip.mp4").canDownload, true);
+  assert.equal(evaluateUrlEligibility("https://www.youtube.com/watch?v=abcdefghijk&list=PL1234567890").url, "https://www.youtube.com/watch?v=abcdefghijk&list=PL1234567890");
 });
 
 test("sender and YouTube URL guards block untrusted callers, subframes, and non-video links", () => {
@@ -477,4 +489,156 @@ test("manifest and runtime files enforce RF29 security, zero badge clutter, hidd
   assert.ok(swJs.includes("RF_PROBE"), "Service worker must handle RF_PROBE");
   assert.ok(swJs.includes("RF_CLEAR_BADGE"), "Service worker must handle RF_CLEAR_BADGE");
   assert.ok(swJs.includes("RF_OPEN_APP"));
+});
+
+test("SPEC-RF29-R1-1 & R1-2 popup regression matrix preserves playlists, revokes stale controls, and blocks non-media download", async () => {
+  const api = await import(pathToFileURL(path.join(__dirname, "bridge-client.js")));
+  const popupCode = fs
+    .readFileSync(path.join(__dirname, "popup.js"), "utf8")
+    .replace(/^import [\s\S]*?from "\.\/bridge-client\.js";/, "")
+    .replace("void init();", "globalThis.loaded = init();");
+
+  function makeEl() {
+    return {
+      value: "",
+      disabled: false,
+      hidden: false,
+      textContent: "",
+      innerHTML: "",
+      dataset: {},
+      style: {},
+      classList: {
+        _set: new Set(),
+        add(...xs) { xs.forEach((x) => this._set.add(x)); },
+        remove(...xs) { xs.forEach((x) => this._set.delete(x)); },
+        toggle(x, force) {
+          if (force === undefined) {
+            if (this._set.has(x)) this._set.delete(x); else this._set.add(x);
+          } else if (force) this._set.add(x); else this._set.delete(x);
+        },
+        contains(x) { return this._set.has(x); },
+      },
+      getAttribute() { return null; },
+      setAttribute() {},
+      removeAttribute() {},
+      appendChild() {},
+      querySelectorAll() { return []; },
+      focus() {},
+      events: {},
+      addEventListener(k, fn) { this.events[k] = fn; },
+    };
+  }
+
+  async function boot(tabUrl, { probeHandler } = {}) {
+    const nodes = new Map();
+    const get = (id) => {
+      if (!nodes.has(id)) nodes.set(id, makeEl());
+      return nodes.get(id);
+    };
+    const document = { ...makeEl(), getElementById: get, createElement: makeEl, documentElement: makeEl() };
+    const tab = { url: tabUrl, id: 1, title: "fixture" };
+    const sentNative = [];
+    const chrome = {
+      runtime: {
+        id: "fake",
+        sendMessage: (msg, cb) => {
+          if (probeHandler) probeHandler(msg, cb);
+          else cb({ ok: false, requestId: msg.requestId, errorCode: "probe_unavailable" });
+        },
+      },
+      tabs: { query: async (_arg, cb) => { cb?.([tab]); return [tab]; } },
+      storage: { local: { get: async () => ({}), set: async () => {} } },
+    };
+    const context = vm.createContext({
+      ...api,
+      chrome,
+      URL,
+      document,
+      navigator: { userAgent: "fixture" },
+      window: { ...makeEl(), setTimeout, clearTimeout },
+      console,
+      getNativeStatus: async () => ({ ok: true, status: "connected", appRunning: true, folders: [], activeTasks: [] }),
+      enqueueViaNative: async (args) => {
+        sentNative.push(args);
+        return { outcome: "confirmed", confirmed: true, taskId: 1 };
+      },
+    });
+    vm.runInContext(popupCode, context);
+    await context.loaded;
+    const snap = () =>
+      vm.runInContext(
+        "({value:els.urlInput.value,scopeVisible:!els.scopeWrap.hidden,canSend:!els.btnSend.disabled,canPreview:!els.btnPreview.disabled,scope:resolveCurrentActionTarget()?.scope,probe:probeState})",
+        context
+      );
+    return { context, snap, sentNative, run: (s) => vm.runInContext(s, context) };
+  }
+
+  // 1. Mixed watch+list preserves &list=..., shows scope switch, defaults to single, survives single->playlist->single
+  for (const mixed of [
+    "https://www.youtube.com/watch?v=abcdefghijk&list=PL1234567890",
+    "https://youtu.be/abcdefghijk?list=PL1234567890",
+  ]) {
+    const p = await boot(mixed);
+    const before = p.snap();
+    assert.ok(before.value.includes("list=PL1234567890"), `Missing list in ${before.value}`);
+    assert.equal(before.scopeVisible, true, `Expected scope switch visible for ${mixed}`);
+    assert.equal(before.scope, "single");
+    assert.equal(before.canSend, true);
+
+    p.run("els.scopePlaylist.events.click()");
+    assert.equal(p.snap().scope, "playlist");
+    assert.ok(p.snap().value.includes("list=PL1234567890"));
+    p.run("els.scopeSingle.events.click()");
+    assert.equal(p.snap().scope, "single");
+    assert.ok(p.snap().value.includes("list=PL1234567890"));
+
+    // Typing a known non-media page synchronously revokes Download & Preview BEFORE debounce and stays revoked after
+    p.run('els.urlInput.value="https://github.com/example/docs"; els.urlInput.events.input()');
+    assert.equal(p.snap().canSend, false);
+    assert.equal(p.snap().canPreview, false);
+    p.run('els.urlInput.events.keydown({key:"Enter",preventDefault(){}})');
+    assert.equal(p.sentNative.length, 0);
+    await new Promise((r) => setTimeout(r, 360));
+    assert.equal(p.snap().canSend, false);
+    assert.equal(p.snap().canPreview, false);
+    p.context.window.events.pagehide();
+  }
+
+  // 2. Starting on a GitHub page keeps Download & Preview disabled initially and after debounce
+  const gh = await boot("https://github.com/example/docs");
+  assert.equal(gh.snap().canSend, false);
+  assert.equal(gh.snap().canPreview, false);
+  await new Promise((r) => setTimeout(r, 360));
+  assert.equal(gh.snap().canSend, false);
+  assert.equal(gh.snap().canPreview, false);
+  gh.context.window.events.pagehide();
+
+  // 3. Playlist-only URL stays playlist scope
+  const pl = await boot("https://www.youtube.com/playlist?list=PL1234567890");
+  assert.equal(pl.snap().scope, "playlist");
+  assert.equal(pl.snap().canSend, true);
+  pl.context.window.events.pagehide();
+
+  // 4. Late probe reply for URL A must not overwrite URL B or blank state
+  let deferredCb = null;
+  const race = await boot("https://www.youtube.com/watch?v=abcdefghijk", {
+    probeHandler: (msg, cb) => {
+      if (msg.url.includes("abcdefghijk")) deferredCb = { msg, cb };
+      else cb({ ok: false, requestId: msg.requestId, errorCode: "probe_unavailable" });
+    },
+  });
+  race.run('els.urlInput.value=""; els.urlInput.events.input()');
+  assert.equal(race.snap().canSend, false);
+  deferredCb?.cb({
+    ok: true,
+    requestId: deferredCb.msg.requestId,
+    is_live: false,
+    is_playlist: false,
+    is_audio_only: false,
+    available_qualities: [{ id: "720", height: 720, filesize_approx: 1234567 }],
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(race.snap().canSend, false);
+  assert.equal(race.snap().probe, "idle");
+  race.context.window.events.pagehide();
 });
