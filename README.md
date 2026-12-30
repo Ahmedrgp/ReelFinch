@@ -2,7 +2,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-banner-dark.svg" />
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-banner-light.svg" />
-    <img src="docs/assets/hero-banner-dark.svg" alt="ReelFinch 1.1.0: YouTube and media downloader for Windows 10/11" width="100%" />
+    <img src="docs/assets/hero-banner-dark.svg" alt="ReelFinch 1.1.1: YouTube and media downloader for Windows 10/11" width="100%" />
   </picture>
 </p>
 
@@ -12,7 +12,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Windows-10%2F11%20x64-FF812D?style=flat-square&amp;labelColor=151515" alt="Windows 10/11 x64" />
-  <img src="https://img.shields.io/badge/version-1.1.0-FF812D?style=flat-square&amp;labelColor=151515" alt="Version 1.1.0" />
+  <img src="https://img.shields.io/badge/version-1.1.1-FF812D?style=flat-square&amp;labelColor=151515" alt="Version 1.1.1" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--only-FF812D?style=flat-square&amp;labelColor=151515" alt="License GPL-3.0-only" /></a>
   <img src="https://img.shields.io/badge/telemetry-zero-FF812D?style=flat-square&amp;labelColor=151515" alt="Zero telemetry" />
   <a href="https://t.me/ApkBlitz"><img src="https://img.shields.io/badge/Telegram-Updates-FF812D?style=flat-square&amp;labelColor=151515" alt="Telegram" /></a>
@@ -30,9 +30,9 @@ ReelFinch is a free Windows app that downloads videos, audio, playlists, and cha
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-download-en-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-download-en-light.png" />
-    <img src="docs/assets/hero-download-en-dark.png" alt="ReelFinch download screen with a video preview, quality options with estimated file sizes, and the save folder" width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/home-idle-en-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/home-idle-en-light.png" />
+    <img src="docs/assets/home-idle-en-dark.png" alt="ReelFinch home screen centered on the paste box in English" width="100%" />
   </picture>
 </p>
 
@@ -41,33 +41,42 @@ ReelFinch is a free Windows app that downloads videos, audio, playlists, and cha
 <table>
   <tr>
     <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-download-en-dark.png" />
+        <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-download-en-light.png" />
+        <img src="docs/assets/hero-download-en-dark.png" alt="ReelFinch download screen with video preview, popular quality pills, and estimated file sizes" width="100%" />
+      </picture><br />
+      <strong>Video preview &amp; file sizes</strong><br />
+      <sub>Popular qualities (1080p, 720p, 480p, MP3) appear first with estimated sizes; click <code>...</code> for the rest.</sub>
+    </td>
+    <td width="50%" valign="top">
       <img src="docs/assets/download-ar-dark.png" alt="ReelFinch download screen in Arabic, laid out right to left" width="100%" /><br />
       <strong>Arabic, right to left</strong><br />
       <sub>The whole window mirrors, not only the text.</sub>
     </td>
+  </tr>
+  <tr>
     <td width="50%" valign="top">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-download-en-light.png" />
         <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-download-en-dark.png" />
-        <img src="docs/assets/hero-download-en-light.png" alt="The same download screen in another theme" width="100%" />
+        <img src="docs/assets/hero-download-en-light.png" alt="The same download screen in the ivory light theme" width="100%" />
       </picture><br />
       <strong>4 themes</strong><br />
       <sub>Graphite, true black, ivory, and white. The Windows 11 title bar follows.</sub>
     </td>
-  </tr>
-  <tr>
     <td width="50%" valign="top">
       <img src="docs/assets/queue-en-dark.png" alt="ReelFinch queue with one saved video and two downloads showing percent, speed, and time left" width="100%" /><br />
       <strong>Queue</strong><br />
       <sub>Percent, speed, and time left for each download. An item shows Saved only after <code>ffprobe</code> has read the file.</sub>
     </td>
-    <td width="50%" valign="top">
-      <img src="docs/assets/update-dialog-dark.png" alt="ReelFinch update window with the download size, release notes, Update now, and Remind me later" width="100%" /><br />
-      <strong>Updates of about 7 MB</strong><br />
-      <sub>You see the size and the notes first. Remind me later hides the prompt for 7 days.</sub>
-    </td>
   </tr>
 </table>
+
+<p align="center">
+  <img src="docs/assets/update-dialog-dark.png" alt="ReelFinch update window with the download size, release notes, Update now, and Remind me later" width="100%" /><br />
+  <sub>Updates of about 7 MB. You see the size and the notes first. Remind me later hides the prompt for 7 days.</sub>
+</p>
 
 <p align="center">
   <img src="docs/assets/settings-ar-oled.png" alt="ReelFinch settings in Arabic on true black: the four tabs, and the three browser extension steps" width="100%" /><br />
@@ -85,9 +94,9 @@ Get the files from the [latest release](../../releases/latest).
 
 | Package | Size | Best for | WebView2 |
 | --- | --- | --- | --- |
-| **`ReelFinch_1.1.0_x64-setup.exe`** | ~86&nbsp;MB | Most people. Start here. | Downloaded from Microsoft only if your PC does not have it |
-| `ReelFinch_1.1.0_x64-offline-setup.exe` | ~370&nbsp;MB | PCs with no internet | Included |
-| `ReelFinch_1.1.0_x64-portable.zip` | ~107&nbsp;MB | USB drives and folders you move around | Uses the one on the PC, and tells you if it is missing |
+| **`ReelFinch_1.1.1_x64-setup.exe`** | ~86&nbsp;MB | Most people. Start here. | Downloaded from Microsoft only if your PC does not have it |
+| `ReelFinch_1.1.1_x64-offline-setup.exe` | ~370&nbsp;MB | PCs with no internet | Included |
+| `ReelFinch_1.1.1_x64-portable.zip` | ~107&nbsp;MB | USB drives and folders you move around | Uses the one on the PC, and tells you if it is missing |
 
 - **Updates:** after the first install, the app downloads one `core.zip` of about 7 MB. Its Minisign signature and SHA-256 are checked before anything is replaced.
 - **Portable:** settings, queue, and logs stay in `data\` next to the app, downloads go to `.\downloads`, and nothing is written to AppData.
@@ -121,11 +130,20 @@ Get the files from the [latest release](../../releases/latest).
 
 ## Browser Extension
 
-<p align="center">
-  <img src="docs/assets/extension-youtube-dark.png" alt="A YouTube video page with the ReelFinch button and its panel: quality, format, folder, and a message that the video was added to the queue" width="100%" />
-</p>
+<table>
+  <tr>
+    <td width="64%" valign="middle" align="center">
+      <img src="docs/assets/extension-youtube-dark.png" alt="A YouTube video page with the ReelFinch button and panel: video title, MP4 or MP3 toggle, playlist scope, quality pills, and inline Browse folder button" width="100%" /><br />
+      <sub>In-page YouTube panel with pills, video title, playlist scope, and a folder button.</sub>
+    </td>
+    <td width="36%" valign="middle" align="center">
+      <img src="docs/assets/extension-popup-dark.png" alt="ReelFinch toolbar popup showing video thumbnail, format toggle, quality pills, folder picker, and active download progress bar" width="100%" /><br />
+      <sub>Toolbar popup with video preview, live active downloads, and Open ReelFinch.</sub>
+    </td>
+  </tr>
+</table>
 
-The extension adds a ReelFinch button under YouTube videos. Choose the quality, video or audio, and the folder, then click **Download**. The toolbar popup and the right-click menu also send links from other sites. It works in Chrome, Edge, and Brave.
+The extension adds a ReelFinch button under YouTube videos and a toolbar popup that matches your app theme and language. Pick MP4 or MP3, choose a quality pill, select or browse for a folder, and click **Download**. Active downloads show live progress inside the popup, with a button to jump straight to the queue. It works in Chrome, Edge, and Brave.
 
 It is not on the Chrome Web Store, and setup never installs it for you. To add it:
 

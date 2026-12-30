@@ -1,0 +1,17 @@
+{
+  "version": "1.1.1",
+  "notes_en": [
+    "New browser popup with video previews and quick pills.",
+    "Track active downloads right inside the browser popup.",
+    "New YouTube panel with pills and a folder button.",
+    "Open ReelFinch or the queue from the extension.",
+    "Shorter What's New notes and matching thin scrollbars."
+  ],
+  "notes_ar": [
+    "نافذة إضافة جديدة تعرض صورة الفيديو وأزرار الاختيار.",
+    "متابعة التنزيلات الجارية مباشرة داخل نافذة الإضافة.",
+    "لوحة YouTube جديدة بأزرار اختيار وزر تصفح المجلد.",
+    "فتح ReelFinch أو الطابور مباشرة من إضافة المتصفح.",
+    "نافذة ما الجديد أقصر مع أشرطة تمرير متناسقة."
+  ]
+}

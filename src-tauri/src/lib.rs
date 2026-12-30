@@ -35,7 +35,8 @@ pub mod ytdlp;
 
 use crate::bridge::{
     build_extension_folders, normalize_folder_key, BridgeEnqueueOutcome, BridgeEnqueuePayload,
-    BridgeFolderItem, BridgeHandler, BridgePingInfo, LocalBridgeServer, PublicFolderItem,
+    BridgeFolderItem, BridgeHandler, BridgePingInfo, LocalBridgeServer, PublicActiveTask,
+    PublicFolderItem,
 };
 use crate::error::AppError;
 use crate::models::{
@@ -3889,17 +3890,83 @@ struct AppBridgeHandler {
 impl BridgeHandler for AppBridgeHandler {
     fn on_ping(&self) -> BridgePingInfo {
         let st = self.app.state::<AppState>();
-        let active_count = st
+        let (theme_str, default_quality) = st
+            .store
+            .load_settings()
+            .map(|s| {
+                let dark = theme::resolve_theme_state(&s.theme_mode).resolved_dark;
+                (
+                    if dark { "dark" } else { "light" }.to_string(),
+                    s.default_quality,
+                )
+            })
+            .unwrap_or_else(|_| ("dark".to_string(), "1080".to_string()));
+        let (active_count, active_tasks) = st
             .queue
             .lock()
             .map(|q| {
                 let s = q.summary();
-                s.active + s.queued
+                let mut candidates: Vec<&TaskRecord> = q
+                    .tasks()
+                    .iter()
+                    .filter(|t| !t.is_parent && t.status.is_queued_or_active())
+                    .collect();
+                candidates.sort_by_key(|t| {
+                    let rank = match t.status {
+                        TaskStatus::Downloading => 0,
+                        TaskStatus::Processing | TaskStatus::Verifying => 1,
+                        TaskStatus::Extracting => 2,
+                        _ => 3,
+                    };
+                    (rank, t.task_id)
+                });
+                let tasks: Vec<PublicActiveTask> = candidates
+                    .into_iter()
+                    .take(3)
+                    .map(|t| {
+                        let status = match t.status {
+                            TaskStatus::Downloading => "downloading",
+                            TaskStatus::Processing | TaskStatus::Verifying => "merging",
+                            TaskStatus::Extracting => "extracting",
+                            _ => "queued",
+                        };
+                        PublicActiveTask {
+                            id: t.task_id,
+                            title: t.title.chars().take(120).collect(),
+                            status: status.to_string(),
+                            percent: (t.percent as f32).clamp(0.0, 100.0),
+                            speed_bps: t
+                                .speed_bps
+                                .filter(|v| v.is_finite() && *v > 0.0)
+                                .map(|v| v.round() as u64),
+                            eta_secs: t
+                                .eta_secs
+                                .filter(|v| v.is_finite() && *v >= 0.0)
+                                .map(|v| v.round() as u64),
+                        }
+                    })
+                    .collect();
+                (s.active + s.queued, tasks)
             })
-            .unwrap_or(0);
+            .unwrap_or((0, Vec::new()));
         BridgePingInfo {
             active_count,
             in_tray: st.in_tray.load(Ordering::Acquire),
+            theme: theme_str,
+            default_quality,
+            active_tasks,
+        }
+    }
+
+    fn on_focus(&self, tab: Option<&str>) {
+        tray::restore_main_window(&self.app);
+        let st = self.app.state::<AppState>();
+        st.in_tray.store(false, Ordering::Release);
+        st.emit_tray_status(&self.app);
+        if let Some(t) = tab {
+            if t == "queue" || t == "download" {
+                let _ = self.app.emit("rf://navigate-tab", t);
+            }
         }
     }
 

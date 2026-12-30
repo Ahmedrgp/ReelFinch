@@ -238,7 +238,13 @@ fn rf05_scheduler_wake_single_fire_and_full_exit_review() -> Result<(), Box<dyn 
 struct StubBridge(AtomicU64);
 impl BridgeHandler for StubBridge {
     fn on_ping(&self) -> BridgePingInfo {
-        BridgePingInfo { active_count: 0, in_tray: true }
+        BridgePingInfo {
+            active_count: 0,
+            in_tray: true,
+            theme: "dark".to_string(),
+            default_quality: "1080".to_string(),
+            active_tasks: Vec::new(),
+        }
     }
     fn on_enqueue(&self, _payload: BridgeEnqueuePayload) -> Result<BridgeEnqueueOutcome, AppError> {
         let id = self.0.fetch_add(1, Ordering::SeqCst) + 1;

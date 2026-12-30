@@ -1089,7 +1089,7 @@ const EN: LocaleStrings = {
   homeIdleTitle: "Download any video or audio",
   homeIdleSub: "Paste a link and qualities load automatically",
   urlLabel: "Media URL",
-  urlPlaceholder: "https://example.com/watch?v=... or direct media link",
+  urlPlaceholder: "https://example.com/watch?v=... or media link",
   btnRefreshPreview: "Re-check link",
   btnImportBatchTxt: "Import link list (.txt)",
   settingsImportBatchTitle: "Link list (.txt)",

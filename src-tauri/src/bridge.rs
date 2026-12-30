@@ -55,10 +55,23 @@ pub struct BridgeEnqueueOutcome {
     pub message: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PublicActiveTask {
+    pub id: u64,
+    pub title: String,
+    pub status: String,
+    pub percent: f32,
+    pub speed_bps: Option<u64>,
+    pub eta_secs: Option<u64>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct BridgePingInfo {
     pub active_count: usize,
     pub in_tray: bool,
+    pub theme: String,
+    pub default_quality: String,
+    pub active_tasks: Vec<PublicActiveTask>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -216,6 +229,7 @@ pub fn is_allowed_host_header(host_header: Option<&str>, port: u16) -> bool {
 pub trait BridgeHandler: Send + Sync {
     fn on_ping(&self) -> BridgePingInfo;
     fn on_enqueue(&self, payload: BridgeEnqueuePayload) -> Result<BridgeEnqueueOutcome, AppError>;
+    fn on_focus(&self, _tab: Option<&str>) {}
     fn on_list_folders(&self) -> Vec<BridgeFolderItem> {
         Vec::new()
     }
@@ -976,6 +990,12 @@ fn handle_http_request(
     match (method, target_path) {
         ("GET", "/v1/ping") => {
             let info = handler.on_ping();
+            let theme = if info.theme.eq_ignore_ascii_case("light") {
+                "light"
+            } else {
+                "dark"
+            };
+            let active_tasks: Vec<&PublicActiveTask> = info.active_tasks.iter().take(3).collect();
             send_json(stream, 200, "OK", cors_origin, &json!({
                 "ok": true,
                 "app": "ReelFinch",
@@ -983,9 +1003,61 @@ fn handle_http_request(
                 "pid": std::process::id(),
                 "active_count": info.active_count,
                 "in_tray": info.in_tray,
+                "theme": theme,
+                "default_quality": info.default_quality,
+                "active_tasks": active_tasks,
                 "extension_allowed": handler.on_extension_allowed(),
                 "app_lang": handler.on_app_lang(),
                 "paired": paired_client_id.is_some()
+            }));
+            true
+        }
+        ("POST", "/v1/focus") => {
+            let tab: Option<String> = if body.iter().all(|b| b.is_ascii_whitespace()) {
+                None
+            } else {
+                match serde_json::from_slice::<serde_json::Value>(&body) {
+                    Ok(v) => match v.get("tab") {
+                        None | Some(serde_json::Value::Null) => None,
+                        Some(serde_json::Value::String(s)) => {
+                            let low = s.trim().to_ascii_lowercase();
+                            if low.is_empty() {
+                                None
+                            } else if low == "queue" || low == "download" {
+                                Some(low)
+                            } else {
+                                send_json(stream, 400, "Bad Request", cors_origin, &json!({
+                                    "ok": false,
+                                    "error": "invalid_tab",
+                                    "message": "Tab must be 'queue' or 'download'."
+                                }));
+                                return false;
+                            }
+                        }
+                        Some(_) => {
+                            send_json(stream, 400, "Bad Request", cors_origin, &json!({
+                                "ok": false,
+                                "error": "invalid_tab",
+                                "message": "Tab must be a string."
+                            }));
+                            return false;
+                        }
+                    },
+                    Err(e) => {
+                        send_json(stream, 400, "Bad Request", cors_origin, &json!({
+                            "ok": false,
+                            "error": "invalid_json",
+                            "message": format!("Invalid JSON body: {e}")
+                        }));
+                        return false;
+                    }
+                }
+            };
+            handler.on_focus(tab.as_deref());
+            send_json(stream, 200, "OK", cors_origin, &json!({
+                "ok": true,
+                "focused": true,
+                "tab": tab
             }));
             true
         }
@@ -1219,13 +1291,23 @@ mod tests {
 
     struct TestBridgeHandler {
         seq: AtomicU64,
+        focused_tabs: Mutex<Vec<Option<String>>>,
+        ping_tasks: Vec<PublicActiveTask>,
     }
 
     impl BridgeHandler for TestBridgeHandler {
         fn on_ping(&self) -> BridgePingInfo {
             BridgePingInfo {
-                active_count: 1,
+                active_count: self.ping_tasks.len().max(1),
                 in_tray: false,
+                theme: "light".to_string(),
+                default_quality: "720".to_string(),
+                active_tasks: self.ping_tasks.clone(),
+            }
+        }
+        fn on_focus(&self, tab: Option<&str>) {
+            if let Ok(mut g) = self.focused_tabs.lock() {
+                g.push(tab.map(str::to_string));
             }
         }
         fn on_enqueue(&self, _payload: BridgeEnqueuePayload) -> Result<BridgeEnqueueOutcome, AppError> {
@@ -1269,7 +1351,11 @@ mod tests {
         let tmp = std::env::temp_dir().join(format!("rf_bridge_{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&tmp).unwrap();
         let state_file = tmp.join("bridge_state.json");
-        let handler = Arc::new(TestBridgeHandler { seq: AtomicU64::new(0) });
+        let handler = Arc::new(TestBridgeHandler {
+            seq: AtomicU64::new(0),
+            focused_tabs: Mutex::new(Vec::new()),
+            ping_tasks: Vec::new(),
+        });
         let server = LocalBridgeServer::start(state_file.clone(), Some(0), handler).unwrap();
         let port = server.port();
         let token = server.token().to_string();
@@ -1333,7 +1419,11 @@ mod tests {
         let tmp = std::env::temp_dir().join(format!("rf_pair_{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&tmp).unwrap();
         let state_file = tmp.join("bridge_state.json");
-        let handler = Arc::new(TestBridgeHandler { seq: AtomicU64::new(0) });
+        let handler = Arc::new(TestBridgeHandler {
+            seq: AtomicU64::new(0),
+            focused_tabs: Mutex::new(Vec::new()),
+            ping_tasks: Vec::new(),
+        });
         let server = LocalBridgeServer::start(state_file, Some(0), handler).unwrap();
         let port = server.port();
 
@@ -1352,6 +1442,115 @@ mod tests {
             "GET /v1/ping HTTP/1.1\r\nHost: evil.attacker\r\nOrigin: chrome-extension://abcdef\r\nConnection: close\r\n\r\n",
         );
         assert_eq!(chost, 403);
+
+        server.stop();
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn focus_enforces_token_and_host_and_ping_sanitizes_active_tasks() {
+        let tmp = std::env::temp_dir().join(format!("rf_focus_{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let state_file = tmp.join("bridge_state.json");
+        let tasks = (1..=5u64)
+            .map(|id| PublicActiveTask {
+                id,
+                title: format!("Video {id}"),
+                status: if id == 1 { "downloading" } else { "queued" }.to_string(),
+                percent: (id as f32) * 15.0,
+                speed_bps: if id == 1 { Some(2_500_000) } else { None },
+                eta_secs: if id == 1 { Some(42) } else { None },
+            })
+            .collect();
+        let handler = Arc::new(TestBridgeHandler {
+            seq: AtomicU64::new(0),
+            focused_tabs: Mutex::new(Vec::new()),
+            ping_tasks: tasks,
+        });
+        let handler_ref = Arc::clone(&handler);
+        let server = LocalBridgeServer::start(state_file, Some(0), handler).unwrap();
+        let port = server.port();
+        let token = server.token().to_string();
+
+        // /v1/focus rejects missing token (401) and invalid token (401).
+        let (c_no_tok, _) = raw_http(
+            port,
+            "POST /v1/focus HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        );
+        assert_eq!(c_no_tok, 401);
+        let (c_bad_tok, _) = raw_http(
+            port,
+            "POST /v1/focus HTTP/1.1\r\nHost: 127.0.0.1\r\nX-REELFINCH-Token: bad\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        );
+        assert_eq!(c_bad_tok, 401);
+
+        // /v1/focus rejects disallowed Host header (403) and disallowed Origin (403).
+        let (c_bad_host, _) = raw_http(
+            port,
+            &format!("POST /v1/focus HTTP/1.1\r\nHost: evil.attacker\r\nX-REELFINCH-Token: {token}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+        );
+        assert_eq!(c_bad_host, 403);
+        let (c_bad_origin, _) = raw_http(
+            port,
+            &format!("POST /v1/focus HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: https://evil.example\r\nX-REELFINCH-Token: {token}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+        );
+        assert_eq!(c_bad_origin, 403);
+
+        // /v1/focus rejects invalid tab values (400).
+        let bad_tab = r#"{"tab":"settings"}"#;
+        let (c_bad_tab, _) = raw_http(
+            port,
+            &format!("POST /v1/focus HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-REELFINCH-Token: {token}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{bad_tab}", bad_tab.len()),
+        );
+        assert_eq!(c_bad_tab, 400);
+
+        // /v1/focus succeeds with empty body and with explicit tab: "queue" / "download".
+        let (c_empty, b_empty) = raw_http(
+            port,
+            &format!("POST /v1/focus HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-REELFINCH-Token: {token}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+        );
+        assert_eq!(c_empty, 200);
+        assert!(b_empty.contains("\"focused\":true"));
+
+        let q_body = r#"{"tab":"queue"}"#;
+        let (c_q, b_q) = raw_http(
+            port,
+            &format!("POST /v1/focus HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-REELFINCH-Token: {token}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{q_body}", q_body.len()),
+        );
+        assert_eq!(c_q, 200);
+        assert!(b_q.contains("\"tab\":\"queue\""));
+
+        let d_body = r#"{"tab":"download"}"#;
+        let (c_d, _) = raw_http(
+            port,
+            &format!("POST /v1/focus HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-REELFINCH-Token: {token}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{d_body}", d_body.len()),
+        );
+        assert_eq!(c_d, 200);
+
+        let recorded = handler_ref.focused_tabs.lock().unwrap().clone();
+        assert_eq!(recorded, vec![None, Some("queue".to_string()), Some("download".to_string())]);
+
+        // /v1/ping returns theme, default_quality, and <= 3 sanitized active_tasks with zero path fields.
+        let (c_ping, b_ping) = raw_http(
+            port,
+            &format!("GET /v1/ping HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-REELFINCH-Token: {token}\r\nConnection: close\r\n\r\n"),
+        );
+        assert_eq!(c_ping, 200);
+        let parsed: serde_json::Value = serde_json::from_str(&b_ping).unwrap();
+        assert_eq!(parsed["theme"], "light");
+        assert_eq!(parsed["default_quality"], "720");
+        let arr = parsed["active_tasks"].as_array().unwrap();
+        assert_eq!(arr.len(), 3);
+        for item in arr {
+            let obj = item.as_object().unwrap();
+            assert!(!obj.contains_key("filepath"));
+            assert!(!obj.contains_key("dest_dir"));
+            assert!(!obj.contains_key("path"));
+            assert!(obj.contains_key("id"));
+            assert!(obj.contains_key("title"));
+            assert!(obj.contains_key("status"));
+            assert!(obj.contains_key("percent"));
+        }
 
         server.stop();
         let _ = std::fs::remove_dir_all(&tmp);

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" dir="ltr">
+<html lang="en" dir="ltr" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -10,80 +10,156 @@
     <main class="popup-shell">
       <header class="popup-header">
         <div class="brand-row">
-          <svg viewBox="0 0 100 100" width="26" height="26" aria-hidden="true" fill="none">
-            <polygon points="4,76 34,40 44,60 10,80" fill="#DC5610" />
-            <polygon points="4,76 10,80 30,69 34,54" fill="#B03806" />
-            <polygon points="29,61 59,59 28,96 25,90" fill="#DC5610" />
-            <polygon points="28,96 59,59 47,76" fill="#B03806" />
-            <polygon points="39,26 74,29 59,65 23,67 31,40" fill="#FF812D" />
-            <polygon points="74,29 78,46 59,65" fill="#DC5610" />
-            <polygon points="74,29 56,47 59,65" fill="#F46C18" />
-            <polygon points="39,26 62,16 74,29 54,32" fill="#FF9644" />
-            <polygon points="48,10 71,8 84,15 62,19 39,26" fill="#FF9644" />
-            <polygon points="62,19 84,15 96,25 75,28 74,29" fill="#FF812D" />
-            <polygon points="75,28 96,25 78,22" fill="#B03806" />
-            <polygon points="25,65 58,58 68,34 40,46" fill="#9E2F04" />
-            <polygon points="26,63 40,37 66,35 48,50" fill="#FFB26B" />
-            <polygon points="34,47 40,37 66,35 48,46" fill="#FFE1C2" />
+          <svg class="brand-mark" viewBox="0 0 100 100" width="26" height="26" aria-hidden="true" fill="none">
+            <polygon points="4,77 34,42 43,60 10,79" fill="#DC5610" />
+            <polygon points="4,77 10,79 28,70 34,54" fill="#B03806" />
+            <polygon points="30,62 58,60 29,95 26,90" fill="#DC5610" />
+            <polygon points="29,95 58,60 47,75" fill="#B03806" />
+            <polygon points="40,27 73,30 59,64 24,66 32,41" fill="#FF812D" />
+            <polygon points="73,30 77,46 59,64" fill="#DC5610" />
+            <polygon points="73,30 56,46 59,64" fill="#F46C18" />
+            <polygon points="40,27 61,18 73,30 54,33" fill="#FF9644" />
+            <polygon points="48,11 70,9 83,16 61,20 40,27" fill="#FF9644" />
+            <polygon points="61,20 83,16 95,25 75,28 73,30" fill="#FF812D" />
+            <polygon points="75,28 95,25 77,23" fill="#B03806" />
+            <polygon points="41,39 41,61 60,50" fill="#151515" />
           </svg>
           <div class="brand-meta">
             <span class="brand-title">ReelFinch</span>
-            <span class="brand-sub" data-i18n="subtitle">Browser Companion</span>
+            <span id="ext-status-pill" class="status-pill checking" aria-live="polite">
+              <span class="status-dot" aria-hidden="true"></span>
+              <span id="ext-status-label" data-i18n="statusChecking">Checking</span>
+            </span>
           </div>
         </div>
-        <div class="lang-switch" role="group" aria-label="Language">
-          <button type="button" id="ext-lang-ar" class="lang-btn" aria-pressed="false">AR</button>
-          <button type="button" id="ext-lang-en" class="lang-btn active" aria-pressed="true">EN</button>
+        <div class="header-actions">
+          <button type="button" id="ext-btn-open-app" class="icon-btn" aria-label="Open ReelFinch" title="Open ReelFinch">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M14 4h6v6" />
+              <path d="M10 14 20 4" />
+              <path d="M19 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5" />
+            </svg>
+          </button>
+          <button type="button" id="ext-btn-refresh" class="icon-btn" aria-label="Refresh connection" title="Refresh connection">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36L21 8" />
+              <path d="M21 3v5h-5" />
+            </svg>
+          </button>
+          <button type="button" id="ext-lang-toggle" class="icon-btn lang-btn" aria-label="Switch language" title="Switch language">AR</button>
         </div>
       </header>
 
-      <section id="ext-status-card" class="status-card" aria-live="polite">
-        <div class="status-dot" aria-hidden="true"></div>
-        <div class="status-text">
-          <strong id="ext-status-label" data-i18n="statusChecking">Checking ReelFinch</strong>
-          <span id="ext-status-detail"></span>
+      <div id="ext-status-alert" class="status-alert hidden" role="status" aria-live="polite"></div>
+
+      <section id="ext-yt-card" class="yt-card hidden" aria-label="Active YouTube video">
+        <div class="yt-thumb-wrap">
+          <img id="ext-yt-thumb" class="yt-thumb" alt="" decoding="async" />
+          <div id="ext-yt-thumb-fallback" class="yt-thumb-fallback hidden" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="5" width="18" height="14" rx="2.5" />
+              <polygon points="10,9 15.5,12 10,15" fill="currentColor" stroke="none" />
+            </svg>
+          </div>
         </div>
-        <button type="button" id="ext-btn-refresh" class="icon-btn" aria-label="Refresh connection">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/>
+        <div class="yt-meta">
+          <div id="ext-yt-title" class="yt-title"></div>
+          <span id="ext-yt-playlist-badge" class="playlist-pill hidden" data-i18n="playlistDetected">Playlist</span>
+        </div>
+        <button type="button" id="ext-btn-edit-link" class="icon-btn edit-link-btn" aria-expanded="false" aria-controls="ext-url-wrap" aria-label="Edit link" title="Edit link">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 20h9" />
+            <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
           </svg>
         </button>
       </section>
 
-      <section class="form-card">
-        <div class="field">
-          <label for="ext-url-input" data-i18n="urlLabel">Target URL</label>
-          <input id="ext-url-input" type="url" dir="ltr" placeholder="https://www.youtube.com/watch?v=..." />
+      <section class="controls-card">
+        <div id="ext-url-wrap" class="field">
+          <label for="ext-url-input" data-i18n="urlLabel">Link</label>
+          <input id="ext-url-input" type="url" dir="ltr" placeholder="https://www.youtube.com/watch?v=..." spellcheck="false" />
         </div>
 
-        <div class="grid-two">
-          <div class="field">
-            <label for="ext-mode-select" data-i18n="modeLabel">Mode</label>
-            <select id="ext-mode-select">
-              <option value="video" data-i18n="modeVideo">Video MP4</option>
-              <option value="audio" data-i18n="modeAudio">Audio MP3</option>
-              <option value="playlist" data-i18n="modePlaylist">Playlist</option>
-              <option value="preview" data-i18n="modePreview">Preview</option>
-            </select>
+        <div class="field">
+          <span class="field-label sr-only" data-i18n="modeLabel">Format</span>
+          <div class="seg-control" id="ext-mode-seg" role="radiogroup" aria-label="Format">
+            <span class="seg-thumb" id="ext-mode-thumb" aria-hidden="true"></span>
+            <button type="button" class="seg-btn active" role="radio" aria-checked="true" data-mode="video" id="ext-mode-video">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="5" width="18" height="14" rx="2.5" />
+                <polygon points="10,9 15.5,12 10,15" fill="currentColor" stroke="none" />
+              </svg>
+              <span data-i18n="modeVideo">Video MP4</span>
+            </button>
+            <button type="button" class="seg-btn" role="radio" aria-checked="false" data-mode="audio" id="ext-mode-audio">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M9 18V5l12-2v13" />
+                <circle cx="6" cy="18" r="3" />
+                <circle cx="18" cy="16" r="3" />
+              </svg>
+              <span data-i18n="modeAudio">Audio MP3</span>
+            </button>
           </div>
-          <div class="field">
-            <label for="ext-quality-select" data-i18n="qualityLabel">Quality</label>
-            <select id="ext-quality-select">
-              <option value="best" data-i18n="qualityBest">Best</option>
-              <option value="1080" selected>1080p</option>
-              <option value="720">720p</option>
-              <option value="480">480p</option>
-            </select>
+        </div>
+
+        <div id="ext-scope-wrap" class="field hidden">
+          <span class="field-label sr-only" data-i18n="scopeLabel">Scope</span>
+          <div class="seg-control" id="ext-scope-seg" role="radiogroup" aria-label="Scope">
+            <span class="seg-thumb" id="ext-scope-thumb" aria-hidden="true"></span>
+            <button type="button" class="seg-btn active" role="radio" aria-checked="true" data-scope="single" id="ext-scope-single" data-i18n="scopeVideo">This video</button>
+            <button type="button" class="seg-btn" role="radio" aria-checked="false" data-scope="playlist" id="ext-scope-playlist" data-i18n="scopePlaylist">Playlist</button>
+          </div>
+        </div>
+
+        <div id="ext-quality-wrap" class="field quality-section">
+          <span class="field-label" data-i18n="qualityLabel">Quality</span>
+          <div class="quality-pills" role="radiogroup" aria-label="Quality">
+            <button type="button" class="pill-btn" role="radio" aria-checked="false" data-quality="best" id="ext-q-best" data-i18n="qualityBest">Best</button>
+            <button type="button" class="pill-btn active" role="radio" aria-checked="true" data-quality="1080" id="ext-q-1080">1080p</button>
+            <button type="button" class="pill-btn" role="radio" aria-checked="false" data-quality="720" id="ext-q-720">720p</button>
+            <button type="button" class="pill-btn" role="radio" aria-checked="false" data-quality="480" id="ext-q-480">480p</button>
           </div>
         </div>
 
         <div class="field">
           <label for="ext-folder-select" data-i18n="folderLabel">Download folder</label>
-          <select id="ext-folder-select"></select>
+          <div class="folder-row">
+            <select id="ext-folder-select"></select>
+            <button type="button" id="ext-btn-browse-folder" class="icon-btn folder-browse-btn" aria-label="Browse folder" title="Browse folder">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3.5 7.5a2 2 0 0 1 2-2H9l2 2h7.5a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z" />
+              </svg>
+            </button>
+          </div>
         </div>
 
-        <button type="button" id="ext-btn-send" class="btn-cta" data-i18n="sendBtn">Send to ReelFinch</button>
-        <div id="ext-outcome" class="outcome-banner hidden" role="status" aria-live="polite"></div>
+        <div class="cta-stack">
+          <button type="button" id="ext-btn-send" class="btn-cta">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 4v11" />
+              <path d="m7.5 10.5 4.5 4.5 4.5-4.5" />
+              <path d="M4 18.5h16" />
+            </svg>
+            <span data-i18n="sendBtn">Download</span>
+          </button>
+          <button type="button" id="ext-btn-preview" class="btn-secondary" data-i18n="previewBtn">Preview in app</button>
+        </div>
+
+        <div id="ext-outcome" class="outcome-banner hidden" role="status" aria-live="polite">
+          <span id="ext-outcome-text"></span>
+          <button type="button" id="ext-outcome-queue-btn" class="outcome-link-btn hidden" data-i18n="viewQueue">View queue</button>
+        </div>
+      </section>
+
+      <section id="ext-mini-queue" class="mini-queue-card hidden" aria-label="Active downloads" aria-live="polite">
+        <div class="mini-queue-head">
+          <span class="mini-queue-title">
+            <span data-i18n="activeDownloads">Active downloads</span>
+            <span id="ext-mini-queue-count" class="count-chip">0</span>
+          </span>
+          <button type="button" id="ext-btn-view-queue" class="text-link-btn" data-i18n="viewQueue">View queue</button>
+        </div>
+        <ul id="ext-mini-queue-list" class="mini-queue-list"></ul>
       </section>
 
       <label class="toggle-row" for="ext-yt-toggle">

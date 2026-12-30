@@ -2,7 +2,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-banner-dark.svg" />
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-banner-light.svg" />
-    <img src="docs/assets/hero-banner-dark.svg" alt="ReelFinch 1.1.0: برنامج تنزيل من YouTube ومواقع الفيديو على Windows 10/11" width="100%" />
+    <img src="docs/assets/hero-banner-dark.svg" alt="ReelFinch 1.1.1: برنامج تنزيل من YouTube ومواقع الفيديو على Windows 10/11" width="100%" />
   </picture>
 </p>
 
@@ -12,7 +12,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Windows-10%2F11%20x64-FF812D?style=flat-square&amp;labelColor=151515" alt="Windows 10/11 x64" />
-  <img src="https://img.shields.io/badge/version-1.1.0-FF812D?style=flat-square&amp;labelColor=151515" alt="الإصدار 1.1.0" />
+  <img src="https://img.shields.io/badge/version-1.1.1-FF812D?style=flat-square&amp;labelColor=151515" alt="الإصدار 1.1.1" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--only-FF812D?style=flat-square&amp;labelColor=151515" alt="رخصة GPL-3.0-only" /></a>
   <img src="https://img.shields.io/badge/telemetry-zero-FF812D?style=flat-square&amp;labelColor=151515" alt="بدون تتبع" />
   <a href="https://t.me/ApkBlitz"><img src="https://img.shields.io/badge/Telegram-Updates-FF812D?style=flat-square&amp;labelColor=151515" alt="تليجرام" /></a>
@@ -33,7 +33,7 @@
 </div>
 
 <p align="center">
-  <img src="docs/assets/download-ar-dark.png" alt="شاشة التنزيل في ReelFinch بالعربية: معاينة الفيديو والجودات المتاحة مع الحجم التقريبي ومجلد الحفظ" width="100%" />
+  <img src="docs/assets/home-idle-ar-dark.png" alt="الشاشة الرئيسية في ReelFinch بالعربية متمركزة حول خانة لصق الرابط" width="100%" />
 </p>
 
 <div dir="rtl">
@@ -45,14 +45,14 @@
 <table>
   <tr>
     <td width="50%" valign="top">
+      <img src="docs/assets/download-ar-dark.png" alt="شاشة التنزيل في ReelFinch بالعربية: معاينة الفيديو والجودات الشائعة مع الحجم التقريبي ومجلد الحفظ" width="100%" /><br />
+      <strong>معاينة الفيديو والأحجام التقريبية</strong><br />
+      <sub>تظهر الجودات الشائعة (1080p و 720p و 480p و MP3) أولا مع الحجم التقريبي، وزر <code>...</code> يعرض الباقي.</sub>
+    </td>
+    <td width="50%" valign="top">
       <img src="docs/assets/queue-en-dark.png" alt="طابور التنزيل وفيه فيديو محفوظ وتنزيلان يظهر لكل منهما النسبة والسرعة والوقت المتبقي" width="100%" /><br />
       <strong>الطابور</strong><br />
       <sub>النسبة والسرعة والوقت المتبقي لكل تنزيل. ولا تظهر علامة الحفظ على الملف إلا بعد أن يقرأه <code>ffprobe</code>.</sub>
-    </td>
-    <td width="50%" valign="top">
-      <img src="docs/assets/update-dialog-dark.png" alt="نافذة تحديث ReelFinch وفيها حجم التنزيل والتغييرات" width="100%" /><br />
-      <strong>تحديثات بحجم 7 ميجابايت تقريبا</strong><br />
-      <sub>ترى الحجم والتغييرات قبل التنزيل، ويمكنك تأجيل الرسالة 7 أيام.</sub>
     </td>
   </tr>
   <tr>
@@ -70,6 +70,11 @@
 </table>
 
 </div>
+
+<p align="center" dir="rtl">
+  <img src="docs/assets/update-dialog-dark.png" alt="نافذة تحديث ReelFinch وفيها حجم التنزيل والتغييرات" width="100%" /><br />
+  <sub>تحديثات بحجم 7 ميجابايت تقريبا. ترى الحجم والتغييرات قبل التنزيل، ويمكنك تأجيل الرسالة 7 أيام.</sub>
+</p>
 
 <p align="center" dir="rtl">
   <img src="docs/assets/settings-ar-oled.png" alt="إعدادات ReelFinch بالعربية على خلفية سوداء كاملة: الأقسام الأربعة وخطوات إضافة المتصفح الثلاث" width="100%" /><br />
@@ -91,9 +96,9 @@
 
 | الملف | الحجم | لمن | WebView2 |
 | --- | --- | --- | --- |
-| **`ReelFinch_1.1.0_x64-setup.exe`** | <span dir="ltr">~86&nbsp;MB</span> | لمعظم الناس. ابدأ به. | يُنزَّل من Microsoft فقط إذا لم يكن على جهازك |
-| `ReelFinch_1.1.0_x64-offline-setup.exe` | <span dir="ltr">~370&nbsp;MB</span> | للأجهزة التي بلا إنترنت | موجود داخل الملف |
-| `ReelFinch_1.1.0_x64-portable.zip` | <span dir="ltr">~107&nbsp;MB</span> | للفلاشة أو لمجلد تنقله معك | يستخدم الموجود على الجهاز، وينبهك إذا كان ناقصا |
+| **`ReelFinch_1.1.1_x64-setup.exe`** | <span dir="ltr">~86&nbsp;MB</span> | لمعظم الناس. ابدأ به. | يُنزَّل من Microsoft فقط إذا لم يكن على جهازك |
+| `ReelFinch_1.1.1_x64-offline-setup.exe` | <span dir="ltr">~370&nbsp;MB</span> | للأجهزة التي بلا إنترنت | موجود داخل الملف |
+| `ReelFinch_1.1.1_x64-portable.zip` | <span dir="ltr">~107&nbsp;MB</span> | للفلاشة أو لمجلد تنقله معك | يستخدم الموجود على الجهاز، وينبهك إذا كان ناقصا |
 
 - **التحديثات:** بعد أول تثبيت ينزّل البرنامج ملفا واحدا اسمه `core.zip` بحجم 7 ميجابايت تقريبا. يُفحص توقيع Minisign وبصمة SHA-256 قبل استبدال أي ملف.
 - **النسخة المحمولة:** الإعدادات والطابور والسجلات في مجلد `data` بجوار البرنامج، والتنزيلات في مجلد `downloads`، ولا تكتب شيئا في AppData.
@@ -137,13 +142,22 @@
 
 </div>
 
-<p align="center">
-  <img src="docs/assets/extension-youtube-dark.png" alt="صفحة فيديو على YouTube فيها زر ReelFinch ولوحته: الجودة والصيغة والمجلد، ورسالة بإضافة الفيديو إلى الطابور" width="100%" />
-</p>
+<table>
+  <tr>
+    <td width="64%" valign="middle" align="center">
+      <img src="docs/assets/extension-youtube-dark.png" alt="صفحة فيديو على YouTube فيها زر ReelFinch ولوحته الجديدة: عنوان الفيديو وأزرار MP4 و MP3 وخيارات الجودة وزر اختيار المجلد" width="100%" /><br />
+      <sub>لوحة YouTube الجديدة بعنوان الفيديو وأزرار الجودة ونطاق القائمة وزر اختيار المجلد.</sub>
+    </td>
+    <td width="36%" valign="middle" align="center">
+      <img src="docs/assets/extension-popup-dark.png" alt="نافذة إضافة ReelFinch وفيها معاينة الفيديو وأزرار الصيغة والجودة والمجلد والتنزيلات الجارية" width="100%" /><br />
+      <sub>نافذة الإضافة بمعاينة الفيديو ومتابعة التنزيلات الجارية وزر فتح ReelFinch.</sub>
+    </td>
+  </tr>
+</table>
 
 <div dir="rtl">
 
-تضيف الإضافة زر ReelFinch تحت فيديوهات YouTube. اختر الجودة، وفيديو أو صوت، والمجلد، ثم اضغط **تنزيل**. ونافذة الإضافة في شريط المتصفح وقائمة الزر الأيمن ترسلان الروابط من المواقع الأخرى أيضا. وتعمل الإضافة على Chrome و Edge و Brave.
+تضيف الإضافة زر ReelFinch تحت فيديوهات YouTube ونافذة في شريط المتصفح تطابق مظهر البرنامج ولغته. اختر MP4 أو MP3، وحدد الجودة والمجلد، ثم اضغط **تنزيل**. تظهر التنزيلات الجارية داخل النافذة مع زر لفتح الطابور مباشرة. وتعمل على Chrome و Edge و Brave.
 
 الإضافة ليست على Chrome Web Store، والمثبت لا يركبها من نفسه. لتركيبها:
 

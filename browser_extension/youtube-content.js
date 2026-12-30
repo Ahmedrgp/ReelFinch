@@ -1,26 +1,32 @@
-// ReelFinch YouTube Companion Content Script (RF19 + RF20)
+// ReelFinch YouTube Companion Content Script (RF26)
 // Scoped to https://www.youtube.com/* and https://m.youtube.com/* inside a closed Shadow DOM.
 // Zero tokens, zero loopback HTTP addresses, and zero raw filesystem paths ever enter this script.
 
 (() => {
   const HOST_ID = "reelfinch-yt-anchor-host";
   const SNOOZE_KEY = "rf_yt_snoozed_session";
-  const PICK_SENTINEL = "__pick__";
 
   let shadowHost = null;
   let shadowRoot = null;
   let currentVideoUrl = "";
+  let currentPlaylistUrl = "";
   let currentVideoId = "";
+  let currentListId = "";
+  let currentKind = "watch";
   let popoverOpen = false;
+  let optionsMenuOpen = false;
   let pageHidden = false;
   let globallyDisabled = false;
   let foldersCache = [];
+  let connectionState = "unknown";
   let currentLang = "en";
   let selectedQuality = "1080";
   let selectedMode = "video";
+  let selectedScope = "single";
   let selectedFolderId = "";
   let lastOutcome = null;
   let pickerBusy = false;
+  let sending = false;
   let observer = null;
   let lastHref = location.href;
 
@@ -29,17 +35,22 @@
       btnLabel: "ReelFinch",
       btnTitle: "Send to ReelFinch",
       quality: "Quality",
-      mode: "Mode",
-      videoMp4: "Video MP4",
-      audioMp3: "Audio MP3",
+      mode: "Format",
+      videoMp4: "MP4",
+      audioMp3: "MP3",
+      scope: "Scope",
+      thisVideo: "This video",
+      fullPlaylist: "Full playlist",
       folder: "Folder",
       defaultFolder: "Default folder",
-      chooseFolder: "Choose another folder...",
+      browseFolder: "Browse folder",
       download: "Download",
       preview: "Preview in app",
+      moreOptions: "Hide options",
       hidePage: "Hide here",
       snoozeSession: "Hide session",
       disableBtn: "Turn off",
+      openQueue: "Open queue",
       confirmed: "Added to queue",
       duplicate: "Already in queue",
       openedPreview: "Opened in preview",
@@ -49,26 +60,37 @@
       policyBlocked: "Browser policy blocked ReelFinch.",
       hostMissing: "Open ReelFinch Settings and connect browsers.",
       error: "Could not send to ReelFinch.",
+      openQueueFailed: "Could not open ReelFinch queue.",
       folderSaved: "Folder selected:",
       best: "Best",
+      statusConnected: "Connected",
+      statusReady: "Ready",
+      statusOff: "Turned off",
+      statusError: "Connection error",
+      fallbackTitle: "YouTube video",
     },
     ar: {
       btnLabel: "ReelFinch",
       btnTitle: "إرسال إلى ReelFinch",
       quality: "الجودة",
-      mode: "الوضع",
-      videoMp4: "فيديو MP4",
-      audioMp3: "صوت MP3",
+      mode: "الصيغة",
+      videoMp4: "MP4",
+      audioMp3: "MP3",
+      scope: "النطاق",
+      thisVideo: "هذا الفيديو",
+      fullPlaylist: "القائمة كاملة",
       folder: "المجلد",
       defaultFolder: "المجلد الافتراضي",
-      chooseFolder: "اختيار مجلد آخر...",
+      browseFolder: "اختيار مجلد",
       download: "تنزيل",
       preview: "معاينة في التطبيق",
+      moreOptions: "خيارات الإخفاء",
       hidePage: "إخفاء هنا",
       snoozeSession: "إخفاء الجلسة",
       disableBtn: "إيقاف الزر",
-      confirmed: "تمت الإضافة إلى الطابور",
-      duplicate: "موجود بالفعل في الطابور",
+      openQueue: "فتح الطابور",
+      confirmed: "تمت الإضافة للطابور",
+      duplicate: "موجود في الطابور",
       openedPreview: "تم الفتح في المعاينة",
       disabled: "فعّل الإضافة من إعدادات ReelFinch.",
       folderUnavailable: "المجلد المختار غير موجود أو تم فصله.",
@@ -76,8 +98,14 @@
       policyBlocked: "منعت سياسة المتصفح الاتصال بـ ReelFinch.",
       hostMissing: "افتح إعدادات ReelFinch واضغط ربط المتصفحات.",
       error: "تعذر الإرسال إلى ReelFinch.",
+      openQueueFailed: "تعذر فتح طابور ReelFinch.",
       folderSaved: "تم اختيار المجلد:",
       best: "الأفضل",
+      statusConnected: "متصل",
+      statusReady: "جاهز",
+      statusOff: "متوقف",
+      statusError: "خطأ في الاتصال",
+      fallbackTitle: "فيديو YouTube",
     },
   };
 
@@ -88,17 +116,57 @@
       if (path.startsWith("/watch")) {
         const v = u.searchParams.get("v");
         if (v && /^[A-Za-z0-9_-]{6,20}$/.test(v)) {
-          return { kind: "watch", id: v, url: `https://www.youtube.com/watch?v=${v}` };
+          const listRaw = u.searchParams.get("list") || "";
+          const listId = /^[A-Za-z0-9_-]{6,80}$/.test(listRaw) ? listRaw : "";
+          return {
+            kind: "watch",
+            id: v,
+            listId,
+            url: `https://www.youtube.com/watch?v=${v}`,
+            playlistUrl: listId ? `https://www.youtube.com/watch?v=${v}&list=${listId}` : "",
+          };
         }
       }
       const m = path.match(/^\/shorts\/([A-Za-z0-9_-]{6,20})/);
       if (m) {
-        return { kind: "shorts", id: m[1], url: `https://www.youtube.com/shorts/${m[1]}` };
+        return {
+          kind: "shorts",
+          id: m[1],
+          listId: "",
+          url: `https://www.youtube.com/shorts/${m[1]}`,
+          playlistUrl: "",
+        };
       }
     } catch {
       return null;
     }
     return null;
+  }
+
+  function extractVideoTitle() {
+    const dict = I18N[currentLang] || I18N.en;
+    const selectors = currentKind === "shorts"
+      ? [
+          "ytd-reel-video-renderer[is-active] h2.title yt-formatted-string",
+          "ytd-reel-video-renderer[is-active] .ytShortsVideoTitleViewModelShortsVideoTitle",
+          "ytd-reel-video-renderer[is-active] h2",
+        ]
+      : [
+          "ytd-watch-metadata #title h1 yt-formatted-string",
+          "ytd-watch-metadata h1 yt-formatted-string",
+          "h1.ytd-watch-metadata yt-formatted-string",
+          "ytd-watch-metadata h1",
+        ];
+    for (const sel of selectors) {
+      const el = document.querySelector(sel);
+      const txt = el?.textContent?.replace(/\s+/g, " ").trim() || "";
+      if (txt.length > 0) return txt;
+    }
+    const fromDoc = (document.title || "")
+      .replace(/^\(\d+\)\s*/, "")
+      .replace(/ - YouTube$/i, "")
+      .trim();
+    return fromDoc || dict.fallbackTitle;
   }
 
   function detectYouTubeDark() {
@@ -157,24 +225,37 @@
     shadowHost = null;
     shadowRoot = null;
     popoverOpen = false;
+    optionsMenuOpen = false;
   }
 
   function finchSvg(size = 18) {
     return `<svg viewBox="0 0 100 100" width="${size}" height="${size}" aria-hidden="true" fill="none">
-      <polygon points="4,76 34,40 44,60 10,80" fill="#DC5610" />
-      <polygon points="4,76 10,80 30,69 34,54" fill="#B03806" />
-      <polygon points="29,61 59,59 28,96 25,90" fill="#DC5610" />
-      <polygon points="28,96 59,59 47,76" fill="#B03806" />
-      <polygon points="39,26 74,29 59,65 23,67 31,40" fill="#FF812D" />
-      <polygon points="74,29 78,46 59,65" fill="#DC5610" />
-      <polygon points="74,29 56,47 59,65" fill="#F46C18" />
-      <polygon points="39,26 62,16 74,29 54,32" fill="#FF9644" />
-      <polygon points="48,10 71,8 84,15 62,19 39,26" fill="#FF9644" />
-      <polygon points="62,19 84,15 96,25 75,28 74,29" fill="#FF812D" />
-      <polygon points="75,28 96,25 78,22" fill="#B03806" />
-      <polygon points="25,65 58,58 68,34 40,46" fill="#9E2F04" />
-      <polygon points="26,63 40,37 66,35 48,50" fill="#FFB26B" />
-      <polygon points="34,47 40,37 66,35 48,46" fill="#FFE1C2" />
+      <polygon points="4,77 34,42 43,60 10,79" fill="#DC5610" />
+      <polygon points="4,77 10,79 28,70 34,54" fill="#B03806" />
+      <polygon points="30,62 58,60 29,95 26,90" fill="#DC5610" />
+      <polygon points="29,95 58,60 47,75" fill="#B03806" />
+      <polygon points="40,27 73,30 59,64 24,66 32,41" fill="#FF812D" />
+      <polygon points="73,30 77,46 59,64" fill="#DC5610" />
+      <polygon points="73,30 56,46 59,64" fill="#F46C18" />
+      <polygon points="40,27 61,18 73,30 54,33" fill="#FF9644" />
+      <polygon points="48,11 70,9 83,16 61,20 40,27" fill="#FF9644" />
+      <polygon points="61,20 83,16 95,25 75,28 73,30" fill="#FF812D" />
+      <polygon points="75,28 95,25 77,23" fill="#B03806" />
+      <polygon points="41,39 41,61 60,50" fill="#151515" />
+    </svg>`;
+  }
+
+  function folderSvg() {
+    return `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M3.5 7.5a2 2 0 0 1 2-2H9l2 2h7.5a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z" />
+    </svg>`;
+  }
+
+  function moreSvg() {
+    return `<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+      <circle cx="5.5" cy="12" r="1.75" />
+      <circle cx="12" cy="12" r="1.75" />
+      <circle cx="18.5" cy="12" r="1.75" />
     </svg>`;
   }
 
@@ -199,7 +280,7 @@
       void chrome.storage.local.set({
         ytPrefQuality: selectedQuality,
         ytPrefMode: selectedMode,
-        ytPrefFolderId: selectedFolderId === PICK_SENTINEL ? "" : selectedFolderId,
+        ytPrefFolderId: selectedFolderId,
       });
     }
   }
@@ -228,28 +309,54 @@
     const b = shadowRoot.getElementById("rf-btn-toggle")?.getBoundingClientRect();
     if (!b || b.bottom < 0 || b.top > window.innerHeight) {
       popoverOpen = false;
+      optionsMenuOpen = false;
       renderUI();
       return;
     }
     placePopover();
   }
 
-  function renderUI() {
+  function statusDotMeta(dict) {
+    if (connectionState === "connected") return { color: "#63D49B", title: dict.statusConnected };
+    if (connectionState === "ready") return { color: "#F5BE58", title: dict.statusReady };
+    if (connectionState === "disabled") return { color: "#F5BE58", title: dict.statusOff };
+    if (connectionState === "error" || connectionState === "policy_blocked" || connectionState === "host_missing") {
+      return { color: "#FF8D8D", title: dict.statusError };
+    }
+    return { color: "#9C9288", title: dict.statusReady };
+  }
+
+  function renderUI(restoreFocusId = "") {
     if (!shadowRoot) return;
     const dict = I18N[currentLang] || I18N.en;
     const dark = detectYouTubeDark();
     const rtl = detectRtl();
+    const videoTitle = extractVideoTitle();
+    const dot = statusDotMeta(dict);
+    const hasPlaylist = currentKind === "watch" && Boolean(currentListId);
+    const isAudio = selectedMode === "audio";
+    const isPlaylist = hasPlaylist && selectedScope === "playlist";
 
-    const surface = dark ? "rgba(26, 26, 26, 0.96)" : "rgba(255, 246, 235, 0.98)";
+    const surface = dark ? "rgba(23, 23, 23, 0.97)" : "rgba(255, 246, 235, 0.98)";
+    const subSurface = dark ? "rgba(255, 246, 235, 0.06)" : "rgba(21, 21, 21, 0.055)";
+    const pillElev = dark ? "#343434" : "#FFFFFF";
     const pillBg = dark ? "rgba(255, 255, 255, 0.1)" : "rgba(21, 21, 21, 0.08)";
     const pillHover = dark ? "rgba(255, 255, 255, 0.16)" : "rgba(21, 21, 21, 0.14)";
     const ink = dark ? "#FFF6EB" : "#151515";
-    const muted = dark ? "rgba(255, 246, 235, 0.74)" : "rgba(21, 21, 21, 0.72)";
-    const border = dark ? "rgba(255, 246, 235, 0.15)" : "rgba(21, 21, 21, 0.16)";
-    const fieldBg = dark ? "rgba(18, 18, 18, 0.92)" : "#FFFFFF";
+    const muted = dark ? "rgba(255, 246, 235, 0.72)" : "rgba(21, 21, 21, 0.7)";
+    const border = dark ? "rgba(255, 246, 235, 0.13)" : "rgba(21, 21, 21, 0.15)";
+    const borderStrong = dark ? "rgba(255, 246, 235, 0.22)" : "rgba(21, 21, 21, 0.22)";
+    const fieldBg = dark ? "rgba(16, 16, 16, 0.95)" : "#FFFFFF";
+    const accentText = dark ? "#FF9A54" : "#9E3E04";
+    const accentSoft = dark ? "rgba(255, 129, 45, 0.16)" : "rgba(255, 129, 45, 0.18)";
+    const scrollThumb = dark ? "#685E55" : "#8A7D70";
 
+    const showQueueBtn = lastOutcome && (lastOutcome.kind === "ok" || lastOutcome.kind === "warn") && lastOutcome.showQueue;
     const outcomeHtml = lastOutcome
-      ? `<div class="rf-outcome rf-${lastOutcome.kind}" role="status" aria-live="polite">${escapeHtml(lastOutcome.text)}</div>`
+      ? `<div class="rf-outcome rf-${lastOutcome.kind}" role="status" aria-live="polite">
+           <span class="rf-outcome-text">${escapeHtml(lastOutcome.text)}</span>
+           ${showQueueBtn ? `<button type="button" class="rf-queue-link" id="rf-btn-open-queue">${escapeHtml(dict.openQueue)}</button>` : ""}
+         </div>`
       : "";
 
     const seen = new Set();
@@ -266,13 +373,36 @@
         `<option value="${escapeAttr(f.folder_id)}"${isSel ? " selected" : ""}>${escapeHtml(f.label || dict.defaultFolder)}</option>`
       );
     }
-    folderOptionsArr.push(`<option value="${PICK_SENTINEL}">${escapeHtml(dict.chooseFolder)}</option>`);
     if (foldersCache.length > 0 && (!selectedFolderId || !seen.has(selectedFolderId))) {
       selectedFolderId = baseFolders[0].folder_id;
     }
 
-    const qSel = (val) => (selectedQuality === val ? " selected" : "");
-    const mSel = (val) => (selectedMode === val ? " selected" : "");
+    const modeThumbShift = rtl ? (isAudio ? -100 : 0) : (isAudio ? 100 : 0);
+    const scopeThumbShift = rtl ? (isPlaylist ? -100 : 0) : (isPlaylist ? 100 : 0);
+
+    const qBtn = (val, label) => {
+      const active = selectedQuality === val;
+      return `<button type="button" class="rf-pill${active ? " active" : ""}" role="radio" aria-checked="${String(active)}" data-rf-quality="${escapeAttr(val)}" id="rf-q-${escapeAttr(val)}"${isAudio ? " disabled" : ""}>${escapeHtml(label)}</button>`;
+    };
+
+    const scopeHtml = hasPlaylist
+      ? `<div class="rf-field">
+           <span class="rf-label">${escapeHtml(dict.scope)}</span>
+           <div class="rf-seg" role="radiogroup" aria-label="${escapeAttr(dict.scope)}">
+             <span class="rf-seg-thumb" style="transform: translateX(${scopeThumbShift}%);" aria-hidden="true"></span>
+             <button type="button" class="rf-seg-btn${!isPlaylist ? " active" : ""}" role="radio" aria-checked="${String(!isPlaylist)}" id="rf-scope-single">${escapeHtml(dict.thisVideo)}</button>
+             <button type="button" class="rf-seg-btn${isPlaylist ? " active" : ""}" role="radio" aria-checked="${String(isPlaylist)}" id="rf-scope-playlist">${escapeHtml(dict.fullPlaylist)}</button>
+           </div>
+         </div>`
+      : "";
+
+    const optionsMenuHtml = optionsMenuOpen
+      ? `<div class="rf-more-menu" role="menu" id="rf-more-menu">
+           <button type="button" class="rf-menu-item" role="menuitem" id="rf-btn-hide">${escapeHtml(dict.hidePage)}</button>
+           <button type="button" class="rf-menu-item" role="menuitem" id="rf-btn-snooze">${escapeHtml(dict.snoozeSession)}</button>
+           <button type="button" class="rf-menu-item rf-menu-danger" role="menuitem" id="rf-btn-disable">${escapeHtml(dict.disableBtn)}</button>
+         </div>`
+      : "";
 
     shadowRoot.innerHTML = `
       <style>
@@ -309,93 +439,280 @@
           font-weight: 600;
           cursor: pointer;
           white-space: nowrap;
-          transition: background 150ms ease, transform 90ms ease;
+          transition: background 140ms ease, transform 80ms ease;
         }
         .rf-anchor-btn:hover { background: ${pillHover}; }
         .rf-anchor-btn:active { transform: scale(0.97); }
-        .rf-anchor-btn:focus-visible, .rf-pop button:focus-visible, .rf-pop select:focus-visible {
+        .rf-anchor-btn:focus-visible,
+        .rf-pop button:focus-visible,
+        .rf-pop select:focus-visible {
           outline: 2px solid #FF812D;
+          outline-offset: 2px;
+        }
+        .rf-pop .rf-cta:focus-visible {
+          outline: 2px solid ${ink};
           outline-offset: 2px;
         }
         .rf-pop {
           position: fixed;
           inset: auto;
           margin: 0;
-          width: 304px;
+          width: 320px;
           max-width: calc(100vw - 24px);
           max-height: calc(100vh - 24px);
           overflow-y: auto;
+          scrollbar-width: thin;
+          scrollbar-color: ${scrollThumb} transparent;
           background: ${surface};
           color: ${ink};
-          border: 1px solid ${border};
-          border-radius: 14px;
+          border: 1px solid ${borderStrong};
+          border-radius: 15px;
           padding: 12px;
-          box-shadow: 0 16px 38px rgba(0,0,0,0.38);
+          box-shadow: 0 18px 42px rgba(0,0,0,0.42);
           backdrop-filter: blur(14px);
           display: ${popoverOpen ? "flex" : "none"};
           flex-direction: column;
-          gap: 8px;
-          animation: rfPopIn 180ms ease-out;
+          gap: 10px;
+          color-scheme: ${dark ? "dark" : "light"};
+          animation: rfPopIn 170ms cubic-bezier(0.22, 1, 0.36, 1);
         }
         @keyframes rfPopIn {
           from { opacity: 0; transform: translateY(-4px) scale(0.98); }
           to { opacity: 1; transform: translateY(0) scale(1); }
         }
         @media (prefers-reduced-motion: reduce) {
-          .rf-anchor-btn, .rf-pop { transition: none !important; animation: none !important; }
+          .rf-anchor-btn, .rf-pop, .rf-seg-thumb, .rf-pill, .rf-qual-wrap {
+            transition: none !important;
+            animation: none !important;
+          }
         }
         .rf-head {
           display: flex;
           align-items: center;
-          justify-content: space-between;
           gap: 8px;
+          padding-bottom: 8px;
+          border-bottom: 1px solid ${border};
+          min-width: 0;
         }
-        .rf-brand {
+        .rf-head-mark {
+          flex-shrink: 0;
           display: inline-flex;
-          align-items: center;
-          gap: 7px;
-          font-weight: 700;
-          font-size: 13.5px;
         }
-        .rf-vid {
-          font-size: 11px;
-          color: ${muted};
-          font-variant-numeric: tabular-nums;
-          direction: ltr;
-        }
-        .rf-grid {
-          display: grid;
-          grid-template-columns: 1fr 1fr;
-          gap: 8px;
-        }
-        label {
+        .rf-head-meta {
           display: flex;
           flex-direction: column;
-          gap: 3px;
+          gap: 1px;
+          min-width: 0;
+          flex: 1;
+        }
+        .rf-head-top {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          min-width: 0;
+        }
+        .rf-status-dot {
+          width: 7px;
+          height: 7px;
+          border-radius: 50%;
+          flex-shrink: 0;
+          background: ${dot.color};
+        }
+        .rf-title {
+          font-size: 12.5px;
+          font-weight: 700;
+          color: ${ink};
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          min-width: 0;
+        }
+        .rf-sub {
+          font-size: 10.5px;
+          font-weight: 600;
+          color: ${muted};
+          white-space: nowrap;
+        }
+        .rf-icon-btn {
+          width: 44px;
+          height: 44px;
+          min-width: 44px;
+          min-height: 44px;
+          flex-shrink: 0;
+          border-radius: 10px;
+          border: 1px solid ${borderStrong};
+          background: ${fieldBg};
+          color: ${ink};
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          cursor: pointer;
+          transition: border-color 140ms ease, background 140ms ease, transform 80ms ease;
+        }
+        .rf-icon-btn:hover:not(:disabled) {
+          border-color: #FF812D;
+          background: ${pillHover};
+        }
+        .rf-icon-btn:active:not(:disabled) { transform: scale(0.96); }
+        .rf-icon-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+        .rf-more-btn {
+          border-color: transparent;
+          background: transparent;
+          color: ${muted};
+        }
+        .rf-more-btn:hover,
+        .rf-more-btn[aria-expanded="true"] {
+          border-color: ${border};
+          background: ${subSurface};
+          color: ${ink};
+        }
+        .rf-more-menu {
+          display: grid;
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+          gap: 4px;
+          padding: 4px;
+          border-radius: 10px;
+          border: 1px solid ${border};
+          background: ${subSurface};
+        }
+        .rf-menu-item {
+          min-height: 44px;
+          padding: 4px 6px;
+          border-radius: 8px;
+          border: 1px solid transparent;
+          background: transparent;
+          color: ${ink};
+          font: inherit;
+          font-size: 11px;
+          font-weight: 600;
+          cursor: pointer;
+          text-align: center;
+          line-height: 1.2;
+        }
+        .rf-menu-item:hover { background: ${pillBg}; }
+        .rf-menu-danger:hover {
+          background: rgba(199, 54, 54, 0.16);
+          color: ${dark ? "#FF9A9A" : "#A82424"};
+        }
+        .rf-field {
+          display: flex;
+          flex-direction: column;
+          gap: 4px;
+        }
+        .rf-label {
           font-size: 11px;
           font-weight: 600;
           color: ${muted};
         }
+        .rf-seg {
+          position: relative;
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          padding: 3px;
+          border-radius: 11px;
+          background: ${subSurface};
+          border: 1px solid ${border};
+        }
+        .rf-seg-thumb {
+          position: absolute;
+          top: 3px;
+          bottom: 3px;
+          inset-inline-start: 3px;
+          width: calc(50% - 3px);
+          border-radius: 8px;
+          background: ${pillElev};
+          border: 1px solid ${borderStrong};
+          box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
+          pointer-events: none;
+          transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        .rf-seg-btn {
+          position: relative;
+          z-index: 1;
+          min-height: 44px;
+          border: none;
+          border-radius: 8px;
+          background: transparent;
+          color: ${muted};
+          font: inherit;
+          font-size: 12px;
+          font-weight: 600;
+          cursor: pointer;
+          white-space: nowrap;
+          transition: color 140ms ease, transform 80ms ease;
+        }
+        .rf-seg-btn.active { color: ${ink}; font-weight: 700; }
+        .rf-seg-btn:active { transform: scale(0.97); }
+        .rf-qual-wrap {
+          overflow: hidden;
+          max-height: 76px;
+          opacity: 1;
+          transition: max-height 180ms ease, opacity 140ms ease, margin 180ms ease;
+        }
+        .rf-qual-wrap.is-collapsed {
+          max-height: 0;
+          opacity: 0;
+          margin-top: -6px;
+          pointer-events: none;
+        }
+        .rf-pills {
+          display: grid;
+          grid-template-columns: repeat(4, minmax(0, 1fr));
+          gap: 6px;
+        }
+        .rf-pill {
+          min-height: 44px;
+          padding: 0 6px;
+          border-radius: 10px;
+          border: 1px solid ${borderStrong};
+          background: ${fieldBg};
+          color: ${muted};
+          font: inherit;
+          font-size: 12px;
+          font-weight: 600;
+          font-variant-numeric: tabular-nums;
+          cursor: pointer;
+          white-space: nowrap;
+          transition: border-color 140ms ease, background 140ms ease, color 140ms ease, transform 80ms ease;
+        }
+        .rf-pill:hover:not(:disabled) {
+          border-color: #FF812D;
+          color: ${ink};
+        }
+        .rf-pill.active {
+          border-color: #FF812D;
+          background: ${accentSoft};
+          color: ${accentText};
+          font-weight: 700;
+        }
+        .rf-pill:active:not(:disabled) { transform: scale(0.97); }
+        .rf-folder-row {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+        }
         select {
+          flex: 1 1 auto;
+          min-width: 0;
           height: 44px;
           min-height: 44px;
-          width: 100%;
           padding: 0 10px;
           border-radius: 10px;
-          border: 1px solid ${border};
+          border: 1px solid ${borderStrong};
           background: ${fieldBg};
           color: ${ink};
           font: inherit;
           font-size: 12.5px;
         }
         .rf-actions {
-          display: flex;
-          flex-direction: column;
-          gap: 6px;
+          display: grid;
+          grid-template-columns: 1fr auto;
+          gap: 8px;
         }
         .rf-cta {
           height: 44px;
           min-height: 44px;
+          padding: 0 14px;
           border: 1px solid #DC5E10;
           border-radius: 11px;
           background: linear-gradient(180deg, #FF944C 0%, #FF812D 55%, #F07120 100%);
@@ -405,53 +722,57 @@
           font-weight: 700;
           cursor: pointer;
           box-shadow: inset 0 1px 0 rgba(255,255,255,0.42), inset 0 -2px 0 rgba(120,42,0,0.34), 0 2px 4px rgba(0,0,0,0.28), 0 6px 14px rgba(255,129,45,0.24);
-          transition: transform 90ms ease;
+          transition: transform 80ms ease;
+          white-space: nowrap;
         }
-        .rf-cta:active { transform: scale(0.97); box-shadow: inset 0 2px 4px rgba(0,0,0,0.35); }
+        .rf-cta:active:not(:disabled) { transform: scale(0.97); box-shadow: inset 0 2px 4px rgba(0,0,0,0.35); }
+        .rf-cta:disabled, .rf-sec:disabled { opacity: 0.55; cursor: not-allowed; }
         .rf-sec {
           height: 44px;
           min-height: 44px;
-          border: 1px solid ${border};
+          padding: 0 12px;
+          border: 1px solid ${borderStrong};
           border-radius: 10px;
-          background: transparent;
+          background: ${subSurface};
           color: ${ink};
           font: inherit;
-          font-size: 12.5px;
-          font-weight: 600;
-          cursor: pointer;
-        }
-        .rf-sec:hover { background: ${pillHover}; }
-        .rf-quick {
-          display: grid;
-          grid-template-columns: repeat(3, 1fr);
-          gap: 4px;
-          border-top: 1px solid ${border};
-          padding-top: 6px;
-        }
-        .rf-link {
-          border: 1px solid transparent;
-          border-radius: 8px;
-          background: transparent;
-          color: ${muted};
-          font: inherit;
-          font-size: 11px;
-          font-weight: 600;
-          cursor: pointer;
-          padding: 4px 6px;
-          height: 44px;
-          min-height: 44px;
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          text-align: center;
-        }
-        .rf-link:hover { color: ${ink}; background: ${pillBg}; }
-        .rf-outcome {
           font-size: 12px;
-          padding: 8px 10px;
-          border-radius: 9px;
+          font-weight: 600;
+          cursor: pointer;
+          white-space: nowrap;
+        }
+        .rf-sec:hover:not(:disabled) { background: ${pillHover}; }
+        .rf-outcome {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          font-size: 12px;
+          font-weight: 600;
+          padding: 6px 10px;
+          border-radius: 10px;
           border: 1px solid ${border};
         }
+        .rf-outcome-text {
+          min-width: 0;
+          flex: 1;
+          word-break: break-word;
+        }
+        .rf-queue-link {
+          min-height: 44px;
+          padding: 0 10px;
+          border-radius: 8px;
+          border: 1px solid ${borderStrong};
+          background: ${pillElev};
+          color: ${accentText};
+          font: inherit;
+          font-size: 11.5px;
+          font-weight: 700;
+          cursor: pointer;
+          white-space: nowrap;
+          flex-shrink: 0;
+        }
+        .rf-queue-link:hover { border-color: #FF812D; }
         .rf-ok { background: rgba(46,158,104,0.16); border-color: rgba(46,158,104,0.48); }
         .rf-warn { background: rgba(212,155,53,0.16); border-color: rgba(212,155,53,0.48); }
         .rf-err { background: rgba(199,54,54,0.16); border-color: rgba(199,54,54,0.48); }
@@ -463,37 +784,50 @@
         </button>
         <div class="rf-pop" id="rf-popover" popover="manual" role="dialog" aria-label="ReelFinch">
           <div class="rf-head">
-            <span class="rf-brand">${finchSvg(20)} ReelFinch</span>
-            <span class="rf-vid">${escapeHtml(currentVideoId)}</span>
+            <span class="rf-head-mark">${finchSvg(22)}</span>
+            <div class="rf-head-meta">
+              <div class="rf-head-top">
+                <span class="rf-status-dot" title="${escapeAttr(dot.title)}" aria-label="${escapeAttr(dot.title)}"></span>
+                <span class="rf-title" title="${escapeAttr(videoTitle)}">${escapeHtml(videoTitle)}</span>
+              </div>
+              <span class="rf-sub">ReelFinch</span>
+            </div>
+            <button type="button" class="rf-icon-btn rf-more-btn" id="rf-btn-more" aria-expanded="${String(optionsMenuOpen)}" aria-controls="rf-more-menu" aria-label="${escapeAttr(dict.moreOptions)}" title="${escapeAttr(dict.moreOptions)}">
+              ${moreSvg()}
+            </button>
           </div>
-          <div class="rf-grid">
-            <label>${escapeHtml(dict.quality)}
-              <select id="rf-sel-quality">
-                <option value="best"${qSel("best")}>${escapeHtml(dict.best)}</option>
-                <option value="1080"${qSel("1080")}>1080p</option>
-                <option value="720"${qSel("720")}>720p</option>
-                <option value="480"${qSel("480")}>480p</option>
-              </select>
-            </label>
-            <label>${escapeHtml(dict.mode)}
-              <select id="rf-sel-mode">
-                <option value="video"${mSel("video")}>${escapeHtml(dict.videoMp4)}</option>
-                <option value="audio"${mSel("audio")}>${escapeHtml(dict.audioMp3)}</option>
-              </select>
-            </label>
+          ${optionsMenuHtml}
+          <div class="rf-field">
+            <span class="rf-label">${escapeHtml(dict.mode)}</span>
+            <div class="rf-seg" role="radiogroup" aria-label="${escapeAttr(dict.mode)}">
+              <span class="rf-seg-thumb" style="transform: translateX(${modeThumbShift}%);" aria-hidden="true"></span>
+              <button type="button" class="rf-seg-btn${!isAudio ? " active" : ""}" role="radio" aria-checked="${String(!isAudio)}" id="rf-mode-video">${escapeHtml(dict.videoMp4)}</button>
+              <button type="button" class="rf-seg-btn${isAudio ? " active" : ""}" role="radio" aria-checked="${String(isAudio)}" id="rf-mode-audio">${escapeHtml(dict.audioMp3)}</button>
+            </div>
           </div>
-          <label>${escapeHtml(dict.folder)}
-            <select id="rf-sel-folder"${pickerBusy ? " disabled" : ""}>${folderOptionsArr.join("")}</select>
-          </label>
+          ${scopeHtml}
+          <div class="rf-field rf-qual-wrap${isAudio ? " is-collapsed" : ""}">
+            <span class="rf-label">${escapeHtml(dict.quality)}</span>
+            <div class="rf-pills" role="radiogroup" aria-label="${escapeAttr(dict.quality)}">
+              ${qBtn("best", dict.best)}
+              ${qBtn("1080", "1080p")}
+              ${qBtn("720", "720p")}
+              ${qBtn("480", "480p")}
+            </div>
+          </div>
+          <div class="rf-field">
+            <label class="rf-label" for="rf-sel-folder">${escapeHtml(dict.folder)}</label>
+            <div class="rf-folder-row">
+              <select id="rf-sel-folder"${pickerBusy ? " disabled" : ""}>${folderOptionsArr.join("")}</select>
+              <button type="button" class="rf-icon-btn" id="rf-btn-browse-folder" aria-label="${escapeAttr(dict.browseFolder)}" title="${escapeAttr(dict.browseFolder)}"${pickerBusy ? " disabled" : ""}>
+                ${folderSvg()}
+              </button>
+            </div>
+          </div>
           ${outcomeHtml}
           <div class="rf-actions">
-            <button type="button" class="rf-cta" id="rf-btn-download">${escapeHtml(dict.download)}</button>
-            <button type="button" class="rf-sec" id="rf-btn-preview">${escapeHtml(dict.preview)}</button>
-          </div>
-          <div class="rf-quick">
-            <button type="button" class="rf-link" id="rf-btn-hide">${escapeHtml(dict.hidePage)}</button>
-            <button type="button" class="rf-link" id="rf-btn-snooze">${escapeHtml(dict.snoozeSession)}</button>
-            <button type="button" class="rf-link" id="rf-btn-disable">${escapeHtml(dict.disableBtn)}</button>
+            <button type="button" class="rf-cta" id="rf-btn-download"${sending ? " disabled" : ""}>${escapeHtml(dict.download)}</button>
+            <button type="button" class="rf-sec" id="rf-btn-preview"${sending ? " disabled" : ""}>${escapeHtml(dict.preview)}</button>
           </div>
         </div>
       </div>
@@ -503,38 +837,84 @@
     shadowRoot.getElementById("rf-btn-toggle")?.addEventListener("click", async (e) => {
       e.stopPropagation();
       popoverOpen = !popoverOpen;
+      if (!popoverOpen) optionsMenuOpen = false;
+      renderUI("rf-btn-toggle");
       if (popoverOpen) {
-        await refreshFolders();
+        await refreshPanelState();
+        renderUI();
       }
-      renderUI();
     });
 
-    shadowRoot.getElementById("rf-sel-quality")?.addEventListener("change", (e) => {
-      selectedQuality = e.target.value || "1080";
-      persistChoices();
+    shadowRoot.getElementById("rf-btn-more")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      optionsMenuOpen = !optionsMenuOpen;
+      renderUI("rf-btn-more");
     });
 
-    shadowRoot.getElementById("rf-sel-mode")?.addEventListener("change", (e) => {
-      selectedMode = e.target.value || "video";
+    shadowRoot.getElementById("rf-mode-video")?.addEventListener("click", () => {
+      selectedMode = "video";
       persistChoices();
+      renderUI("rf-mode-video");
     });
+
+    shadowRoot.getElementById("rf-mode-audio")?.addEventListener("click", () => {
+      selectedMode = "audio";
+      persistChoices();
+      renderUI("rf-mode-audio");
+    });
+
+    shadowRoot.getElementById("rf-scope-single")?.addEventListener("click", () => {
+      selectedScope = "single";
+      renderUI("rf-scope-single");
+    });
+
+    shadowRoot.getElementById("rf-scope-playlist")?.addEventListener("click", () => {
+      selectedScope = "playlist";
+      renderUI("rf-scope-playlist");
+    });
+
+    for (const pill of shadowRoot.querySelectorAll("[data-rf-quality]")) {
+      pill.addEventListener("click", () => {
+        if (pill.disabled) return;
+        selectedQuality = pill.getAttribute("data-rf-quality") || "1080";
+        persistChoices();
+        renderUI(pill.id);
+      });
+    }
 
     shadowRoot.getElementById("rf-sel-folder")?.addEventListener("change", (e) => {
-      const val = e.target.value || "";
-      if (val === PICK_SENTINEL) {
-        void handlePickFolder();
-        return;
-      }
-      selectedFolderId = val;
+      selectedFolderId = e.target.value || "";
       persistChoices();
+    });
+
+    shadowRoot.getElementById("rf-btn-browse-folder")?.addEventListener("click", () => {
+      void handlePickFolder();
     });
 
     shadowRoot.getElementById("rf-btn-download")?.addEventListener("click", () => {
-      void sendAction({ mode: selectedMode, quality: selectedQuality, folderId: selectedFolderId });
+      const usePlaylist = currentKind === "watch" && Boolean(currentListId) && selectedScope === "playlist";
+      void sendAction({
+        url: usePlaylist ? currentPlaylistUrl : currentVideoUrl,
+        mode: selectedMode,
+        quality: selectedQuality,
+        folderId: selectedFolderId,
+        scope: usePlaylist ? "playlist" : "single",
+      });
     });
 
     shadowRoot.getElementById("rf-btn-preview")?.addEventListener("click", () => {
-      void sendAction({ mode: "preview", quality: selectedQuality, folderId: "" });
+      const usePlaylist = currentKind === "watch" && Boolean(currentListId) && selectedScope === "playlist";
+      void sendAction({
+        url: usePlaylist ? currentPlaylistUrl : currentVideoUrl,
+        mode: "preview",
+        quality: selectedQuality,
+        folderId: "",
+        scope: usePlaylist ? "playlist" : "single",
+      });
+    });
+
+    shadowRoot.getElementById("rf-btn-open-queue")?.addEventListener("click", () => {
+      void handleOpenQueue();
     });
 
     shadowRoot.getElementById("rf-btn-hide")?.addEventListener("click", () => {
@@ -558,6 +938,10 @@
       }
       removeHost();
     });
+
+    if (restoreFocusId) {
+      shadowRoot.getElementById(restoreFocusId)?.focus();
+    }
   }
 
   function escapeHtml(s) {
@@ -568,24 +952,56 @@
     return escapeHtml(s).replace(/'/g, "&#39;");
   }
 
-  async function refreshFolders() {
+  async function refreshPanelState() {
     if (typeof chrome === "undefined" || !chrome?.runtime?.sendMessage) return;
     try {
-      const res = await chrome.runtime.sendMessage({ type: "RF_GET_FOLDERS" });
-      if (res?.ok && Array.isArray(res.folders)) {
-        foldersCache = res.folders
+      const [statusRes, folderRes] = await Promise.all([
+        chrome.runtime.sendMessage({ type: "RF_STATUS" }).catch(() => null),
+        chrome.runtime.sendMessage({ type: "RF_GET_FOLDERS" }).catch(() => null),
+      ]);
+      if (statusRes?.ok) {
+        connectionState = statusRes.status || "ready";
+        if (Array.isArray(statusRes.folders) && statusRes.folders.length > 0) {
+          foldersCache = statusRes.folders
+            .filter((f) => f && typeof f.folder_id === "string" && typeof f.label === "string")
+            .map((f) => ({ folder_id: f.folder_id, label: f.label, kind: f.kind || "recent" }));
+        }
+      } else if (statusRes) {
+        connectionState = statusRes.status || "error";
+      }
+      if (folderRes?.ok && Array.isArray(folderRes.folders) && folderRes.folders.length > 0) {
+        foldersCache = folderRes.folders
           .filter((f) => f && typeof f.folder_id === "string" && typeof f.label === "string")
           .map((f) => ({ folder_id: f.folder_id, label: f.label, kind: f.kind || "recent" }));
       }
     } catch {
-      // keep cached folders on transient failure
+      // keep cached state on transient failure
+    }
+  }
+
+  async function handleOpenQueue() {
+    const dict = I18N[currentLang] || I18N.en;
+    if (typeof chrome === "undefined" || !chrome?.runtime?.sendMessage) {
+      lastOutcome = { kind: "err", text: dict.openQueueFailed, showQueue: false };
+      renderUI();
+      return;
+    }
+    try {
+      const res = await chrome.runtime.sendMessage({ type: "RF_OPEN_APP", tab: "queue" });
+      if (!res?.ok) {
+        lastOutcome = { kind: "err", text: res?.detail || dict.openQueueFailed, showQueue: false };
+        renderUI();
+      }
+    } catch {
+      lastOutcome = { kind: "err", text: dict.openQueueFailed, showQueue: false };
+      renderUI();
     }
   }
 
   async function handlePickFolder() {
     const dict = I18N[currentLang] || I18N.en;
     if (typeof chrome === "undefined" || !chrome?.runtime?.sendMessage) {
-      lastOutcome = { kind: "err", text: dict.error };
+      lastOutcome = { kind: "err", text: dict.error, showQueue: false };
       renderUI();
       return;
     }
@@ -609,60 +1025,73 @@
         }
         selectedFolderId = clean.folder_id;
         persistChoices();
-        lastOutcome = { kind: "ok", text: `${dict.folderSaved} ${clean.label}` };
+        lastOutcome = { kind: "ok", text: `${dict.folderSaved} ${clean.label}`, showQueue: false };
       } else if (res?.ok && res.cancelled) {
         selectedFolderId = prev;
       } else {
         selectedFolderId = prev;
         const text = res?.code === "picker_busy" ? dict.pickerBusy : res?.detail || dict.error;
-        lastOutcome = { kind: "err", text };
+        lastOutcome = { kind: "err", text, showQueue: false };
       }
     } catch {
       selectedFolderId = prev;
-      lastOutcome = { kind: "err", text: dict.error };
+      lastOutcome = { kind: "err", text: dict.error, showQueue: false };
     } finally {
       pickerBusy = false;
-      renderUI();
+      renderUI("rf-btn-browse-folder");
     }
   }
 
-  async function sendAction({ mode, quality, folderId }) {
+  async function sendAction({ url, mode, quality, folderId, scope }) {
     const dict = I18N[currentLang] || I18N.en;
     if (typeof chrome === "undefined" || !chrome?.runtime?.sendMessage) {
-      lastOutcome = { kind: "err", text: dict.error };
+      lastOutcome = { kind: "err", text: dict.error, showQueue: false };
       renderUI();
       return;
     }
+    sending = true;
+    renderUI();
     try {
       const res = await chrome.runtime.sendMessage({
         type: "RF_YT_ACTION",
-        url: currentVideoUrl,
-        title: document.title.replace(/ - YouTube$/i, "").trim(),
+        url,
+        title: extractVideoTitle(),
         mode,
         quality,
-        folderId: folderId === PICK_SENTINEL ? "" : folderId,
+        folderId,
+        scope,
       });
       if (res?.outcome === "confirmed") {
-        lastOutcome = { kind: "ok", text: `${dict.confirmed}${res.taskId ? ` (#${res.taskId})` : ""}` };
+        lastOutcome = {
+          kind: "ok",
+          text: `${dict.confirmed}${res.taskId ? ` (#${res.taskId})` : ""}`,
+          showQueue: true,
+        };
       } else if (res?.outcome === "opened_preview") {
-        lastOutcome = { kind: "ok", text: dict.openedPreview };
+        lastOutcome = { kind: "ok", text: dict.openedPreview, showQueue: false };
       } else if (res?.outcome === "duplicate" || res?.outcome === "duplicate_suppressed") {
-        lastOutcome = { kind: "warn", text: `${dict.duplicate}${res.existingTaskId ? ` (#${res.existingTaskId})` : ""}` };
+        lastOutcome = {
+          kind: "warn",
+          text: `${dict.duplicate}${res.existingTaskId ? ` (#${res.existingTaskId})` : ""}`,
+          showQueue: true,
+        };
       } else if (res?.outcome === "extension_disabled") {
-        lastOutcome = { kind: "err", text: dict.disabled };
+        lastOutcome = { kind: "err", text: dict.disabled, showQueue: false };
       } else if (res?.outcome === "folder_unavailable") {
-        lastOutcome = { kind: "err", text: dict.folderUnavailable };
+        lastOutcome = { kind: "err", text: dict.folderUnavailable, showQueue: false };
       } else if (res?.outcome === "policy_blocked") {
-        lastOutcome = { kind: "err", text: dict.policyBlocked };
+        lastOutcome = { kind: "err", text: dict.policyBlocked, showQueue: false };
       } else if (res?.outcome === "host_missing") {
-        lastOutcome = { kind: "err", text: dict.hostMissing };
+        lastOutcome = { kind: "err", text: dict.hostMissing, showQueue: false };
       } else {
-        lastOutcome = { kind: "err", text: res?.detail || dict.error };
+        lastOutcome = { kind: "err", text: res?.detail || dict.error, showQueue: false };
       }
     } catch {
-      lastOutcome = { kind: "err", text: dict.error };
+      lastOutcome = { kind: "err", text: dict.error, showQueue: false };
+    } finally {
+      sending = false;
+      renderUI();
     }
-    renderUI();
   }
 
   function syncMount() {
@@ -682,16 +1111,26 @@
     const info = extractYouTubeInfo(location.href);
     if (!info) {
       currentVideoId = "";
+      currentListId = "";
       currentVideoUrl = "";
+      currentPlaylistUrl = "";
       removeHost();
       return;
     }
 
-    if (info.id !== currentVideoId) {
+    if (info.id !== currentVideoId || info.listId !== currentListId) {
+      const videoChanged = info.id !== currentVideoId;
+      currentKind = info.kind;
       currentVideoId = info.id;
+      currentListId = info.listId;
       currentVideoUrl = info.url;
-      lastOutcome = null;
-      popoverOpen = false;
+      currentPlaylistUrl = info.playlistUrl;
+      if (videoChanged) {
+        selectedScope = "single";
+        lastOutcome = null;
+        popoverOpen = false;
+        optionsMenuOpen = false;
+      }
     }
 
     const anchor = findSafeAnchor(info.kind);
@@ -733,7 +1172,7 @@
         globallyDisabled = stored.ytButtonEnabled === false;
         currentLang = stored.uiLang === "ar" ? "ar" : "en";
         selectedQuality = String(stored.ytPrefQuality || "1080");
-        selectedMode = String(stored.ytPrefMode || "video");
+        selectedMode = stored.ytPrefMode === "audio" ? "audio" : "video";
         selectedFolderId = String(stored.ytPrefFolderId || "");
       } catch {
         // default enabled
@@ -752,7 +1191,7 @@
           selectedQuality = String(changes.ytPrefQuality.newValue);
         }
         if (changes.ytPrefMode?.newValue) {
-          selectedMode = String(changes.ytPrefMode.newValue);
+          selectedMode = changes.ytPrefMode.newValue === "audio" ? "audio" : "video";
         }
         if (changes.ytPrefFolderId && changes.ytPrefFolderId.newValue !== undefined) {
           selectedFolderId = String(changes.ytPrefFolderId.newValue || "");
@@ -773,13 +1212,19 @@
   document.addEventListener("click", (e) => {
     if (popoverOpen && shadowHost && !shadowHost.contains(e.target)) {
       popoverOpen = false;
+      optionsMenuOpen = false;
       renderUI();
     }
   });
   document.addEventListener("keydown", (e) => {
     if (popoverOpen && e.key === "Escape") {
-      popoverOpen = false;
-      renderUI();
+      if (optionsMenuOpen) {
+        optionsMenuOpen = false;
+        renderUI("rf-btn-more");
+      } else {
+        popoverOpen = false;
+        renderUI("rf-btn-toggle");
+      }
     }
   });
 

@@ -92,6 +92,8 @@
   --shimmer-base: rgba(255, 246, 235, 0.06);
   --shimmer-hi: rgba(255, 246, 235, 0.15);
   --danger-solid: #A82828;
+  --scrollbar-thumb: #786D63;
+  --scrollbar-track: transparent;
 }
 
 /* True Black OLED Dark variant */
@@ -140,6 +142,8 @@
   --shimmer-base: rgba(21, 21, 21, 0.06);
   --shimmer-hi: rgba(21, 21, 21, 0.13);
   --danger-solid: #A82424;
+  --scrollbar-thumb: #7E7165;
+  --scrollbar-track: transparent;
 }
 
 /* Pure White Light variant */
@@ -230,6 +234,8 @@ html[lang="en"] body {
   height: 100vh;
   overflow-y: auto;
   overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
 
 .brand {
@@ -443,7 +449,7 @@ html[lang="en"] body {
   height: 100vh;
   overflow-y: auto;
   scrollbar-width: thin;
-  scrollbar-color: var(--border-strong) transparent;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
   scrollbar-gutter: stable;
   padding: var(--sp-5) var(--sp-6);
   display: flex;
@@ -571,10 +577,16 @@ summary:focus-visible {
   font-weight: 700;
 }
 
-.btn-cta:hover:not(:disabled),
+.btn-cta:hover:not(:disabled) {
+  background: linear-gradient(180deg, #FFA262 0%, var(--accent-bright) 55%, var(--accent) 100%);
+  border-color: var(--accent-deep);
+}
+
 .btn-cta:focus-visible:not(:disabled) {
   background: linear-gradient(180deg, #FFA262 0%, var(--accent-bright) 55%, var(--accent) 100%);
   border-color: var(--accent-deep);
+  outline: 2px solid var(--text-primary);
+  outline-offset: 2px;
 }
 
 .btn-cta:active:not(:disabled) {
@@ -913,7 +925,7 @@ select:hover {
 
 .download-idle-hero {
   width: 100%;
-  max-width: 640px;
+  max-width: 700px;
   margin-inline: auto;
   display: flex;
   flex-direction: column;
@@ -974,7 +986,7 @@ select:hover {
 
 .download-idle-bar {
   width: 100%;
-  max-width: 600px;
+  max-width: 660px;
 }
 
 .url-input-single {
@@ -983,6 +995,7 @@ select:hover {
   line-height: 1.65;
   padding-block: 10px;
   resize: none;
+  overflow-y: auto;
 }
 
 .download-idle-bar .url-input-single {
@@ -1567,9 +1580,11 @@ select:hover {
 
 .modal-dialog {
   width: 100%;
-  max-width: 480px;
+  max-width: 500px;
   max-height: calc(100vh - 32px);
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
   background: var(--surface-solid);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
@@ -1579,6 +1594,10 @@ select:hover {
   flex-direction: column;
   gap: var(--sp-4);
   animation: rf-empty-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.modal-dialog:focus {
+  outline: none;
 }
 
 .rf-modal-backdrop {
@@ -1626,17 +1645,28 @@ select:hover {
   padding-inline: var(--sp-4);
 }
 
+.rf-whats-new-dialog {
+  max-width: 540px;
+  padding: var(--sp-6);
+  gap: var(--sp-5);
+}
+
 .rf-whats-new-list {
   margin: 0;
-  padding-inline-start: 20px;
+  padding-block: 4px;
+  padding-inline-start: 22px;
   display: flex;
   flex-direction: column;
-  gap: var(--sp-2);
+  gap: 10px;
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: 13.5px;
   line-height: 1.55;
-  max-height: 220px;
-  overflow-y: auto;
+  max-height: none;
+  overflow-y: visible;
+}
+
+.rf-whats-new-list li::marker {
+  color: var(--accent-text);
 }
 
 .rf-version-chip {
@@ -1803,7 +1833,7 @@ select:hover {
     gap: var(--sp-3);
   }
   .rf-whats-new-list {
-    max-height: 140px;
+    max-height: none;
   }
 }
 
@@ -1842,9 +1872,61 @@ select:hover {
 .archive-list {
   max-height: 160px;
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);
+}
+
+textarea,
+.main-area,
+.sidebar,
+.modal-dialog,
+.rf-whats-new-list,
+.archive-list {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+@supports not (scrollbar-color: auto) {
+  textarea,
+  .main-area,
+  .sidebar,
+  .modal-dialog,
+  .rf-whats-new-list,
+  .archive-list {
+    scrollbar-width: auto;
+  }
+
+  textarea::-webkit-scrollbar,
+  .main-area::-webkit-scrollbar,
+  .sidebar::-webkit-scrollbar,
+  .modal-dialog::-webkit-scrollbar,
+  .rf-whats-new-list::-webkit-scrollbar,
+  .archive-list::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  textarea::-webkit-scrollbar-thumb,
+  .main-area::-webkit-scrollbar-thumb,
+  .sidebar::-webkit-scrollbar-thumb,
+  .modal-dialog::-webkit-scrollbar-thumb,
+  .rf-whats-new-list::-webkit-scrollbar-thumb,
+  .archive-list::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 999px;
+  }
+
+  textarea::-webkit-scrollbar-track,
+  .main-area::-webkit-scrollbar-track,
+  .sidebar::-webkit-scrollbar-track,
+  .modal-dialog::-webkit-scrollbar-track,
+  .rf-whats-new-list::-webkit-scrollbar-track,
+  .archive-list::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
 }
 
 .archive-item {

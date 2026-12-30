@@ -22,7 +22,7 @@ export function WhatsNewDialog({ s, lang, payload, modalRef, onClose }: Props) {
       aria-labelledby="rf-whats-new-title"
       id="rf-whats-new-backdrop"
     >
-      <div className="modal-dialog rf-whats-new-dialog" ref={modalRef} id="rf-whats-new-dialog">
+      <div className="modal-dialog rf-whats-new-dialog" ref={modalRef} tabIndex={-1} id="rf-whats-new-dialog">
         <div className="rf-dialog-head">
           <div className="rf-dialog-brand">
             <FinchMark size={30} />
@@ -48,7 +48,6 @@ export function WhatsNewDialog({ s, lang, payload, modalRef, onClose }: Props) {
             type="button"
             id="btn-whats-new-got-it"
             className="btn btn-cta rf-btn-touch"
-            autoFocus
             onClick={onClose}
           >
             <IconCheck size={16} />

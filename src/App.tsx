@@ -648,6 +648,10 @@ export default function App() {
       const target = ev.payload as ActiveView;
       if (VIEW_ORDER.includes(target)) setView(target);
     }).then((fn) => unsubs.push(fn));
+    void listen<string>("rf://navigate-tab", (ev) => {
+      const target = ev.payload;
+      if (target === "queue" || target === "download") setView(target);
+    }).then((fn) => unsubs.push(fn));
     void invoke<HotkeyStatus>("get_global_hotkey_status")
       .then((hs) => {
         setHotkeyStatus(hs);
@@ -950,11 +954,12 @@ export default function App() {
     if (hasModal) {
       lastFocusedRef.current = document.activeElement as HTMLElement | null;
       window.setTimeout(() => {
-        const autoEl = modalRef.current?.querySelector<HTMLElement>("[autofocus], button.btn-cta:not(:disabled)");
-        const firstBtn =
-          autoEl ??
-          modalRef.current?.querySelector<HTMLElement>("button:not(:disabled), input:not(:disabled), [tabindex='0']");
-        firstBtn?.focus();
+        const autoEl = modalRef.current?.querySelector<HTMLElement>("[autofocus]");
+        if (autoEl) {
+          autoEl.focus();
+        } else {
+          modalRef.current?.focus();
+        }
       }, 20);
       const onTrap = (e: KeyboardEvent) => {
         if (e.key === "Escape") {

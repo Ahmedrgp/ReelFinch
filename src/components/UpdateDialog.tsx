@@ -93,7 +93,7 @@ export function UpdateDialog({
       aria-labelledby="rf-update-dialog-title"
       id="rf-update-dialog-backdrop"
     >
-      <div className="modal-dialog rf-update-dialog" ref={modalRef} id="rf-update-dialog">
+      <div className="modal-dialog rf-update-dialog" ref={modalRef} tabIndex={-1} id="rf-update-dialog">
         <div className="rf-dialog-head">
           <div className="rf-dialog-brand">
             <FinchMark size={30} />

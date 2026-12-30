@@ -146,6 +146,90 @@ export function makeDedupFingerprint({ url, mode = "video", quality = "1080", fo
   return `${String(url).trim()}|${String(mode).trim().toLowerCase()}|${String(quality).trim().toLowerCase()}|${String(folderId).trim()}`;
 }
 
+export function sanitizePublicActiveTasks(rawList) {
+  if (!Array.isArray(rawList)) return [];
+  return rawList
+    .filter((item) => item && typeof item === "object" && (typeof item.id === "number" || typeof item.id === "string"))
+    .slice(0, 3)
+    .map((item) => {
+      const pctNum = Number(item.percent);
+      const percent = Number.isFinite(pctNum) ? Math.max(0, Math.min(100, pctNum)) : 0;
+      const speedRaw = item.speed_bps === null || item.speed_bps === undefined ? null : Number(item.speed_bps);
+      const etaRaw = item.eta_secs === null || item.eta_secs === undefined ? null : Number(item.eta_secs);
+      return {
+        id: Number(item.id) || 0,
+        title: String(item.title || "").trim().slice(0, 120),
+        status: String(item.status || "queued").trim().toLowerCase(),
+        percent,
+        speed_bps: speedRaw !== null && Number.isFinite(speedRaw) && speedRaw > 0 ? Math.round(speedRaw) : null,
+        eta_secs: etaRaw !== null && Number.isFinite(etaRaw) && etaRaw >= 0 ? Math.round(etaRaw) : null,
+      };
+    });
+}
+
+export function normalizeQualityChoice(raw) {
+  const low = String(raw || "").trim().toLowerCase().replace(/p$/, "");
+  if (low === "best" || low === "1080" || low === "720" || low === "480") {
+    return low;
+  }
+  if (low === "2160" || low === "1440" || low === "4k") return "best";
+  if (low === "360" || low === "240") return "480";
+  return null;
+}
+
+export function parseYouTubeTabInfo(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || ""));
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+    const host = parsed.hostname.toLowerCase();
+    if (host !== "www.youtube.com" && host !== "m.youtube.com" && host !== "youtu.be") {
+      return null;
+    }
+    if (host === "youtu.be") {
+      const m = parsed.pathname.match(/^\/([A-Za-z0-9_-]{6,20})\/?$/);
+      if (!m) return null;
+      const listRaw = parsed.searchParams.get("list") || "";
+      const listId = /^[A-Za-z0-9_-]{6,80}$/.test(listRaw) ? listRaw : "";
+      return {
+        kind: "watch",
+        id: m[1],
+        listId,
+        videoUrl: `https://www.youtube.com/watch?v=${m[1]}`,
+        playlistUrl: listId ? `https://www.youtube.com/watch?v=${m[1]}&list=${listId}` : "",
+        thumbUrl: `https://i.ytimg.com/vi/${m[1]}/mqdefault.jpg`,
+      };
+    }
+    if (parsed.pathname === "/watch") {
+      const v = parsed.searchParams.get("v") || "";
+      if (!/^[A-Za-z0-9_-]{6,20}$/.test(v)) return null;
+      const listRaw = parsed.searchParams.get("list") || "";
+      const listId = /^[A-Za-z0-9_-]{6,80}$/.test(listRaw) ? listRaw : "";
+      return {
+        kind: "watch",
+        id: v,
+        listId,
+        videoUrl: `https://www.youtube.com/watch?v=${v}`,
+        playlistUrl: listId ? `https://www.youtube.com/watch?v=${v}&list=${listId}` : "",
+        thumbUrl: `https://i.ytimg.com/vi/${v}/mqdefault.jpg`,
+      };
+    }
+    const shortsMatch = parsed.pathname.match(/^\/shorts\/([A-Za-z0-9_-]{6,20})\/?$/);
+    if (shortsMatch) {
+      return {
+        kind: "shorts",
+        id: shortsMatch[1],
+        listId: "",
+        videoUrl: `https://www.youtube.com/shorts/${shortsMatch[1]}`,
+        playlistUrl: "",
+        thumbUrl: `https://i.ytimg.com/vi/${shortsMatch[1]}/mqdefault.jpg`,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export async function getNativeStatus({ sendNative, browser = "", lang = "en" }) {
   try {
     const res = await sendNative({
@@ -160,10 +244,17 @@ export async function getNativeStatus({ sendNative, browser = "", lang = "en" })
         code: res?.error || "native_error",
         detail: res?.message || "Could not read ReelFinch status.",
         folders: [],
+        activeTasks: [],
+        theme: null,
+        defaultQuality: null,
       };
     }
     const allowed = res.extension_allowed !== false;
     const appRunning = Boolean(res.app_running);
+    const theme = res.theme === "light" || res.theme === "dark" ? res.theme : null;
+    const defaultQuality = typeof res.default_quality === "string" && res.default_quality.trim()
+      ? res.default_quality.trim()
+      : null;
     return {
       ok: true,
       status: !allowed ? "disabled" : appRunning ? "connected" : "ready",
@@ -171,7 +262,10 @@ export async function getNativeStatus({ sendNative, browser = "", lang = "en" })
       extensionAllowed: allowed,
       appVersion: res.app_version || null,
       appLang: res.app_lang || null,
+      theme,
+      defaultQuality,
       activeCount: Number(res.active_count) || 0,
+      activeTasks: sanitizePublicActiveTasks(res.active_tasks),
       extensionDiskVersion: res.extension_disk_version || null,
       folders: sanitizePublicFolders(res.folders),
     };
@@ -183,6 +277,43 @@ export async function getNativeStatus({ sendNative, browser = "", lang = "en" })
       code: classified.code,
       detail: classified.detail,
       folders: [],
+      activeTasks: [],
+      theme: null,
+      defaultQuality: null,
+    };
+  }
+}
+
+export async function openAppViaNative({ sendNative, tab = "", browser = "", lang = "en" }) {
+  const normTab = String(tab || "").trim().toLowerCase();
+  const safeTab = normTab === "queue" || normTab === "download" ? normTab : undefined;
+  try {
+    const res = await sendNative({
+      action: "open_app",
+      tab: safeTab,
+      browser: browser || undefined,
+      lang,
+    });
+    if (!res || res.ok !== true) {
+      return {
+        ok: false,
+        code: res?.error || "focus_failed",
+        detail: res?.message || (lang === "ar" ? "تعذر فتح ReelFinch." : "Could not open ReelFinch."),
+      };
+    }
+    return {
+      ok: true,
+      appRunning: Boolean(res.app_running),
+      focused: Boolean(res.focused),
+      launched: Boolean(res.launched),
+      tab: res.tab || null,
+    };
+  } catch (err) {
+    const classified = classifyNativeError(err, lang);
+    return {
+      ok: false,
+      code: classified.code,
+      detail: classified.detail,
     };
   }
 }

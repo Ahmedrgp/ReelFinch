@@ -13,6 +13,10 @@ import {
   isAllowedMessageSender,
   isAllowedYouTubeVideoUrl,
   listFolders,
+  normalizeQualityChoice,
+  openAppViaNative,
+  parseYouTubeTabInfo,
+  sanitizePublicActiveTasks,
   sanitizePublicFolders,
   shouldAutoReloadUnpacked,
   validateTargetUrl,
@@ -138,9 +142,72 @@ test("unpacked auto-reload runs once per newer version and never reloads store i
   assert.equal(classifyNativeError("Specified native messaging host not found.").code, "host_missing");
 });
 
+test("RF26 openAppViaNative, activeTasks sanitization, theme/quality sync, and YouTube parser", async () => {
+  const st = await getNativeStatus({
+    sendNative: async () => ({
+      ok: true,
+      app_running: true,
+      extension_allowed: true,
+      app_version: "1.1.1",
+      app_lang: "ar",
+      theme: "light",
+      default_quality: "720",
+      active_count: 4,
+      active_tasks: [
+        { id: 1, title: "Clip 1", status: "downloading", percent: 64.5, speed_bps: 3100000, eta_secs: 18, filepath: "C:\\secret.mp4" },
+        { id: 2, title: "Clip 2", status: "merging", percent: 99, speed_bps: null, eta_secs: null, dest_dir: "D:\\Videos" },
+        { id: 3, title: "Clip 3", status: "queued", percent: 0 },
+        { id: 4, title: "Clip 4", status: "queued", percent: 0 },
+      ],
+      folders: [],
+    }),
+  });
+  assert.equal(st.theme, "light");
+  assert.equal(st.defaultQuality, "720");
+  assert.equal(st.activeTasks.length, 3);
+  assert.equal("filepath" in st.activeTasks[0], false);
+  assert.equal("dest_dir" in st.activeTasks[1], false);
+  assert.equal(sanitizePublicActiveTasks([{ id: 1, title: "X", percent: 150 }])[0].percent, 100);
+
+  assert.equal(normalizeQualityChoice("1080p"), "1080");
+  assert.equal(normalizeQualityChoice("2160"), "best");
+  assert.equal(normalizeQualityChoice("mp3"), null);
+
+  const ytList = parseYouTubeTabInfo("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL1234567890abcd");
+  assert.equal(ytList.id, "dQw4w9WgXcQ");
+  assert.equal(ytList.listId, "PL1234567890abcd");
+  assert.equal(ytList.thumbUrl, "https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg");
+  assert.equal(parseYouTubeTabInfo("https://example.com/watch?v=dQw4w9WgXcQ"), null);
+
+  let sentPayload = null;
+  const openRes = await openAppViaNative({
+    tab: "queue",
+    browser: "Chrome",
+    sendNative: async (p) => {
+      sentPayload = p;
+      return { ok: true, app_running: true, focused: true, launched: false, tab: "queue" };
+    },
+  });
+  assert.equal(openRes.ok, true);
+  assert.equal(openRes.focused, true);
+  assert.equal(sentPayload.action, "open_app");
+  assert.equal(sentPayload.tab, "queue");
+
+  await openAppViaNative({
+    tab: "settings",
+    sendNative: async (p) => {
+      sentPayload = p;
+      return { ok: true, app_running: false, focused: true, launched: true, tab: null };
+    },
+  });
+  assert.equal(sentPayload.tab, undefined);
+});
+
 test("manifest has fixed public key, nativeMessaging only, zero 127.0.0.1/token/protocol/banned copy", () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "manifest.json"), "utf8"));
   assert.ok(manifest.permissions.includes("nativeMessaging"));
+  assert.ok(manifest.permissions.includes("alarms"));
+  assert.equal(manifest.version, "1.1.1");
   assert.equal(manifest.host_permissions, undefined);
   assert.ok(typeof manifest.key === "string" && manifest.key.length > 200);
 
@@ -192,4 +259,11 @@ test("manifest has fixed public key, nativeMessaging only, zero 127.0.0.1/token/
   // YouTube's button row clips overflow; an absolutely positioned panel is invisible there.
   assert.ok(contentJs.includes('popover="manual"') && contentJs.includes("showPopover()"));
   assert.match(contentJs, /\.rf-pop \{\s*position: fixed;/);
+  assert.ok(!contentJs.includes("rf-sel-quality"), "YouTube panel must use pills instead of quality <select>");
+  assert.ok(!contentJs.includes("rf-sel-mode"), "YouTube panel must use segmented toggle instead of mode <select>");
+  assert.ok(contentJs.includes("rf-btn-browse-folder"), "YouTube panel must include inline Browse folder button");
+  assert.ok(contentJs.includes("RF_OPEN_APP"), "YouTube panel must wire Open queue action");
+  const swJs = fs.readFileSync(path.join(__dirname, "service-worker.js"), "utf8");
+  assert.ok(swJs.includes("chrome.alarms.create"), "Service worker must auto-clear badge with chrome.alarms");
+  assert.ok(swJs.includes("RF_OPEN_APP"), "Service worker must handle RF_OPEN_APP");
 });

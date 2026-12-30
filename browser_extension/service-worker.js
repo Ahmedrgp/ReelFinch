@@ -5,6 +5,7 @@ import {
   isAllowedMessageSender,
   isAllowedYouTubeVideoUrl,
   listFolders,
+  openAppViaNative,
   pickFolderViaPort,
   shouldAutoReloadUnpacked,
 } from "./bridge-client.js";
@@ -12,6 +13,8 @@ import {
 const MENU_VIDEO = "rf_send_video";
 const MENU_PLAYLIST = "rf_send_playlist";
 const MENU_PREVIEW = "rf_send_preview";
+const BADGE_CLEAR_ALARM = "rf_clear_badge";
+const BADGE_CLEAR_DELAY_MS = 5000;
 
 const TEXT = {
   en: {
@@ -152,6 +155,10 @@ async function notifyOutcome(result, lang) {
   try {
     await chrome.action.setBadgeText({ text: badgeText });
     await chrome.action.setBadgeBackgroundColor({ color: badgeColor });
+    if (chrome.alarms?.create) {
+      await chrome.alarms.clear(BADGE_CLEAR_ALARM);
+      chrome.alarms.create(BADGE_CLEAR_ALARM, { when: Date.now() + BADGE_CLEAR_DELAY_MS });
+    }
     await chrome.notifications.create(`rf_${Date.now()}`, {
       type: "basic",
       iconUrl: "icons/icon128.png",
@@ -161,6 +168,18 @@ async function notifyOutcome(result, lang) {
   } catch (err) {
     console.error("Notification failed:", err);
   }
+}
+
+if (chrome.alarms?.onAlarm) {
+  chrome.alarms.onAlarm.addListener(async (alarm) => {
+    if (alarm?.name === BADGE_CLEAR_ALARM) {
+      try {
+        await chrome.action.setBadgeText({ text: "" });
+      } catch {
+        // ignore
+      }
+    }
+  });
 }
 
 chrome.runtime.onInstalled.addListener(async () => {
@@ -225,7 +244,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const fromContentScript =
     message?.type === "RF_YT_ACTION" ||
     message?.type === "RF_GET_FOLDERS" ||
-    message?.type === "RF_PICK_FOLDER";
+    message?.type === "RF_PICK_FOLDER" ||
+    message?.type === "RF_OPEN_APP" ||
+    message?.type === "RF_STATUS";
 
   if (fromContentScript && sender.tab && !isAllowedMessageSender(sender, chrome.runtime.id, { requireYouTubePage: true })) {
     sendResponse({ ok: false, outcome: "forbidden_sender", detail: "Content action restricted to YouTube." });
@@ -238,6 +259,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const status = await getNativeStatus({ sendNative, browser: detectBrowserName(), lang });
       await maybeReloadUnpackedFromDisk(status);
       sendResponse(status);
+    })();
+    return true;
+  }
+
+  if (message?.type === "RF_OPEN_APP") {
+    (async () => {
+      const lang = await getUiLang();
+      const tab = message.tab === "queue" || message.tab === "download" ? message.tab : "";
+      const res = await openAppViaNative({
+        sendNative,
+        tab,
+        browser: detectBrowserName(),
+        lang,
+      });
+      sendResponse(res);
     })();
     return true;
   }
@@ -281,6 +317,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
       const { recentMap = {} } = await chrome.storage.session.get({ recentMap: {} });
       const mode = String(message.mode || "video");
+      const scope = message.scope === "playlist" ? "playlist" : "single";
       const result = await enqueueViaNative({
         sendNative,
         url,
@@ -288,6 +325,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         quality: String(message.quality || "1080"),
         title: String(message.title || ""),
         folderId: String(message.folderId || ""),
+        scope,
         openPreviewOnly: mode === "preview",
         browser: detectBrowserName(),
         lang,

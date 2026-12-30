@@ -91,10 +91,11 @@ fn rf15_version_parity_and_forbidden_100_guard() {
     let check_script = root.join("scripts").join("check_release.ps1");
     let root_str = root.to_string_lossy().to_string();
 
-    // Positive: current repo matches 1.1.0 and release_notes/1.1.0.json is valid.
-    let (ok, out) = run_ps(&check_script, &["-Version", "1.1.0", "-RepoRoot", &root_str]);
-    assert!(ok, "expected 1.1.0 parity check to pass, got:\n{out}");
-    assert!(out.contains("PASS: Version parity confirmed (1.1.0)"));
+    // Positive: current repo matches CARGO_PKG_VERSION and its release_notes JSON is valid.
+    let current = env!("CARGO_PKG_VERSION");
+    let (ok, out) = run_ps(&check_script, &["-Version", current, "-RepoRoot", &root_str]);
+    assert!(ok, "expected {current} parity check to pass, got:\n{out}");
+    assert!(out.contains(&format!("PASS: Version parity confirmed ({current})")));
 
     // Negative: mismatched version 1.0.2 fails cleanly.
     let (ok_mismatch, out_mismatch) =
@@ -117,13 +118,14 @@ fn rf15_version_parity_and_forbidden_100_guard() {
 #[test]
 fn rf15_release_notes_schema_and_clean_copy() {
     let root = repo_root();
-    let notes_path = root.join("release_notes").join("1.1.0.json");
-    let raw = fs::read_to_string(&notes_path).expect("read release_notes/1.1.0.json");
+    let current = env!("CARGO_PKG_VERSION");
+    let notes_path = root.join("release_notes").join(format!("{current}.json"));
+    let raw = fs::read_to_string(&notes_path).expect("read current release_notes JSON");
     assert!(!raw.contains('\u{2013}'), "en-dash forbidden");
     assert!(!raw.contains('\u{2014}'), "em-dash forbidden");
 
     let json: Value = serde_json::from_str(&raw).expect("valid JSON");
-    assert_eq!(json.get("version").and_then(Value::as_str), Some("1.1.0"));
+    assert_eq!(json.get("version").and_then(Value::as_str), Some(current));
     for key in ["notes_en", "notes_ar"] {
         let arr = json
             .get(key)

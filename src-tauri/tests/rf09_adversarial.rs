@@ -24,6 +24,9 @@ impl BridgeHandler for StubBridge {
         BridgePingInfo {
             active_count: 0,
             in_tray: false,
+            theme: "dark".to_string(),
+            default_quality: "1080".to_string(),
+            active_tasks: Vec::new(),
         }
     }
     fn on_enqueue(&self, _payload: BridgeEnqueuePayload) -> Result<BridgeEnqueueOutcome, AppError> {

@@ -45,6 +45,8 @@ struct NativeRequest {
     open_preview_only: Option<bool>,
     #[serde(default)]
     lang: Option<String>,
+    #[serde(default)]
+    tab: Option<String>,
 }
 
 fn reply_with_id(stdout: &mut io::Stdout, id: &Option<Value>, mut payload: Value) {
@@ -209,13 +211,14 @@ fn to_wide_null(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-/// Launch `reelfinch.exe --minimized` detached outside the browser's Job Object.
-/// Falls back to ShellExecuteW / explorer shell launch if Job Object breakaway is disallowed.
+/// Launch `reelfinch.exe` detached outside the browser's Job Object.
+/// When `minimized` is true, starts in tray/minimized mode; when false, launches visible normally.
+/// Falls back to ShellExecuteW if Job Object breakaway is disallowed.
 #[cfg(windows)]
-fn spawn_reelfinch_detached(exe_dir: &Path) -> Result<(), String> {
+fn spawn_reelfinch_detached_mode(exe_dir: &Path, minimized: bool) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
-    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWMINNOACTIVE;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SW_SHOWMINNOACTIVE, SW_SHOWNORMAL};
 
     let app_exe = exe_dir.join("reelfinch.exe");
     if !app_exe.is_file() {
@@ -226,8 +229,11 @@ fn spawn_reelfinch_detached(exe_dir: &Path) -> Result<(), String> {
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
     const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
 
-    let primary = std::process::Command::new(&app_exe)
-        .arg("--minimized")
+    let mut primary_cmd = std::process::Command::new(&app_exe);
+    if minimized {
+        primary_cmd.arg("--minimized");
+    }
+    let primary = primary_cmd
         .current_dir(exe_dir)
         .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB)
         .spawn();
@@ -238,8 +244,9 @@ fn spawn_reelfinch_detached(exe_dir: &Path) -> Result<(), String> {
     // Fallback: ask Windows Shell to launch the executable so it runs outside the browser Job Object.
     let op = to_wide_null("open");
     let file = to_wide_null(&app_exe.to_string_lossy());
-    let params = to_wide_null("--minimized");
+    let params = to_wide_null(if minimized { "--minimized" } else { "" });
     let dir = to_wide_null(&exe_dir.to_string_lossy());
+    let show_cmd = if minimized { SW_SHOWMINNOACTIVE } else { SW_SHOWNORMAL };
     let rc = unsafe {
         ShellExecuteW(
             std::ptr::null_mut(),
@@ -247,7 +254,7 @@ fn spawn_reelfinch_detached(exe_dir: &Path) -> Result<(), String> {
             file.as_ptr(),
             params.as_ptr(),
             dir.as_ptr(),
-            SW_SHOWMINNOACTIVE,
+            show_cmd,
         )
     };
     if (rc as isize) > 32 {
@@ -255,8 +262,11 @@ fn spawn_reelfinch_detached(exe_dir: &Path) -> Result<(), String> {
     }
 
     // Final fallback without breakaway flag if shell launch returned an error.
-    std::process::Command::new(&app_exe)
-        .arg("--minimized")
+    let mut fallback_cmd = std::process::Command::new(&app_exe);
+    if minimized {
+        fallback_cmd.arg("--minimized");
+    }
+    fallback_cmd
         .current_dir(exe_dir)
         .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
         .spawn()
@@ -264,8 +274,23 @@ fn spawn_reelfinch_detached(exe_dir: &Path) -> Result<(), String> {
         .map_err(|e| format!("Failed launching ReelFinch: {e}"))
 }
 
+#[cfg(windows)]
+fn spawn_reelfinch_detached(exe_dir: &Path) -> Result<(), String> {
+    spawn_reelfinch_detached_mode(exe_dir, true)
+}
+
+#[cfg(windows)]
+fn spawn_reelfinch_visible(exe_dir: &Path) -> Result<(), String> {
+    spawn_reelfinch_detached_mode(exe_dir, false)
+}
+
 #[cfg(not(windows))]
 fn spawn_reelfinch_detached(_exe_dir: &Path) -> Result<(), String> {
+    Err("Detached Windows app launch is only supported on Windows.".to_string())
+}
+
+#[cfg(not(windows))]
+fn spawn_reelfinch_visible(_exe_dir: &Path) -> Result<(), String> {
     Err("Detached Windows app launch is only supported on Windows.".to_string())
 }
 
@@ -426,13 +451,21 @@ fn handle_request(exe_dir: &Path, data_dir: &Path, req: NativeRequest) -> Value 
                 } else {
                     Vec::new()
                 };
+                let active_tasks: Vec<Value> = ping
+                    .get("active_tasks")
+                    .and_then(Value::as_array)
+                    .map(|arr| arr.iter().take(3).cloned().collect())
+                    .unwrap_or_default();
                 json!({
                     "ok": true,
                     "app_running": true,
                     "extension_allowed": allowed,
                     "app_version": ping.get("version").and_then(Value::as_str),
                     "app_lang": ping.get("app_lang").and_then(Value::as_str),
+                    "theme": ping.get("theme").and_then(Value::as_str),
+                    "default_quality": ping.get("default_quality").and_then(Value::as_str),
                     "active_count": ping.get("active_count").and_then(Value::as_u64).unwrap_or(0),
+                    "active_tasks": active_tasks,
                     "extension_disk_version": disk_ver,
                     "folders": folders
                 })
@@ -443,11 +476,90 @@ fn handle_request(exe_dir: &Path, data_dir: &Path, req: NativeRequest) -> Value 
                     "extension_allowed": true,
                     "app_version": Value::Null,
                     "app_lang": Value::Null,
+                    "theme": Value::Null,
+                    "default_quality": Value::Null,
                     "active_count": 0,
+                    "active_tasks": [],
                     "extension_disk_version": disk_ver,
                     "folders": [default_folder_entry(req.lang.as_deref())]
                 })
             }
+        }
+        "open_app" => {
+            let tab = req
+                .tab
+                .as_deref()
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| s == "queue" || s == "download");
+            let body = match tab {
+                Some(ref t) => json!({ "tab": t }),
+                None => json!({}),
+            };
+            if let Some((st, _ping)) = try_ping(data_dir, browser) {
+                return match local_http_json(
+                    &st,
+                    "POST",
+                    "/v1/focus",
+                    Some(&body),
+                    browser,
+                    Duration::from_secs(3),
+                ) {
+                    Ok((200, _val)) => json!({
+                        "ok": true,
+                        "app_running": true,
+                        "focused": true,
+                        "launched": false,
+                        "tab": tab
+                    }),
+                    Ok((_code, val)) => json!({
+                        "ok": false,
+                        "error": val.get("error").and_then(Value::as_str).unwrap_or("focus_failed"),
+                        "message": val.get("message").and_then(Value::as_str).unwrap_or("Could not bring ReelFinch to the front.")
+                    }),
+                    Err(msg) => json!({
+                        "ok": false,
+                        "error": "bridge_unreachable",
+                        "message": msg
+                    }),
+                };
+            }
+            if let Err(msg) = spawn_reelfinch_visible(exe_dir) {
+                return json!({
+                    "ok": false,
+                    "error": "app_start_failed",
+                    "message": msg
+                });
+            }
+            if tab.is_some() {
+                let deadline = Instant::now() + APP_START_TIMEOUT;
+                while Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(200));
+                    if let Some((st, _ping)) = try_ping(data_dir, browser) {
+                        let _ = local_http_json(
+                            &st,
+                            "POST",
+                            "/v1/focus",
+                            Some(&body),
+                            browser,
+                            Duration::from_secs(3),
+                        );
+                        return json!({
+                            "ok": true,
+                            "app_running": true,
+                            "focused": true,
+                            "launched": true,
+                            "tab": tab
+                        });
+                    }
+                }
+            }
+            json!({
+                "ok": true,
+                "app_running": false,
+                "focused": true,
+                "launched": true,
+                "tab": tab
+            })
         }
         "folders.list" => {
             if let Some((st, ping)) = try_ping(data_dir, browser) {
