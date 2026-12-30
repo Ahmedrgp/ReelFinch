@@ -1,0 +1,18 @@
+name: Feature request
+description: Suggest an improvement or new option for ReelFinch
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What would you like to do?
+      description: Describe the use case or pain point in plain terms.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Suggested solution (optional)
+      description: Share how you would expect it to work inside the app or browser extension.
+    validations:
+      required: false
