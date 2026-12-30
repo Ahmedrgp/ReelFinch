@@ -442,12 +442,35 @@ pub fn validate_and_normalize_intake(req: &IntakeRequest) -> Result<NormalizedIn
         _ => DownloadFormat::Mp4,
     };
 
-    let quality_override = req
+    let quality_override = match req
         .quality_override
         .as_deref()
         .map(str::trim)
-        .filter(|s| !s.is_empty() && *s != "mp3" && *s != "best")
-        .map(|s| s.to_ascii_lowercase());
+        .filter(|s| !s.is_empty())
+    {
+        None => None,
+        Some(raw_q) => {
+            let low = raw_q.to_ascii_lowercase();
+            if low == "best" || low == "mp3" {
+                None
+            } else if low.bytes().all(|b| b.is_ascii_digit()) {
+                let h = low
+                    .parse::<u32>()
+                    .map_err(|_| AppError::invalid_input("Unsupported quality value."))?;
+                if (144..=8640).contains(&h) {
+                    Some(h.to_string())
+                } else {
+                    return Err(AppError::invalid_input(
+                        "Quality height must be between 144 and 8640.",
+                    ));
+                }
+            } else {
+                return Err(AppError::invalid_input(
+                    "Unsupported quality value. Use best, mp3, or a numeric height.",
+                ));
+            }
+        }
+    };
 
     if let (Some(ts), Some(te)) = (req.trim_start_secs, req.trim_end_secs) {
         if !ts.is_finite() || !te.is_finite() || ts < 0.0 || te <= ts {
@@ -692,5 +715,49 @@ mod tests {
         let (id2, _) =
             parse_clipboard_youtube_url("https://www.youtube.com/shorts/AbCdEf12345").unwrap();
         assert_eq!(id2, "AbCdEf12345");
+    }
+
+    #[test]
+    fn rf29_preserves_numeric_heights_and_rejects_arbitrary_quality_strings() {
+        let base_req = |q: Option<&str>| IntakeRequest {
+            url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ".to_string(),
+            scope: Some("single".to_string()),
+            format: Some("mp4".to_string()),
+            quality_override: q.map(str::to_string),
+            audio_format_id: None,
+            trim_start_secs: None,
+            trim_end_secs: None,
+            chapter_index: None,
+            subs_mode: None,
+            subs_langs: None,
+            dest_dir: None,
+            title: None,
+            source: IntakeSource::ExtensionBridge,
+            force_duplicate: false,
+            open_preview_only: false,
+        };
+        assert_eq!(
+            validate_and_normalize_intake(&base_req(Some("2160")))
+                .unwrap()
+                .quality_override
+                .as_deref(),
+            Some("2160")
+        );
+        assert_eq!(
+            validate_and_normalize_intake(&base_req(Some("360")))
+                .unwrap()
+                .quality_override
+                .as_deref(),
+            Some("360")
+        );
+        assert_eq!(
+            validate_and_normalize_intake(&base_req(Some("best")))
+                .unwrap()
+                .quality_override,
+            None
+        );
+        assert!(validate_and_normalize_intake(&base_req(Some("1080;evil"))).is_err());
+        assert!(validate_and_normalize_intake(&base_req(Some("99999"))).is_err());
+        assert!(validate_and_normalize_intake(&base_req(Some("4k"))).is_err());
     }
 }

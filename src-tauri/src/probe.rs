@@ -324,6 +324,28 @@ pub fn probe_media_url(
     tools: &ToolPaths,
     controller: &ProbeController,
 ) -> Result<MediaPreview, AppError> {
+    probe_media_url_with_timeout(
+        raw_url,
+        preferred_quality,
+        preferred_audio_lang,
+        preferred_sub_langs,
+        tools,
+        controller,
+        None,
+    )
+}
+
+/// Variant of `probe_media_url` accepting an explicit total timeout budget covering both
+/// yt-dlp metadata stages and direct-URL ffprobe inspection (used by bounded extension probes).
+pub fn probe_media_url_with_timeout(
+    raw_url: &str,
+    preferred_quality: &str,
+    preferred_audio_lang: &str,
+    preferred_sub_langs: &str,
+    tools: &ToolPaths,
+    controller: &ProbeController,
+    timeout_override: Option<Duration>,
+) -> Result<MediaPreview, AppError> {
     let valid_url = validate_media_url(raw_url)?;
     let Some(ytdlp_exe) = tools.yt_dlp.as_ref().filter(|p| p.is_file()) else {
         return Err(AppError::process("yt-dlp.exe is missing from tools directory."));
@@ -331,7 +353,7 @@ pub fn probe_media_url(
 
     let job = Arc::new(JobHandle::new()?);
     let req_id = controller.begin_probe(Arc::clone(&job));
-    let timeout = resolve_probe_timeout();
+    let timeout = timeout_override.unwrap_or_else(resolve_probe_timeout);
     let deadline = Instant::now() + timeout;
     let request = ProbeRequest {
         controller,
@@ -837,12 +859,30 @@ pub fn build_preview_from_json(
         }
     }
 
-    let no_video = |v: &Value| v.get("vcodec").and_then(Value::as_str) == Some("none");
+    let is_audio_entry = |v: &Value| {
+        let v_none = v.get("vcodec").and_then(Value::as_str) == Some("none");
+        let a_ok = v
+            .get("acodec")
+            .and_then(Value::as_str)
+            .map(|a| a != "none" && !a.trim().is_empty())
+            .unwrap_or(false);
+        let audio_ext = matches!(
+            v.get("ext").and_then(Value::as_str).unwrap_or("").to_ascii_lowercase().as_str(),
+            "mp3" | "m4a" | "ogg" | "opus" | "wav" | "flac" | "aac" | "weba"
+        );
+        v_none && (a_ok || audio_ext)
+    };
     let is_audio_only = !is_playlist
         && heights.is_empty()
         && match json.get("formats").and_then(Value::as_array) {
-            Some(formats) if !formats.is_empty() => formats.iter().all(no_video),
-            _ => no_video(json),
+            Some(formats) if !formats.is_empty() => {
+                let any_audio = formats.iter().any(is_audio_entry);
+                let all_no_video = formats
+                    .iter()
+                    .all(|f| f.get("vcodec").and_then(Value::as_str) == Some("none"));
+                any_audio && all_no_video
+            }
+            _ => is_audio_entry(json),
         };
 
     let mut available_qualities: Vec<MediaQualityOption> = heights
@@ -1181,5 +1221,38 @@ mod tests {
         let p3 = build_preview_from_json(3, "http://127.0.0.1/live", &live, &ProbePrefs::default(), false);
         assert_eq!(p3.available_qualities.iter().find(|q| q.id == "720").unwrap().filesize_approx, None);
         assert_eq!(p3.available_qualities.iter().find(|q| q.id == "mp3").unwrap().filesize_approx, None);
+    }
+
+    #[test]
+    fn rf29_synthetic_mp3_alone_does_not_mark_non_media_as_audio_only() {
+        // Non-media or empty formats payload must NOT set is_audio_only=true just because MP3 is synthesized.
+        let empty = json!({
+            "title": "Text Post",
+            "formats": []
+        });
+        let p_empty = build_preview_from_json(1, "https://x.com/user/status/123", &empty, &ProbePrefs::default(), false);
+        assert!(!p_empty.is_audio_only);
+        assert!(p_empty.audio_tracks.is_empty());
+
+        let image_only = json!({
+            "title": "Photo Only",
+            "formats": [
+                { "format_id": "img", "vcodec": "none", "acodec": "none", "ext": "jpg" }
+            ]
+        });
+        let p_img = build_preview_from_json(2, "https://instagram.com/p/abc", &image_only, &ProbePrefs::default(), false);
+        assert!(!p_img.is_audio_only);
+
+        // Genuine audio-only SoundCloud track DOES set is_audio_only=true.
+        let sc = json!({
+            "title": "Audio Track",
+            "duration": 180.0,
+            "formats": [
+                { "format_id": "hls_mp3", "vcodec": "none", "acodec": "mp3", "ext": "mp3", "abr": 128.0 }
+            ]
+        });
+        let p_sc = build_preview_from_json(3, "https://soundcloud.com/artist/track", &sc, &ProbePrefs::default(), false);
+        assert!(p_sc.is_audio_only);
+        assert!(!p_sc.audio_tracks.is_empty());
     }
 }

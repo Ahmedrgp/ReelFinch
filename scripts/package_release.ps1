@@ -298,13 +298,58 @@ try {
     }
 
     $relBinDir = Join-Path $RepoRoot "src-tauri\target\release"
+    $mainExeSrc = Join-Path $relBinDir "reelfinch.exe"
     $updaterExeSrc = Join-Path $relBinDir "rf_updater.exe"
     $nativeHostExeSrc = Join-Path $relBinDir "rf_native_host.exe"
+    if (-not (Test-Path -LiteralPath $mainExeSrc -PathType Leaf)) {
+        throw "Missing main app binary: $mainExeSrc"
+    }
     if (-not (Test-Path -LiteralPath $updaterExeSrc -PathType Leaf)) {
         throw "Missing updater binary: $updaterExeSrc"
     }
     if (-not (Test-Path -LiteralPath $nativeHostExeSrc -PathType Leaf)) {
         throw "Missing native messaging host binary: $nativeHostExeSrc"
+    }
+
+    # Mandatory RF29 PE subsystem gate against the exact staged release binaries before packaging.
+    # Uses an isolated --target-dir so Cargo never rebuilds or overwrites src-tauri\target\release\reelfinch.exe.
+    $expectedMainSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $mainExeSrc).Hash.ToLowerInvariant()
+    $expectedUpdaterSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $updaterExeSrc).Hash.ToLowerInvariant()
+    $expectedNativeSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $nativeHostExeSrc).Hash.ToLowerInvariant()
+
+    $peCheckDir = Join-Path $OutFull "_pe_check_${Version}"
+    $peTargetDir = Join-Path $OutFull "_pe_test_target_${Version}"
+    if (Test-Path -LiteralPath $peCheckDir) { Remove-Item -LiteralPath $peCheckDir -Recurse -Force }
+    if (Test-Path -LiteralPath $peTargetDir) { Remove-Item -LiteralPath $peTargetDir -Recurse -Force }
+    New-Item -ItemType Directory -Path $peCheckDir -Force | Out-Null
+    try {
+        Copy-Item -LiteralPath $mainExeSrc -Destination (Join-Path $peCheckDir "reelfinch.exe") -Force
+        Copy-Item -LiteralPath $updaterExeSrc -Destination (Join-Path $peCheckDir "rf_updater.exe") -Force
+        Copy-Item -LiteralPath $nativeHostExeSrc -Destination (Join-Path $peCheckDir "rf_native_host.exe") -Force
+        $env:REELFINCH_PE_CHECK_DIR = $peCheckDir
+        $peOut = (& cargo test --release --locked --target-dir $peTargetDir --manifest-path src-tauri/Cargo.toml --test rf29_pe -- --nocapture 2>&1 | Out-String)
+        $peRc = $LASTEXITCODE
+        Write-Output $peOut
+        if ($peRc -ne 0) {
+            throw "PE subsystem gate failed (exit code $peRc)."
+        }
+        if ($peOut -notmatch 'test result: ok\. [1-9]\d* passed; 0 failed') {
+            throw "PE subsystem gate did not run expected tests."
+        }
+    } finally {
+        Remove-Item Env:REELFINCH_PE_CHECK_DIR -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $peCheckDir -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $peTargetDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $mainExeSrc).Hash.ToLowerInvariant() -ne $expectedMainSha) {
+        throw "PE gate mutated staged reelfinch.exe bytes unexpectedly."
+    }
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $updaterExeSrc).Hash.ToLowerInvariant() -ne $expectedUpdaterSha) {
+        throw "PE gate mutated staged rf_updater.exe bytes unexpectedly."
+    }
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $nativeHostExeSrc).Hash.ToLowerInvariant() -ne $expectedNativeSha) {
+        throw "PE gate mutated staged rf_native_host.exe bytes unexpectedly."
     }
 
     # Assemble unified app-only Core Update ZIP (STRICTLY omits portable.marker, media tools, WebView2, dev tools!)
@@ -318,6 +363,11 @@ try {
     # One-release compatibility alias for v1.0.0 Portable callers.
     Copy-Item -LiteralPath $updaterExeSrc -Destination (Join-Path $coreStage "rf_portable_updater.exe") -Force
     Copy-Item -LiteralPath $nativeHostExeSrc -Destination (Join-Path $coreStage "rf_native_host.exe") -Force
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $coreStage "reelfinch.exe")).Hash.ToLowerInvariant() -ne $expectedMainSha -or
+        (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $coreStage "rf_updater.exe")).Hash.ToLowerInvariant() -ne $expectedUpdaterSha -or
+        (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $coreStage "rf_native_host.exe")).Hash.ToLowerInvariant() -ne $expectedNativeSha) {
+        throw "Core stage binaries do not match PE-tested release binaries."
+    }
     $nativeHostManifestObj = [ordered]@{
         name            = "app.reelfinch.companion"
         description     = "ReelFinch native messaging companion host"
@@ -365,6 +415,11 @@ try {
     Copy-Item -LiteralPath $updaterExeSrc -Destination (Join-Path $stageRoot "rf_updater.exe") -Force
     Copy-Item -LiteralPath $updaterExeSrc -Destination (Join-Path $stageRoot "rf_portable_updater.exe") -Force
     Copy-Item -LiteralPath $nativeHostExeSrc -Destination (Join-Path $stageRoot "rf_native_host.exe") -Force
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $stageRoot "reelfinch.exe")).Hash.ToLowerInvariant() -ne $expectedMainSha -or
+        (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $stageRoot "rf_updater.exe")).Hash.ToLowerInvariant() -ne $expectedUpdaterSha -or
+        (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $stageRoot "rf_native_host.exe")).Hash.ToLowerInvariant() -ne $expectedNativeSha) {
+        throw "Portable stage binaries do not match PE-tested release binaries."
+    }
     Copy-Item -LiteralPath (Join-Path $coreStage "rf_native_host.json") -Destination (Join-Path $stageRoot "rf_native_host.json") -Force
     Copy-Item -LiteralPath (Join-Path $coreStage "rf_manifest.json") -Destination (Join-Path $stageRoot "rf_manifest.json") -Force
     Set-Content -Path (Join-Path $stageRoot "portable.marker") -Value "ReelFinch Portable Lite $Version" -Encoding ASCII -NoNewline

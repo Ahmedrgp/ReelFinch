@@ -1,10 +1,11 @@
-// ReelFinch YouTube Companion Content Script (RF26)
+// ReelFinch YouTube Companion Content Script (RF29)
 // Scoped to https://www.youtube.com/* and https://m.youtube.com/* inside a closed Shadow DOM.
 // Zero tokens, zero loopback HTTP addresses, and zero raw filesystem paths ever enter this script.
 
 (() => {
   const HOST_ID = "reelfinch-yt-anchor-host";
   const SNOOZE_KEY = "rf_yt_snoozed_session";
+  const PROBE_DEADLINE_MS = 14000;
 
   let shadowHost = null;
   let shadowRoot = null;
@@ -15,15 +16,22 @@
   let currentKind = "watch";
   let popoverOpen = false;
   let optionsMenuOpen = false;
+  let qualityOverflowOpen = false;
   let pageHidden = false;
   let globallyDisabled = false;
   let foldersCache = [];
-  let connectionState = "unknown";
+  let hostBlockState = "";
+  let hostBlockDetail = "";
   let currentLang = "en";
   let selectedQuality = "1080";
   let selectedMode = "video";
   let selectedScope = "single";
   let selectedFolderId = "";
+  let audioOnlyLock = false;
+  let userDeliberateQuality = false;
+  let probeGen = 0;
+  let probeState = "idle"; // "idle" | "loading" | "settled" | "fallback"
+  let probeResult = null;
   let lastOutcome = null;
   let pickerBusy = false;
   let sending = false;
@@ -35,6 +43,9 @@
       btnLabel: "ReelFinch",
       btnTitle: "Send to ReelFinch",
       quality: "Quality",
+      qualityPref: "Preferred quality",
+      estimatedSize: "Estimated size",
+      moreQualities: "More qualities",
       mode: "Format",
       videoMp4: "MP4",
       audioMp3: "MP3",
@@ -54,25 +65,24 @@
       confirmed: "Added to queue",
       duplicate: "Already in queue",
       openedPreview: "Opened in preview",
-      disabled: "Turn on browser extension in ReelFinch Settings.",
+      disabled: "Enable browser access in ReelFinch Settings.",
       folderUnavailable: "Selected folder is missing or disconnected.",
       pickerBusy: "A folder dialog is already open.",
-      policyBlocked: "Browser policy blocked ReelFinch.",
-      hostMissing: "Open ReelFinch Settings and connect browsers.",
+      policyBlocked: "Browser policy blocked the connection to ReelFinch.",
+      hostMissing: "Open ReelFinch to connect the extension.",
       error: "Could not send to ReelFinch.",
       openQueueFailed: "Could not open ReelFinch queue.",
       folderSaved: "Folder selected:",
       best: "Best",
-      statusConnected: "Connected",
-      statusReady: "Ready",
-      statusOff: "Turned off",
-      statusError: "Connection error",
       fallbackTitle: "YouTube video",
     },
     ar: {
       btnLabel: "ReelFinch",
       btnTitle: "إرسال إلى ReelFinch",
       quality: "الجودة",
+      qualityPref: "الجودة المفضلة",
+      estimatedSize: "الحجم التقديري",
+      moreQualities: "جودات أخرى",
       mode: "الصيغة",
       videoMp4: "MP4",
       audioMp3: "MP3",
@@ -92,22 +102,79 @@
       confirmed: "تمت الإضافة للطابور",
       duplicate: "موجود في الطابور",
       openedPreview: "تم الفتح في المعاينة",
-      disabled: "فعّل الإضافة من إعدادات ReelFinch.",
+      disabled: "فعّل الوصول من المتصفح في إعدادات ReelFinch.",
       folderUnavailable: "المجلد المختار غير موجود أو تم فصله.",
       pickerBusy: "نافذة اختيار المجلد مفتوحة بالفعل.",
       policyBlocked: "منعت سياسة المتصفح الاتصال بـ ReelFinch.",
-      hostMissing: "افتح إعدادات ReelFinch واضغط ربط المتصفحات.",
+      hostMissing: "افتح ReelFinch لربط الإضافة.",
       error: "تعذر الإرسال إلى ReelFinch.",
       openQueueFailed: "تعذر فتح طابور ReelFinch.",
       folderSaved: "تم اختيار المجلد:",
       best: "الأفضل",
-      statusConnected: "متصل",
-      statusReady: "جاهز",
-      statusOff: "متوقف",
-      statusError: "خطأ في الاتصال",
       fallbackTitle: "فيديو YouTube",
     },
   };
+
+  function normalizeQuality(raw) {
+    const low = String(raw || "").trim().toLowerCase().replace(/p$/, "");
+    if (low === "best") return "best";
+    if (/^\d{3,4}$/.test(low)) {
+      const h = Number.parseInt(low, 10);
+      if (h >= 144 && h <= 8640) return String(h);
+    }
+    return null;
+  }
+
+  function formatCompactBytes(bytes) {
+    if (bytes === null || bytes === undefined) return "";
+    const n = Number(bytes);
+    if (!Number.isFinite(n) || n <= 0) return "";
+    if (n >= 1024 * 1024 * 1024) return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+    if (n >= 1024 * 1024) {
+      const mb = n / (1024 * 1024);
+      return `${mb >= 100 ? mb.toFixed(0) : mb.toFixed(1)} MB`;
+    }
+    return `${Math.max(1, Math.round(n / 1024))} KB`;
+  }
+
+  function pickQuality(videos, preferredId) {
+    if (!Array.isArray(videos) || videos.length === 0) return normalizeQuality(preferredId) || "1080";
+    if (preferredId === "best") return "best";
+    const norm = normalizeQuality(preferredId);
+    if (norm && norm !== "best" && videos.some((q) => q.id === norm)) return norm;
+    const targetH = Number.parseInt(norm || "1080", 10);
+    const sorted = [...videos].sort((a, b) => b.height - a.height);
+    if (Number.isFinite(targetH)) {
+      const hit = sorted.find((q) => q.height <= targetH);
+      if (hit) return hit.id;
+    }
+    return sorted[0].id;
+  }
+
+  function partitionChips(videos, selectedId) {
+    if (!Array.isArray(videos) || videos.length === 0) return { primary: [], overflow: [] };
+    const common = [1080, 720, 480];
+    const byH = new Map(videos.map((q) => [q.height, q]));
+    const ordered = [];
+    const used = new Set();
+    for (const h of common) {
+      const item = byH.get(h);
+      if (item && !used.has(item.id)) {
+        ordered.push(item);
+        used.add(item.id);
+      }
+    }
+    const rest = videos.filter((q) => !used.has(q.id)).sort((a, b) => b.height - a.height);
+    const all = [...ordered, ...rest];
+    if (all.length <= 4) return { primary: all, overflow: [] };
+    const primary = all.slice(0, 3);
+    const sel = all.find((q) => q.id === selectedId);
+    if (sel && !primary.some((q) => q.id === sel.id)) primary.push(sel);
+    else if (all[3]) primary.push(all[3]);
+    const pSet = new Set(primary.map((q) => q.id));
+    const overflow = videos.filter((q) => !pSet.has(q.id)).sort((a, b) => b.height - a.height);
+    return { primary, overflow };
+  }
 
   function extractYouTubeInfo(href) {
     try {
@@ -219,6 +286,7 @@
   }
 
   function removeHost() {
+    probeGen += 1;
     if (shadowHost && shadowHost.parentNode) {
       shadowHost.parentNode.removeChild(shadowHost);
     }
@@ -226,6 +294,7 @@
     shadowRoot = null;
     popoverOpen = false;
     optionsMenuOpen = false;
+    qualityOverflowOpen = false;
   }
 
   function finchSvg(size = 18) {
@@ -287,8 +356,6 @@
     }
   }
 
-  // YouTube's button row hides overflow, so the panel goes in the browser's top layer
-  // and is placed next to the button by hand.
   function placePopover() {
     const btn = shadowRoot?.getElementById("rf-btn-toggle");
     const pop = shadowRoot?.getElementById("rf-popover");
@@ -312,20 +379,124 @@
     if (!b || b.bottom < 0 || b.top > window.innerHeight) {
       popoverOpen = false;
       optionsMenuOpen = false;
+      probeGen += 1;
       renderUI();
       return;
     }
     placePopover();
   }
 
-  function statusDotMeta(dict) {
-    if (connectionState === "connected") return { color: "#63D49B", title: dict.statusConnected };
-    if (connectionState === "ready") return { color: "#F5BE58", title: dict.statusReady };
-    if (connectionState === "disabled") return { color: "#F5BE58", title: dict.statusOff };
-    if (connectionState === "error" || connectionState === "policy_blocked" || connectionState === "host_missing") {
-      return { color: "#FF8D8D", title: dict.statusError };
+  function activeRecoveryLine(dict) {
+    if (hostBlockState === "disabled") return dict.disabled;
+    if (hostBlockState === "policy_blocked") return hostBlockDetail || dict.policyBlocked;
+    if (hostBlockState === "host_missing") return hostBlockDetail || dict.hostMissing;
+    return "";
+  }
+
+  function renderQualityMarkup(dict, isAudio, isPlaylist) {
+    const isLoading = probeState === "loading";
+    const hasReal = probeState === "settled" && probeResult && probeResult.ok;
+    const isLive = Boolean(hasReal && probeResult.isLive);
+
+    const makeBtn = ({ id, label, sizeBytes, shimmer, active }) => {
+      const sizeStr = formatCompactBytes(sizeBytes);
+      const aria = sizeStr ? `${label}, ${dict.estimatedSize} ${sizeStr}` : label;
+      const subHtml = shimmer
+        ? `<span class="rf-size-shimmer" aria-hidden="true"></span>`
+        : sizeStr
+        ? `<span class="rf-pill-size">${escapeHtml(sizeStr)}</span>`
+        : "";
+      return `<button type="button" class="rf-pill${active ? " active" : ""}" role="radio" aria-checked="${String(active)}" aria-label="${escapeAttr(aria)}" data-rf-quality="${escapeAttr(id)}" id="rf-q-${escapeAttr(id)}">
+        <span class="rf-pill-top">${escapeHtml(label)}</span>
+        ${subHtml}
+      </button>`;
+    };
+
+    if (isAudio || audioOnlyLock) {
+      const mp3Entry = hasReal
+        ? probeResult.availableQualities.find((q) => q.id === "mp3")
+        : null;
+      return `
+        <div class="rf-field">
+          <span class="rf-label">${escapeHtml(dict.quality)}</span>
+          <div class="rf-pills" role="radiogroup" aria-label="${escapeAttr(dict.quality)}">
+            ${makeBtn({
+              id: "mp3",
+              label: "MP3",
+              sizeBytes: isPlaylist || isLive ? null : mp3Entry?.filesize_approx ?? null,
+              shimmer: isLoading && !isPlaylist,
+              active: true,
+            })}
+          </div>
+        </div>
+      `;
     }
-    return { color: "#9C9288", title: dict.statusReady };
+
+    const videos = hasReal ? probeResult.availableQualities.filter((q) => q.height !== null) : [];
+    if (hasReal && videos.length > 0 && !isPlaylist) {
+      const { primary, overflow } = partitionChips(videos, selectedQuality);
+      const chips = [];
+      if (selectedQuality === "best") {
+        chips.push(makeBtn({ id: "best", label: dict.best, sizeBytes: null, shimmer: false, active: true }));
+      }
+      for (const q of primary) {
+        chips.push(
+          makeBtn({
+            id: q.id,
+            label: `${q.height}p`,
+            sizeBytes: isLive ? null : q.filesize_approx,
+            shimmer: false,
+            active: selectedQuality === q.id,
+          })
+        );
+      }
+      if (overflow.length > 0) {
+        chips.push(
+          `<button type="button" class="rf-pill rf-pill-more" id="rf-btn-more-qualities" aria-expanded="${String(qualityOverflowOpen)}" aria-controls="rf-qual-overflow" aria-label="${escapeAttr(dict.moreQualities)}" title="${escapeAttr(dict.moreQualities)}">${moreSvg()}</button>`
+        );
+      }
+      const overflowHtml = overflow.length > 0 && qualityOverflowOpen
+        ? `<div class="rf-pills rf-pills-overflow" id="rf-qual-overflow">${overflow
+            .map((q) =>
+              makeBtn({
+                id: q.id,
+                label: `${q.height}p`,
+                sizeBytes: isLive ? null : q.filesize_approx,
+                shimmer: false,
+                active: selectedQuality === q.id,
+              })
+            )
+            .join("")}</div>`
+        : "";
+      return `
+        <div class="rf-field">
+          <span class="rf-label">${escapeHtml(dict.quality)}</span>
+          <div class="rf-pills" role="radiogroup" aria-label="${escapeAttr(dict.quality)}">${chips.join("")}</div>
+          ${overflowHtml}
+        </div>
+      `;
+    }
+
+    const fallbackIds = ["best", "1080", "720", "480"];
+    if (!fallbackIds.includes(selectedQuality) && normalizeQuality(selectedQuality)) {
+      fallbackIds.push(selectedQuality);
+    }
+    const labelText = isLoading ? dict.quality : dict.qualityPref;
+    const chips = fallbackIds.map((qid) =>
+      makeBtn({
+        id: qid,
+        label: qid === "best" ? dict.best : `${qid}p`,
+        sizeBytes: null,
+        shimmer: isLoading && !isPlaylist && qid !== "best",
+        active: selectedQuality === qid,
+      })
+    );
+    return `
+      <div class="rf-field">
+        <span class="rf-label">${escapeHtml(labelText)}</span>
+        <div class="rf-pills" role="radiogroup" aria-label="${escapeAttr(labelText)}">${chips.join("")}</div>
+      </div>
+    `;
   }
 
   function renderUI(restoreFocusId = "") {
@@ -334,10 +505,12 @@
     const dark = detectYouTubeDark();
     const rtl = detectRtl();
     const videoTitle = extractVideoTitle();
-    const dot = statusDotMeta(dict);
     const hasPlaylist = currentKind === "watch" && Boolean(currentListId);
+    if (audioOnlyLock) selectedMode = "audio";
     const isAudio = selectedMode === "audio";
     const isPlaylist = hasPlaylist && selectedScope === "playlist";
+    const recoveryText = activeRecoveryLine(dict);
+    const blocked = Boolean(recoveryText);
 
     const surface = dark ? "rgba(23, 23, 23, 0.97)" : "rgba(255, 246, 235, 0.98)";
     const subSurface = dark ? "rgba(255, 246, 235, 0.06)" : "rgba(21, 21, 21, 0.055)";
@@ -351,6 +524,8 @@
     const fieldBg = dark ? "rgba(16, 16, 16, 0.95)" : "#FFFFFF";
     const accentText = dark ? "#FF9A54" : "#9E3E04";
     const accentSoft = dark ? "rgba(255, 129, 45, 0.16)" : "rgba(255, 129, 45, 0.18)";
+    const shimmerBase = dark ? "rgba(255, 246, 235, 0.09)" : "rgba(21, 21, 21, 0.09)";
+    const shimmerHi = dark ? "rgba(255, 246, 235, 0.2)" : "rgba(21, 21, 21, 0.19)";
     const scrollThumb = dark ? "#685E55" : "#8A7D70";
 
     const showQueueBtn = lastOutcome && (lastOutcome.kind === "ok" || lastOutcome.kind === "warn") && lastOutcome.showQueue;
@@ -359,6 +534,10 @@
            <span class="rf-outcome-text">${escapeHtml(lastOutcome.text)}</span>
            ${showQueueBtn ? `<button type="button" class="rf-queue-link" id="rf-btn-open-queue">${escapeHtml(dict.openQueue)}</button>` : ""}
          </div>`
+      : "";
+
+    const recoveryHtml = recoveryText
+      ? `<div class="rf-recovery" role="alert">${escapeHtml(recoveryText)}</div>`
       : "";
 
     const seen = new Set();
@@ -381,11 +560,6 @@
 
     const modeThumbShift = rtl ? (isAudio ? -100 : 0) : (isAudio ? 100 : 0);
     const scopeThumbShift = rtl ? (isPlaylist ? -100 : 0) : (isPlaylist ? 100 : 0);
-
-    const qBtn = (val, label) => {
-      const active = selectedQuality === val;
-      return `<button type="button" class="rf-pill${active ? " active" : ""}" role="radio" aria-checked="${String(active)}" data-rf-quality="${escapeAttr(val)}" id="rf-q-${escapeAttr(val)}"${isAudio ? " disabled" : ""}>${escapeHtml(label)}</button>`;
-    };
 
     const scopeHtml = hasPlaylist
       ? `<div class="rf-field">
@@ -441,7 +615,7 @@
           font-weight: 600;
           cursor: pointer;
           white-space: nowrap;
-          transition: background 140ms ease, transform 80ms ease;
+          transition: background 100ms ease, transform 80ms ease;
         }
         .rf-anchor-btn:hover { background: ${pillHover}; }
         .rf-anchor-btn:active { transform: scale(0.97); }
@@ -459,7 +633,7 @@
           position: fixed;
           inset: auto;
           margin: 0;
-          width: 320px;
+          width: 356px;
           max-width: calc(100vw - 24px);
           max-height: calc(100vh - 24px);
           overflow-y: auto;
@@ -476,15 +650,23 @@
           flex-direction: column;
           gap: 10px;
           color-scheme: ${dark ? "dark" : "light"};
-          animation: rfPopIn 170ms cubic-bezier(0.22, 1, 0.36, 1);
+          animation: rfPopIn 150ms cubic-bezier(0.22, 1, 0.36, 1);
         }
         @keyframes rfPopIn {
           from { opacity: 0; transform: translateY(-4px) scale(0.98); }
           to { opacity: 1; transform: translateY(0) scale(1); }
         }
+        @keyframes rfShimmer {
+          from { background-position: 200% 0; }
+          to { background-position: -200% 0; }
+        }
         @media (prefers-reduced-motion: reduce) {
-          .rf-anchor-btn, .rf-pop, .rf-seg-thumb, .rf-pill, .rf-qual-wrap {
+          .rf-anchor-btn, .rf-pop, .rf-seg-thumb, .rf-pill {
             transition: none !important;
+            animation: none !important;
+          }
+          .rf-size-shimmer {
+            background: ${shimmerBase} !important;
             animation: none !important;
           }
         }
@@ -507,19 +689,6 @@
           min-width: 0;
           flex: 1;
         }
-        .rf-head-top {
-          display: flex;
-          align-items: center;
-          gap: 6px;
-          min-width: 0;
-        }
-        .rf-status-dot {
-          width: 7px;
-          height: 7px;
-          border-radius: 50%;
-          flex-shrink: 0;
-          background: ${dot.color};
-        }
         .rf-title {
           font-size: 12.5px;
           font-weight: 700;
@@ -535,6 +704,15 @@
           color: ${muted};
           white-space: nowrap;
         }
+        .rf-recovery {
+          padding: 7px 10px;
+          border-radius: 9px;
+          border: 1px solid rgba(255, 141, 141, 0.48);
+          background: rgba(199, 54, 54, 0.14);
+          color: ${ink};
+          font-size: 11.5px;
+          font-weight: 600;
+        }
         .rf-icon-btn {
           width: 44px;
           height: 44px;
@@ -549,7 +727,7 @@
           align-items: center;
           justify-content: center;
           cursor: pointer;
-          transition: border-color 140ms ease, background 140ms ease, transform 80ms ease;
+          transition: border-color 100ms ease, background 100ms ease, transform 80ms ease;
         }
         .rf-icon-btn:hover:not(:disabled) {
           border-color: #FF812D;
@@ -641,30 +819,24 @@
           font-weight: 600;
           cursor: pointer;
           white-space: nowrap;
-          transition: color 140ms ease, transform 80ms ease;
+          transition: color 120ms ease, transform 80ms ease;
         }
         .rf-seg-btn.active { color: ${ink}; font-weight: 700; }
-        .rf-seg-btn:active { transform: scale(0.97); }
-        .rf-qual-wrap {
-          overflow: hidden;
-          max-height: 76px;
-          opacity: 1;
-          transition: max-height 180ms ease, opacity 140ms ease, margin 180ms ease;
-        }
-        .rf-qual-wrap.is-collapsed {
-          max-height: 0;
-          opacity: 0;
-          margin-top: -6px;
-          pointer-events: none;
-        }
+        .rf-seg-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+        .rf-seg-btn:active:not(:disabled) { transform: scale(0.97); }
         .rf-pills {
-          display: grid;
-          grid-template-columns: repeat(4, minmax(0, 1fr));
+          display: flex;
+          flex-wrap: wrap;
           gap: 6px;
         }
+        .rf-pills-overflow {
+          padding-top: 2px;
+        }
         .rf-pill {
-          min-height: 44px;
-          padding: 0 6px;
+          min-height: 46px;
+          min-width: 58px;
+          flex: 1 1 58px;
+          padding: 5px 4px;
           border-radius: 10px;
           border: 1px solid ${borderStrong};
           background: ${fieldBg};
@@ -673,9 +845,14 @@
           font-size: 12px;
           font-weight: 600;
           font-variant-numeric: tabular-nums;
+          display: inline-flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
+          gap: 2px;
           cursor: pointer;
           white-space: nowrap;
-          transition: border-color 140ms ease, background 140ms ease, color 140ms ease, transform 80ms ease;
+          transition: border-color 100ms ease, background 100ms ease, color 100ms ease, transform 80ms ease;
         }
         .rf-pill:hover:not(:disabled) {
           border-color: #FF812D;
@@ -688,6 +865,33 @@
           font-weight: 700;
         }
         .rf-pill:active:not(:disabled) { transform: scale(0.97); }
+        .rf-pill-more {
+          flex: 0 0 44px;
+          min-width: 44px;
+          padding: 0;
+        }
+        .rf-pill-top {
+          font-size: 12px;
+          line-height: 1.15;
+        }
+        .rf-pill-size {
+          font-size: 10px;
+          font-weight: 500;
+          line-height: 1.1;
+          color: ${muted};
+          direction: ltr;
+          font-variant-numeric: tabular-nums;
+        }
+        .rf-pill.active .rf-pill-size { color: ${accentText}; }
+        .rf-size-shimmer {
+          display: inline-block;
+          width: 34px;
+          height: 8px;
+          border-radius: 999px;
+          background: linear-gradient(90deg, ${shimmerBase} 25%, ${shimmerHi} 50%, ${shimmerBase} 75%);
+          background-size: 200% 100%;
+          animation: rfShimmer 1.4s linear infinite;
+        }
         .rf-folder-row {
           display: flex;
           align-items: center;
@@ -717,7 +921,7 @@
           padding: 0 14px;
           border: 1px solid #DC5E10;
           border-radius: 11px;
-          background: linear-gradient(180deg, #FF944C 0%, #FF812D 55%, #F07120 100%);
+          background: linear-gradient(180deg, #FF9644 0%, #FF812D 55%, #F07120 100%);
           color: #151515;
           font: inherit;
           font-size: 13px;
@@ -728,7 +932,7 @@
           white-space: nowrap;
         }
         .rf-cta:active:not(:disabled) { transform: scale(0.97); box-shadow: inset 0 2px 4px rgba(0,0,0,0.35); }
-        .rf-cta:disabled, .rf-sec:disabled { opacity: 0.55; cursor: not-allowed; }
+        .rf-cta:disabled, .rf-sec:disabled { opacity: 0.5; cursor: not-allowed; }
         .rf-sec {
           height: 44px;
           min-height: 44px;
@@ -788,10 +992,7 @@
           <div class="rf-head">
             <span class="rf-head-mark">${finchSvg(22)}</span>
             <div class="rf-head-meta">
-              <div class="rf-head-top">
-                <span class="rf-status-dot" title="${escapeAttr(dot.title)}" aria-label="${escapeAttr(dot.title)}"></span>
-                <span class="rf-title" title="${escapeAttr(videoTitle)}">${escapeHtml(videoTitle)}</span>
-              </div>
+              <span class="rf-title" title="${escapeAttr(videoTitle)}">${escapeHtml(videoTitle)}</span>
               <span class="rf-sub">ReelFinch</span>
             </div>
             <button type="button" class="rf-icon-btn rf-more-btn" id="rf-btn-more" aria-expanded="${String(optionsMenuOpen)}" aria-controls="rf-more-menu" aria-label="${escapeAttr(dict.moreOptions)}" title="${escapeAttr(dict.moreOptions)}">
@@ -799,37 +1000,30 @@
             </button>
           </div>
           ${optionsMenuHtml}
+          ${recoveryHtml}
           <div class="rf-field">
             <span class="rf-label">${escapeHtml(dict.mode)}</span>
             <div class="rf-seg" role="radiogroup" aria-label="${escapeAttr(dict.mode)}">
               <span class="rf-seg-thumb" style="transform: translateX(${modeThumbShift}%);" aria-hidden="true"></span>
-              <button type="button" class="rf-seg-btn${!isAudio ? " active" : ""}" role="radio" aria-checked="${String(!isAudio)}" id="rf-mode-video">${escapeHtml(dict.videoMp4)}</button>
+              <button type="button" class="rf-seg-btn${!isAudio ? " active" : ""}" role="radio" aria-checked="${String(!isAudio)}" id="rf-mode-video"${audioOnlyLock ? " disabled" : ""}>${escapeHtml(dict.videoMp4)}</button>
               <button type="button" class="rf-seg-btn${isAudio ? " active" : ""}" role="radio" aria-checked="${String(isAudio)}" id="rf-mode-audio">${escapeHtml(dict.audioMp3)}</button>
             </div>
           </div>
           ${scopeHtml}
-          <div class="rf-field rf-qual-wrap${isAudio ? " is-collapsed" : ""}">
-            <span class="rf-label">${escapeHtml(dict.quality)}</span>
-            <div class="rf-pills" role="radiogroup" aria-label="${escapeAttr(dict.quality)}">
-              ${qBtn("best", dict.best)}
-              ${qBtn("1080", "1080p")}
-              ${qBtn("720", "720p")}
-              ${qBtn("480", "480p")}
-            </div>
-          </div>
+          ${renderQualityMarkup(dict, isAudio, isPlaylist)}
           <div class="rf-field">
             <label class="rf-label" for="rf-sel-folder">${escapeHtml(dict.folder)}</label>
             <div class="rf-folder-row">
               <select id="rf-sel-folder"${pickerBusy ? " disabled" : ""}>${folderOptionsArr.join("")}</select>
-              <button type="button" class="rf-icon-btn" id="rf-btn-browse-folder" aria-label="${escapeAttr(dict.browseFolder)}" title="${escapeAttr(dict.browseFolder)}"${pickerBusy ? " disabled" : ""}>
+              <button type="button" class="rf-icon-btn" id="rf-btn-browse-folder" aria-label="${escapeAttr(dict.browseFolder)}" title="${escapeAttr(dict.browseFolder)}"${pickerBusy || blocked ? " disabled" : ""}>
                 ${folderSvg()}
               </button>
             </div>
           </div>
           ${outcomeHtml}
           <div class="rf-actions">
-            <button type="button" class="rf-cta" id="rf-btn-download"${sending ? " disabled" : ""}>${escapeHtml(dict.download)}</button>
-            <button type="button" class="rf-sec" id="rf-btn-preview"${sending ? " disabled" : ""}>${escapeHtml(dict.preview)}</button>
+            <button type="button" class="rf-cta" id="rf-btn-download"${sending || blocked ? " disabled" : ""}>${escapeHtml(dict.download)}</button>
+            <button type="button" class="rf-sec" id="rf-btn-preview"${sending || blocked ? " disabled" : ""}>${escapeHtml(dict.preview)}</button>
           </div>
         </div>
       </div>
@@ -839,12 +1033,16 @@
     shadowRoot.getElementById("rf-btn-toggle")?.addEventListener("click", async (e) => {
       e.stopPropagation();
       popoverOpen = !popoverOpen;
-      if (!popoverOpen) optionsMenuOpen = false;
-      renderUI("rf-btn-toggle");
-      if (popoverOpen) {
-        await refreshPanelState();
-        renderUI();
+      if (!popoverOpen) {
+        optionsMenuOpen = false;
+        qualityOverflowOpen = false;
+        probeGen += 1;
+        renderUI("rf-btn-toggle");
+        return;
       }
+      renderUI("rf-btn-toggle");
+      await refreshPanelState();
+      void startPanelProbe();
     });
 
     shadowRoot.getElementById("rf-btn-more")?.addEventListener("click", (e) => {
@@ -854,6 +1052,7 @@
     });
 
     shadowRoot.getElementById("rf-mode-video")?.addEventListener("click", () => {
+      if (audioOnlyLock) return;
       selectedMode = "video";
       persistChoices();
       renderUI("rf-mode-video");
@@ -868,21 +1067,31 @@
     shadowRoot.getElementById("rf-scope-single")?.addEventListener("click", () => {
       selectedScope = "single";
       renderUI("rf-scope-single");
+      if (popoverOpen) void startPanelProbe();
     });
 
     shadowRoot.getElementById("rf-scope-playlist")?.addEventListener("click", () => {
       selectedScope = "playlist";
       renderUI("rf-scope-playlist");
+      if (popoverOpen) void startPanelProbe();
     });
 
     for (const pill of shadowRoot.querySelectorAll("[data-rf-quality]")) {
       pill.addEventListener("click", () => {
         if (pill.disabled) return;
-        selectedQuality = pill.getAttribute("data-rf-quality") || "1080";
+        const val = pill.getAttribute("data-rf-quality") || "1080";
+        if (val === "mp3") return;
+        userDeliberateQuality = true;
+        selectedQuality = val;
         persistChoices();
         renderUI(pill.id);
       });
     }
+
+    shadowRoot.getElementById("rf-btn-more-qualities")?.addEventListener("click", () => {
+      qualityOverflowOpen = !qualityOverflowOpen;
+      renderUI("rf-btn-more-qualities");
+    });
 
     shadowRoot.getElementById("rf-sel-folder")?.addEventListener("change", (e) => {
       selectedFolderId = e.target.value || "";
@@ -897,8 +1106,8 @@
       const usePlaylist = currentKind === "watch" && Boolean(currentListId) && selectedScope === "playlist";
       void sendAction({
         url: usePlaylist ? currentPlaylistUrl : currentVideoUrl,
-        mode: selectedMode,
-        quality: selectedQuality,
+        mode: audioOnlyLock ? "audio" : selectedMode,
+        quality: audioOnlyLock || selectedMode === "audio" ? "mp3" : selectedQuality,
         folderId: selectedFolderId,
         scope: usePlaylist ? "playlist" : "single",
       });
@@ -954,6 +1163,93 @@
     return escapeHtml(s).replace(/'/g, "&#39;");
   }
 
+  async function startPanelProbe() {
+    if (!popoverOpen || typeof chrome === "undefined" || !chrome?.runtime?.sendMessage) return;
+    const usePlaylist = currentKind === "watch" && Boolean(currentListId) && selectedScope === "playlist";
+    const targetUrl = usePlaylist ? currentPlaylistUrl : currentVideoUrl;
+    const scope = usePlaylist ? "playlist" : "single";
+    if (!targetUrl) return;
+
+    const myGen = ++probeGen;
+    const myVid = currentVideoId;
+    const myList = currentListId;
+    const reqId = `yt_${myGen}_${Date.now().toString(36)}`;
+
+    probeState = "loading";
+    probeResult = null;
+    audioOnlyLock = false;
+    qualityOverflowOpen = false;
+    renderUI();
+
+    const res = await new Promise((resolve) => {
+      let done = false;
+      const timer = setTimeout(() => {
+        if (!done) {
+          done = true;
+          resolve({ ok: false, requestId: reqId, errorCode: "probe_timeout" });
+        }
+      }, PROBE_DEADLINE_MS);
+      try {
+        chrome.runtime.sendMessage(
+          { type: "RF_PROBE", url: targetUrl, scope, requestId: reqId },
+          (reply) => {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            if (chrome.runtime.lastError || !reply) {
+              resolve({ ok: false, requestId: reqId, errorCode: "probe_unavailable" });
+              return;
+            }
+            resolve(reply);
+          }
+        );
+      } catch {
+        if (!done) {
+          done = true;
+          clearTimeout(timer);
+          resolve({ ok: false, requestId: reqId, errorCode: "probe_unavailable" });
+        }
+      }
+    });
+
+    if (
+      myGen !== probeGen ||
+      !popoverOpen ||
+      currentVideoId !== myVid ||
+      currentListId !== myList ||
+      (selectedScope === "playlist" ? "playlist" : "single") !== scope
+    ) {
+      return;
+    }
+
+    if (res && res.ok) {
+      probeResult = res;
+      probeState = "settled";
+      audioOnlyLock = Boolean(res.isAudioOnly);
+      if (audioOnlyLock) selectedMode = "audio";
+      const videos = Array.isArray(res.availableQualities)
+        ? res.availableQualities.filter((q) => q.height !== null)
+        : [];
+      if (!audioOnlyLock && videos.length > 0 && !userDeliberateQuality) {
+        selectedQuality = pickQuality(videos, selectedQuality);
+      } else if (!audioOnlyLock && videos.length > 0 && userDeliberateQuality && selectedQuality !== "best") {
+        if (!videos.some((q) => q.id === selectedQuality)) {
+          selectedQuality = pickQuality(videos, selectedQuality);
+        }
+      }
+      renderUI();
+      return;
+    }
+
+    probeState = "fallback";
+    probeResult = null;
+    if (res?.errorCode === "extension_disabled") hostBlockState = "disabled";
+    else if (res?.errorCode === "policy_blocked" || res?.errorCode === "host_missing") {
+      hostBlockState = res.errorCode;
+    }
+    renderUI();
+  }
+
   async function refreshPanelState() {
     if (typeof chrome === "undefined" || !chrome?.runtime?.sendMessage) return;
     try {
@@ -962,20 +1258,23 @@
         chrome.runtime.sendMessage({ type: "RF_GET_FOLDERS" }).catch(() => null),
       ]);
       if (statusRes?.ok) {
-        connectionState = statusRes.status || "ready";
+        hostBlockState = statusRes.status === "disabled" ? "disabled" : "";
+        hostBlockDetail = "";
         if (Array.isArray(statusRes.folders) && statusRes.folders.length > 0) {
           foldersCache = statusRes.folders
             .filter((f) => f && typeof f.folder_id === "string" && typeof f.label === "string")
             .map((f) => ({ folder_id: f.folder_id, label: f.label, kind: f.kind || "recent" }));
         }
       } else if (statusRes) {
-        connectionState = statusRes.status || "error";
+        hostBlockState = statusRes.status || "";
+        hostBlockDetail = statusRes.detail || "";
       }
       if (folderRes?.ok && Array.isArray(folderRes.folders) && folderRes.folders.length > 0) {
         foldersCache = folderRes.folders
           .filter((f) => f && typeof f.folder_id === "string" && typeof f.label === "string")
           .map((f) => ({ folder_id: f.folder_id, label: f.label, kind: f.kind || "recent" }));
       }
+      renderUI();
     } catch {
       // keep cached state on transient failure
     }
@@ -1078,12 +1377,15 @@
           showQueue: true,
         };
       } else if (res?.outcome === "extension_disabled") {
+        hostBlockState = "disabled";
         lastOutcome = { kind: "err", text: dict.disabled, showQueue: false };
       } else if (res?.outcome === "folder_unavailable") {
         lastOutcome = { kind: "err", text: dict.folderUnavailable, showQueue: false };
       } else if (res?.outcome === "policy_blocked") {
+        hostBlockState = "policy_blocked";
         lastOutcome = { kind: "err", text: dict.policyBlocked, showQueue: false };
       } else if (res?.outcome === "host_missing") {
+        hostBlockState = "host_missing";
         lastOutcome = { kind: "err", text: dict.hostMissing, showQueue: false };
       } else {
         lastOutcome = { kind: "err", text: res?.detail || dict.error, showQueue: false };
@@ -1128,10 +1430,16 @@
       currentVideoUrl = info.url;
       currentPlaylistUrl = info.playlistUrl;
       if (videoChanged) {
+        probeGen += 1;
+        probeState = "idle";
+        probeResult = null;
+        audioOnlyLock = false;
+        userDeliberateQuality = false;
         selectedScope = "single";
         lastOutcome = null;
         popoverOpen = false;
         optionsMenuOpen = false;
+        qualityOverflowOpen = false;
       }
     }
 
@@ -1173,7 +1481,7 @@
         });
         globallyDisabled = stored.ytButtonEnabled === false;
         currentLang = stored.uiLang === "ar" ? "ar" : "en";
-        selectedQuality = String(stored.ytPrefQuality || "1080");
+        selectedQuality = normalizeQuality(stored.ytPrefQuality) || "1080";
         selectedMode = stored.ytPrefMode === "audio" ? "audio" : "video";
         selectedFolderId = String(stored.ytPrefFolderId || "");
       } catch {
@@ -1190,7 +1498,7 @@
           renderUI();
         }
         if (changes.ytPrefQuality?.newValue) {
-          selectedQuality = String(changes.ytPrefQuality.newValue);
+          selectedQuality = normalizeQuality(changes.ytPrefQuality.newValue) || "1080";
         }
         if (changes.ytPrefMode?.newValue) {
           selectedMode = changes.ytPrefMode.newValue === "audio" ? "audio" : "video";
@@ -1215,6 +1523,8 @@
     if (popoverOpen && shadowHost && !shadowHost.contains(e.target)) {
       popoverOpen = false;
       optionsMenuOpen = false;
+      qualityOverflowOpen = false;
+      probeGen += 1;
       renderUI();
     }
   });
@@ -1225,6 +1535,8 @@
         renderUI("rf-btn-more");
       } else {
         popoverOpen = false;
+        qualityOverflowOpen = false;
+        probeGen += 1;
         renderUI("rf-btn-toggle");
       }
     }

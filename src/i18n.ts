@@ -399,6 +399,18 @@ export interface LocaleStrings {
   appUpdaterDialogRemindLater: string;
   appUpdaterDialogBackgroundBtn: string;
   appUpdaterBgChipLabel: string;
+  trayPopoverLabel: string;
+  trayActiveTasksLabel: string;
+  trayQuickActionsLabel: string;
+  trayExtraTasksCount: string;
+  trayPastePreview: string;
+  trayCheckUpdates: string;
+  trayPauseAll: string;
+  trayResumeAll: string;
+  trayOpenDownloads: string;
+  trayCheckChannels: string;
+  trayOpenApp: string;
+  trayExitCompletely: string;
   appUpdaterDialogWaiting: string;
   appUpdaterDialogRestartNow: string;
   appUpdaterDialogRestartPauseNote: string;
@@ -534,11 +546,18 @@ export interface LocaleStrings {
   btnCopyExtFolder: string;
   extUrlCopied: string;
   extFolderCopied: string;
+  extSetupAllReadyHint: string;
+  extSetupCopiedPart: string;
+  extSetupClipboardFailedPart: string;
+  extSetupExplorerOkPart: string;
+  extSetupExplorerFailedPart: string;
+  extSetupBrowserOkPart: string;
+  extSetupBrowserFailedPart: string;
 }
 
 const AR: LocaleStrings = {
   appName: "ReelFinch",
-  tagline: "تنزيل الفيديوهات والصوت",
+  tagline: "تنزيل الفيديوهات",
   navLabel: "التنقل الرئيسي",
   navDownload: "تنزيل",
   navSearch: "بحث",
@@ -553,12 +572,12 @@ const AR: LocaleStrings = {
   langLabel: "اللغة",
   langArabic: "العربية",
   langEnglish: "English",
-  downloadTitle: "تنزيل وسائط",
-  downloadLead: "ألصق رابط فيديو أو قائمة أو عدة روابط كل رابط في سطر.",
-  homeIdleTitle: "نزّل أي فيديو أو صوت",
-  homeIdleSub: "ألصق رابط فيديو أو قائمة تشغيل",
-  urlLabel: "رابط الوسائط",
-  urlPlaceholder: "https://example.com/watch?v=... أو رابط مباشر",
+  downloadTitle: "تنزيل فيديو",
+  downloadLead: "قم بلصق رابط فيديو أو قائمة تشغيل. للروابط المتعددة، أدخل كل رابط في سطر منفصل.",
+  homeIdleTitle: "تنزيل أي فيديو",
+  homeIdleSub: "قم بلصق رابط فيديو أو قائمة تشغيل",
+  urlLabel: "رابط الفيديو أو القائمة",
+  urlPlaceholder: "https://example.com/watch?v=...",
   btnRefreshPreview: "إعادة فحص الرابط",
   btnImportBatchTxt: "استيراد قائمة روابط (.txt)",
   settingsImportBatchTitle: "قائمة روابط (.txt)",
@@ -569,7 +588,7 @@ const AR: LocaleStrings = {
   btnOpenPlaylistPicker: "اختيار عناصر القائمة",
   batchDetectedLabel: "تم اكتشاف دفعة من الروابط",
   previewLoading: "جاري قراءة تفاصيل الرابط",
-  previewPlaceholderTitle: "ألصق رابط الفيديو للبدء",
+  previewPlaceholderTitle: "قم بلصق رابط الفيديو للبدء",
   previewPlaylistChoice: "هذا الفيديو ضمن قائمة تشغيل. ماذا تريد أن تنزل؟",
   previewSingleVideo: "هذا الفيديو فقط",
   previewFullPlaylist: "القائمة كاملة",
@@ -934,12 +953,24 @@ const AR: LocaleStrings = {
   appUpdaterDialogRemindLater: "ذكرني لاحقا",
   appUpdaterDialogBackgroundBtn: "إكمال في الخلفية",
   appUpdaterBgChipLabel: "جاري تنزيل التحديث",
+  trayPopoverLabel: "قائمة ReelFinch السريعة",
+  trayActiveTasksLabel: "التنزيلات الجارية",
+  trayQuickActionsLabel: "الإجراءات السريعة",
+  trayExtraTasksCount: "+{count} تنزيلات أخرى",
+  trayPastePreview: "لصق الرابط ومعاينته",
+  trayCheckUpdates: "التحقق من وجود تحديثات",
+  trayPauseAll: "إيقاف الكل مؤقتًا",
+  trayResumeAll: "استئناف الكل",
+  trayOpenDownloads: "فتح مجلد التنزيلات",
+  trayCheckChannels: "فحص القنوات الآن",
+  trayOpenApp: "فتح ReelFinch",
+  trayExitCompletely: "خروج كامل",
   appUpdaterDialogWaiting: "سيثبت التحديث بعد انتهاء التنزيلات الجارية.",
   appUpdaterDialogRestartNow: "إعادة التشغيل الآن",
   appUpdaterDialogRestartPauseNote: "سيتم إيقاف التنزيلات الجارية مؤقتا حتى يعاد التشغيل.",
   appUpdaterDialogWaitBtn: "انتظار",
   appUpdaterDialogFailedRestored: "لم ينجح التحديث. تمت استعادة الإصدار {version} ولم تتغير بياناتك.",
-  appUpdaterDialogOkBtn: "تمام",
+  appUpdaterDialogOkBtn: "حسنا",
   appUpdaterStageCheckingSig: "جاري التحقق من التوقيع",
   appUpdaterStagePreparing: "جاري تجهيز التحديث",
   appUpdaterStageRestarting: "جاري إعادة التشغيل",
@@ -951,7 +982,7 @@ const AR: LocaleStrings = {
   appUpdaterMeteredLine: "الاتصال الحالي محدود؛ التنزيل التلقائي متوقف.",
   appUpdaterSecuritySectionTitle: "توقيع التحديثات",
   whatsNewTitle: "ما الجديد في هذا التحديث",
-  whatsNewGotIt: "تمام",
+  whatsNewGotIt: "حسنا",
   whatsNewEmpty: "تم تحديث ReelFinch إلى الإصدار {version}.",
   rf09WinSectionTitle: "الحافظة والإشعارات والاختصارات",
   rf09ClipboardToggle: "مراقبة الحافظة لروابط YouTube",
@@ -996,7 +1027,7 @@ const AR: LocaleStrings = {
   aboutTelegramBtn: "تليجرام",
   aboutGitHubBtn: "مستودع GitHub",
   supportPromptTitle: "هل يفيدك ReelFinch؟",
-  supportPromptBody: "إذا كان البرنامج مفيدا لك، نجمة على GitHub تساعد غيرك في الوصول إليه، وتقدر تتابع التحديثات على تليجرام.",
+  supportPromptBody: "إذا كان البرنامج مفيدا لك، فنجمة على GitHub تساعد الآخرين في الوصول إليه، ويمكنك متابعة التحديثات على تليجرام.",
   supportStarBtn: "نجمة على GitHub",
   supportTelegramBtn: "تليجرام",
   supportDismissBtn: "لا تظهر مجددا",
@@ -1028,7 +1059,7 @@ const AR: LocaleStrings = {
   engineMsgAvailable: "يتوفر الإصدار {latest}. الإصدار الحالي {current}.",
   engineMsgPending: "الإصدار {pending} جاهز، وسيعمل بعد انتهاء التنزيلات الجارية.",
   engineMsgApplied: "تم تحديث yt-dlp إلى الإصدار {current}.",
-  engineMsgRolledBack: "لم يعمل الإصدار {failed}، فرجعنا إلى {current}. التفاصيل في سجل الأخطاء.",
+  engineMsgRolledBack: "لم يعمل الإصدار {failed}، فتم الرجوع إلى {current}. التفاصيل في سجل الأخطاء.",
   engineMsgError: "ملف التحديث لم يجتز الفحص ولم يُثبت. افحص التحديثات مرة أخرى.",
   engineMsgIdle: "الإصدار الحالي {current}.",
   appUpdaterMsgUpToDate: "الإصدار {current} هو أحدث إصدار من ReelFinch.",
@@ -1055,25 +1086,32 @@ const AR: LocaleStrings = {
   extBtnDisconnectBrowsers: "فصل المتصفحات",
   extPortableConnectedNote: "تم ربط هذه النسخة المحمولة بمتصفحات حساب Windows الحالي.",
   extPortableOtherInstalledNote: "توجد نسخة مثبّتة مسجلة حاليا ولن يتم استبدالها.",
-  extGuideStep1Title: "افتح صفحة الإضافات في متصفحك",
-  extGuideStep1Body: "اختر متصفحك ثم اضغط الزر لفتحه ونسخ عنوان الإضافات.",
-  extGuideStep2Title: "فعّل وضع المطور (Developer mode)",
-  extGuideStep2Body: "فعّل مفتاح وضع المطور في زاوية صفحة الإضافات.",
-  extGuideStep3Title: "اضغط Load unpacked واختر مجلد الإضافة",
-  extGuideStep3Body: "انسخ مسار المجلد ثم الصقه في نافذة الاختيار، أو افتح المجلد مباشرة.",
+  extGuideStep1Title: "اختر المتصفح",
+  extGuideStep1Body: "ينسخ ReelFinch عنوان صفحة الإضافات ويحدّد مجلد الإضافة في مستكشف الملفات.",
+  extGuideStep2Title: "افتح صفحة الإضافات",
+  extGuideStep2Body: "في المتصفح، اضغط على Ctrl+L ثم Ctrl+V ثم Enter. فعّل وضع المطوّر.",
+  extGuideStep3Title: "اسحب المجلد إلى الصفحة",
+  extGuideStep3Body: "اسحب مجلد browser_extension من مستكشف الملفات. إذا تعذّر السحب، اختر «تحميل إضافة غير مضغوطة» (Load unpacked) وحدّد المجلد.",
   extPickBrowserLabel: "اختيار المتصفح",
-  extOpenExtensionsBtn: "فتح إضافات {browser}",
-  extOpenedBrowserHint: "تم فتح {browser} ونسخ {url}. إذا لم تفتح الصفحة، الصق العنوان في شريط العنوان.",
-  extOpenFallbackHint: "تم نسخ {url}. الصق العنوان في شريط العنوان داخل متصفحك.",
-  extDevModeLabel: "وضع المطور",
+  extOpenExtensionsBtn: "فتح {browser}",
+  extOpenedBrowserHint: "تم فتح {browser} ونسخ {url}. اضغط على Ctrl+L ثم Ctrl+V ثم Enter.",
+  extOpenFallbackHint: "انسخ {url} وافتحه في شريط العنوان داخل متصفحك.",
+  extDevModeLabel: "وضع المطوّر",
   btnCopyExtFolder: "نسخ مسار المجلد",
-  extUrlCopied: "تم نسخ رابط صفحة الإضافات",
+  extUrlCopied: "تم نسخ عنوان صفحة الإضافات",
   extFolderCopied: "تم نسخ مسار المجلد",
+  extSetupAllReadyHint: "تم نسخ {url} وتحديد مجلد الإضافة في مستكشف الملفات وفتح {browser}.",
+  extSetupCopiedPart: "تم نسخ {url}.",
+  extSetupClipboardFailedPart: "تعذّر النسخ إلى الحافظة تلقائيا؛ انسخ العنوان أدناه.",
+  extSetupExplorerOkPart: "تم تحديد مجلد الإضافة في مستكشف الملفات.",
+  extSetupExplorerFailedPart: "تعذّر فتح مستكشف الملفات؛ استخدم أزرار المجلد في الخطوة 3.",
+  extSetupBrowserOkPart: "تم فتح {browser}.",
+  extSetupBrowserFailedPart: "تعذّر فتح {browser} تلقائيا؛ افتحه يدويا.",
 };
 
 const EN: LocaleStrings = {
   appName: "ReelFinch",
-  tagline: "Video and audio downloader",
+  tagline: "Video downloader",
   navLabel: "Main navigation",
   navDownload: "Download",
   navSearch: "Search",
@@ -1088,12 +1126,12 @@ const EN: LocaleStrings = {
   langLabel: "Language",
   langArabic: "العربية",
   langEnglish: "English",
-  downloadTitle: "Download Media",
-  downloadLead: "Paste a video URL, playlist, or multiple URLs (one per line).",
-  homeIdleTitle: "Download any video or audio",
+  downloadTitle: "Download Video",
+  downloadLead: "Paste a video or playlist link. For multiple links, enter one per line.",
+  homeIdleTitle: "Download any video",
   homeIdleSub: "Paste a video or playlist link",
-  urlLabel: "Media URL",
-  urlPlaceholder: "https://example.com/watch?v=... or media link",
+  urlLabel: "Video or playlist link",
+  urlPlaceholder: "https://example.com/watch?v=...",
   btnRefreshPreview: "Re-check link",
   btnImportBatchTxt: "Import link list (.txt)",
   settingsImportBatchTitle: "Link list (.txt)",
@@ -1469,6 +1507,18 @@ const EN: LocaleStrings = {
   appUpdaterDialogRemindLater: "Remind me later",
   appUpdaterDialogBackgroundBtn: "Continue in background",
   appUpdaterBgChipLabel: "Downloading update",
+  trayPopoverLabel: "ReelFinch tray menu",
+  trayActiveTasksLabel: "Active downloads",
+  trayQuickActionsLabel: "Quick actions",
+  trayExtraTasksCount: "+{count} more",
+  trayPastePreview: "Paste and preview link",
+  trayCheckUpdates: "Check for updates",
+  trayPauseAll: "Pause all",
+  trayResumeAll: "Resume all",
+  trayOpenDownloads: "Open downloads folder",
+  trayCheckChannels: "Check channels now",
+  trayOpenApp: "Open ReelFinch",
+  trayExitCompletely: "Exit completely",
   appUpdaterDialogWaiting: "The update will install when your downloads finish.",
   appUpdaterDialogRestartNow: "Restart now",
   appUpdaterDialogRestartPauseNote: "Active downloads will be paused until ReelFinch restarts.",
@@ -1590,20 +1640,27 @@ const EN: LocaleStrings = {
   extBtnDisconnectBrowsers: "Disconnect",
   extPortableConnectedNote: "This portable copy is connected to browsers in this Windows account.",
   extPortableOtherInstalledNote: "A working installed copy is already registered and will not be overwritten.",
-  extGuideStep1Title: "Open your browser extensions page",
-  extGuideStep1Body: "Pick your browser and click the button to open it and copy the extensions page address.",
-  extGuideStep2Title: "Turn on Developer mode",
-  extGuideStep2Body: "Switch on Developer mode in the corner of the extensions page.",
-  extGuideStep3Title: "Click Load unpacked and pick the folder",
-  extGuideStep3Body: "Copy the extension folder path and paste it in the dialog, or open the folder directly.",
+  extGuideStep1Title: "Choose your browser",
+  extGuideStep1Body: "ReelFinch copies the extensions address and selects the extension folder in File Explorer.",
+  extGuideStep2Title: "Open the extensions page",
+  extGuideStep2Body: "In the browser, press Ctrl+L, Ctrl+V, then Enter. Turn on Developer mode.",
+  extGuideStep3Title: "Drag the folder onto the page",
+  extGuideStep3Body: "Drag browser_extension from File Explorer. If dragging is unavailable, choose Load unpacked and select the folder.",
   extPickBrowserLabel: "Choose browser",
-  extOpenExtensionsBtn: "Open {browser} extensions",
-  extOpenedBrowserHint: "Opened {browser} and copied {url}. If the page did not open, paste the address into the address bar.",
-  extOpenFallbackHint: "Copied {url}. Paste it into your browser address bar.",
+  extOpenExtensionsBtn: "Open {browser}",
+  extOpenedBrowserHint: "Opened {browser} and copied {url}. Press Ctrl+L, Ctrl+V, then Enter.",
+  extOpenFallbackHint: "Copy {url} and open it in your browser address bar.",
   extDevModeLabel: "Developer mode",
   btnCopyExtFolder: "Copy folder path",
   extUrlCopied: "Extensions page address copied",
   extFolderCopied: "Folder path copied",
+  extSetupAllReadyHint: "Copied {url}, selected browser_extension in File Explorer, and opened {browser}.",
+  extSetupCopiedPart: "Copied {url}.",
+  extSetupClipboardFailedPart: "Clipboard access was denied; copy the address below.",
+  extSetupExplorerOkPart: "Selected browser_extension in File Explorer.",
+  extSetupExplorerFailedPart: "Could not open File Explorer; use the folder buttons in step 3.",
+  extSetupBrowserOkPart: "Opened {browser}.",
+  extSetupBrowserFailedPart: "Could not open {browser} automatically; open it manually.",
 };
 
 export const LOCALES: Record<Language, LocaleStrings> = { ar: AR, en: EN };

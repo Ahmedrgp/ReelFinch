@@ -589,6 +589,104 @@ fn handle_request(exe_dir: &Path, data_dir: &Path, req: NativeRequest) -> Value 
                 })
             }
         }
+        "probe" => {
+            // Passive probing MUST NEVER launch the desktop app.
+            let url = req.url.unwrap_or_default().trim().to_string();
+            let req_id = req
+                .request_id
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+            let scope = match req.scope.as_deref().map(str::trim) {
+                Some("playlist") => "playlist",
+                Some("single") | None | Some("") => "single",
+                _ => {
+                    return json!({
+                        "ok": false,
+                        "request_id": req_id,
+                        "error": "invalid_scope"
+                    });
+                }
+            };
+            if url.is_empty() || url.len() > 4096 || req_id.is_empty() || req_id.len() > 64 {
+                return json!({
+                    "ok": false,
+                    "request_id": req_id,
+                    "error": "invalid_url"
+                });
+            }
+            let Some((st, ping)) = try_ping(data_dir, browser) else {
+                return json!({
+                    "ok": false,
+                    "request_id": req_id,
+                    "app_running": false,
+                    "error": "probe_unavailable"
+                });
+            };
+            if ping.get("extension_allowed").and_then(Value::as_bool) == Some(false) {
+                return json!({
+                    "ok": false,
+                    "request_id": req_id,
+                    "error": "extension_disabled"
+                });
+            }
+            let body = json!({
+                "request_id": req_id,
+                "scope": scope,
+                "url": url,
+            });
+            match local_http_json(
+                &st,
+                "POST",
+                "/v1/probe",
+                Some(&body),
+                browser,
+                Duration::from_secs(12),
+            ) {
+                Ok((200, val)) if val.get("ok").and_then(Value::as_bool) == Some(true) => {
+                    let mut clean_q = Vec::new();
+                    if let Some(arr) = val.get("available_qualities").and_then(Value::as_array) {
+                        for item in arr.iter().take(65) {
+                            let Some(id_str) = item.get("id").and_then(Value::as_str) else {
+                                continue;
+                            };
+                            let height = item.get("height").and_then(Value::as_u64).and_then(|h| u32::try_from(h).ok());
+                            let fs_approx = item
+                                .get("filesize_approx")
+                                .and_then(Value::as_u64)
+                                .filter(|&b| b > 0 && b <= 9_007_199_254_740_991);
+                            if (id_str == "mp3" && height.is_none())
+                                || height.map(|h| id_str == h.to_string()).unwrap_or(false)
+                            {
+                                clean_q.push(json!({
+                                    "id": id_str,
+                                    "height": height,
+                                    "filesize_approx": fs_approx
+                                }));
+                            }
+                        }
+                    }
+                    json!({
+                        "ok": true,
+                        "request_id": val.get("request_id").and_then(Value::as_str).unwrap_or(&req_id),
+                        "is_live": val.get("is_live").and_then(Value::as_bool).unwrap_or(false),
+                        "is_playlist": val.get("is_playlist").and_then(Value::as_bool).unwrap_or(false),
+                        "is_audio_only": val.get("is_audio_only").and_then(Value::as_bool).unwrap_or(false),
+                        "available_qualities": clean_q
+                    })
+                }
+                Ok((_code, val)) => json!({
+                    "ok": false,
+                    "request_id": req_id,
+                    "error": val.get("error").and_then(Value::as_str).unwrap_or("probe_unavailable")
+                }),
+                Err(_) => json!({
+                    "ok": false,
+                    "request_id": req_id,
+                    "error": "probe_timeout"
+                }),
+            }
+        }
         "enqueue" => {
             let url = req.url.unwrap_or_default();
             if url.trim().is_empty() {

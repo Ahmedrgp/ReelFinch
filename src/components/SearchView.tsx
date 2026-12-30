@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { IconClock, IconDownload, IconSearch, IconVideo } from "./Icons";
-import { FinchError, FinchIdle, FinchPreview } from "./Illustrations";
+import { FinchError, FinchPreview, FinchSearchEmpty, FinchSearchReady } from "./Illustrations";
 import { formatHms } from "./MediaTools";
 import { isRtl, type LocaleStrings } from "../i18n";
 import type { Language, SearchResponse, SearchResultItem } from "../types";
@@ -149,14 +149,14 @@ export function SearchView({ s, lang, onPreviewResult, onQuickAdd }: Props) {
 
         {!loading && !errState && results === null && (
           <div className="empty-state">
-            <FinchIdle size={140} />
+            <FinchSearchReady size={140} />
             <p>{s.searchLead}</p>
           </div>
         )}
 
         {!loading && !errState && results !== null && results.length === 0 && (
           <div className="empty-state" id="search-empty-card">
-            <FinchIdle size={140} />
+            <FinchSearchEmpty size={140} />
             <h3>{s.searchEmptyTitle}</h3>
             <p>{s.searchEmptyBody}</p>
           </div>

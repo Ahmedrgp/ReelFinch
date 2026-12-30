@@ -2,26 +2,26 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-banner-dark.svg" />
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-banner-light.svg" />
-    <img src="docs/assets/hero-banner-dark.svg" alt="ReelFinch v1.1.2: برنامج تنزيل من YouTube ومواقع الفيديو على Windows 10/11" width="100%" />
+    <img src="docs/assets/hero-banner-dark.svg" alt="ReelFinch v1.1.3: برنامج تنزيل الفيديوهات على Windows 10/11" width="100%" />
   </picture>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.2/ReelFinch_1.1.2_x64-setup.exe">
+  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.3/ReelFinch_1.1.3_x64-setup.exe">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="docs/assets/cta-download-ar-dark.svg" />
       <source media="(prefers-color-scheme: light)" srcset="docs/assets/cta-download-ar-light.svg" />
-      <img src="docs/assets/cta-download-ar-dark.svg" alt="تنزيل ReelFinch لنظام Windows الإصدار 1.1.2 بحجم 86 ميجابايت" width="460" />
+      <img src="docs/assets/cta-download-ar-dark.svg" alt="تنزيل ReelFinch لنظام Windows الإصدار 1.1.3" width="460" />
     </picture>
   </a>
 </p>
 
 <p align="center" dir="rtl">
-  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.2/ReelFinch_1.1.2_x64-portable.zip">النسخة المحمولة ZIP (<span dir="ltr">107 MB</span>)</a>
+  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.3/ReelFinch_1.1.3_x64-portable.zip">النسخة المحمولة ZIP</a>
   &nbsp;&middot;&nbsp;
-  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.2/ReelFinch_1.1.2_x64-offline-setup.exe">مثبت بدون إنترنت (<span dir="ltr">370 MB</span>)</a>
+  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.3/ReelFinch_1.1.3_x64-offline-setup.exe">مثبت بدون إنترنت</a>
   &nbsp;&middot;&nbsp;
-  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/tag/v1.1.2">كل الملفات وبصمة <span dir="ltr">SHA-256</span></a>
+  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/tag/v1.1.3">كل الملفات وبصمة <span dir="ltr">SHA-256</span></a>
   &nbsp;&middot;&nbsp;
   <a href="https://t.me/ApkBlitz">تليجرام</a>
   &nbsp;&middot;&nbsp;
@@ -64,7 +64,7 @@
       <sub>النسبة والسرعة والوقت المتبقي لكل تنزيل مع إمكانية الإيقاف والاستئناف.</sub>
     </td>
     <td width="50%" valign="top">
-      <img src="docs/assets/update-dialog-dark.png" alt="نافذة تحديث ReelFinch 1.1.2 والتغييرات" width="100%" /><br />
+      <img src="docs/assets/update-dialog-dark.png" alt="نافذة تحديث ReelFinch 1.1.3 والتغييرات" width="100%" /><br />
       <strong>تحديثات داخل التطبيق</strong><br />
       <sub>معاينة التغييرات وتنزيل التحديثات في الخلفية مباشرة من داخل التطبيق.</sub>
     </td>
@@ -117,29 +117,27 @@
 
 <div dir="rtl">
 
-تضيف الإضافة زر ReelFinch تحت فيديوهات YouTube ونافذة في شريط المتصفح لاختيار MP4 أو MP3 والجودة والمجلد ومتابعة التنزيلات الجارية. وتعمل على Chrome و Edge و Brave.
+تضيف الإضافة زر ReelFinch تحت فيديوهات YouTube ونافذة في شريط المتصفح للصق رابط فيديو من أي علامة تبويب، ومقارنة الجودات والأحجام التقديرية، واختيار المجلد، ومتابعة التنزيلات الجارية. وتعمل على Chrome و Edge و Brave.
 
-لتركيب الإضافة في 3 خطوات:
+لتركيب الإضافة في 3 خطوات من **الإعدادات** ثم **النظام والمتصفح**:
 
-1. افتح صفحة الإضافات في متصفحك (`chrome://extensions` أو `edge://extensions` أو `brave://extensions`).
-2. فعّل **وضع المطور** (Developer mode).
-3. اضغط **Load unpacked** واختر مجلد `browser_extension` من مجلد ReelFinch.
-
-الخطوات نفسها داخل البرنامج في **الإعدادات** ثم **النظام والمتصفح**.
+1. **اختر المتصفح**. ينسخ ReelFinch عنوان صفحة الإضافات (`chrome://extensions` أو `edge://extensions` أو `brave://extensions`) ويحدّد مجلد `browser_extension` في مستكشف الملفات.
+2. **افتح صفحة الإضافات**. في المتصفح، اضغط على `Ctrl+L` ثم `Ctrl+V` ثم `Enter`. فعّل **وضع المطوّر** (Developer mode).
+3. **اسحب المجلد إلى الصفحة**. اسحب مجلد `browser_extension` من مستكشف الملفات. إذا تعذّر السحب، اختر «تحميل إضافة غير مضغوطة» (Load unpacked) وحدّد المجلد.
 
 <details>
 <summary><strong>كل ملفات التنزيل والنسخة المحمولة وتحذير SmartScreen</strong></summary>
 
 <br />
 
-| الملف | الحجم | لمن | WebView2 |
-| --- | --- | --- | --- |
-| [**`ReelFinch_1.1.2_x64-setup.exe`**](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.2/ReelFinch_1.1.2_x64-setup.exe) | <span dir="ltr">~86 MB</span> | لمعظم الناس. ابدأ به. | يُنزَّل من Microsoft فقط إذا لم يكن على جهازك |
-| [**`ReelFinch_1.1.2_x64-portable.zip`**](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.2/ReelFinch_1.1.2_x64-portable.zip) | <span dir="ltr">~107 MB</span> | للفلاشة أو لمجلد تنقله معك | يستخدم الموجود على الجهاز، وينبهك إذا كان ناقصا |
-| [**`ReelFinch_1.1.2_x64-offline-setup.exe`**](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.2/ReelFinch_1.1.2_x64-offline-setup.exe) | <span dir="ltr">~370 MB</span> | للأجهزة التي بلا إنترنت | موجود داخل الملف |
+| الملف | لمن | WebView2 |
+| --- | --- | --- |
+| [**`ReelFinch_1.1.3_x64-setup.exe`**](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.3/ReelFinch_1.1.3_x64-setup.exe) | لمعظم المستخدمين على Windows 10/11 | يُنزَّل من Microsoft فقط إذا لم يكن على جهازك |
+| [**`ReelFinch_1.1.3_x64-portable.zip`**](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.3/ReelFinch_1.1.3_x64-portable.zip) | للفلاشة أو لمجلد تنقله معك | يستخدم الموجود على الجهاز، وينبهك إذا كان ناقصا |
+| [**`ReelFinch_1.1.3_x64-offline-setup.exe`**](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.3/ReelFinch_1.1.3_x64-offline-setup.exe) | للأجهزة التي بلا إنترنت | موجود داخل الملف |
 
 - **النسخة المحمولة:** تحفظ الإعدادات والطابور والسجلات في مجلد `data` بجوار البرنامج والتنزيلات في `downloads`، ولا تكتب شيئا في AppData.
-- **تحذير SmartScreen:** الملفات ليس عليها توقيع ناشر Authenticode حتى الآن، لذلك قد يظهر تحذير "ناشر غير معروف". قارن بصمة الملف مع [`SHA256SUMS.txt`](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.2/SHA256SUMS.txt).
+- **تحذير SmartScreen:** الملفات ليس عليها توقيع ناشر Authenticode حتى الآن، لذلك قد يظهر تحذير "ناشر غير معروف". قارن بصمة الملف مع [`SHA256SUMS.txt`](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.3/SHA256SUMS.txt).
 
 </details>
 

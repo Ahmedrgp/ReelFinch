@@ -1,0 +1,13 @@
+{
+  "version": "1.1.3",
+  "notes_en": [
+    "Preview a link and manage downloads from the system tray.",
+    "Paste a video link in the browser extension from any tab.",
+    "Compare available qualities and estimated file sizes in the extension and on YouTube."
+  ],
+  "notes_ar": [
+    "عاين الرابط وتحكّم في التنزيلات من أيقونة شريط المهام.",
+    "قم بلصق رابط فيديو في إضافة المتصفح من أي علامة تبويب.",
+    "قارن بين خيارات الجودة وأحجام الملفات التقديرية في الإضافة وعلى YouTube."
+  ]
+}

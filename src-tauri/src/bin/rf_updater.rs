@@ -1,3 +1,5 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use reelfinch_lib::app_updater::{apply_portable_zip_with_rollback, reverify_staged_artifact};
 use reelfinch_lib::update_tx::{
     apply_staged_core_update, commit_update_tx, read_health_ok_signal, recover_interrupted_tx,
@@ -660,9 +662,15 @@ fn localized_restored_text(lang: &str, restored_version: &str) -> String {
 }
 
 fn spawn_child_app(exe: &Path, target_dir: &Path) -> Result<std::process::Child, String> {
-    Command::new(exe)
-        .current_dir(target_dir)
-        .spawn()
+    let mut cmd = Command::new(exe);
+    cmd.current_dir(target_dir);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd.spawn()
         .map_err(|e| format!("Failed launching {}: {e}", exe.display()))
 }
 
@@ -831,7 +839,9 @@ fn run_core_apply(args: &[String]) -> Result<(), (String, String)> {
                     manifest.version, code_str
                 );
                 let _ = rollback_after_crash(&target_dir, &detail);
-                let _ = spawn_child_app(&launch_exe, &target_dir);
+                if let Err(relaunch_err) = spawn_child_app(&launch_exe, &target_dir) {
+                    eprintln!("[RF_UPDATER_ROLLBACK_RELAUNCH_ERR] {relaunch_err}");
+                }
                 ui.show_error_and_wait(localized_restored_text(&lang, &from_version));
                 return Err((from_version, detail));
             }
@@ -937,7 +947,9 @@ fn main() {
     let result = apply_portable_zip_with_rollback(&PathBuf::from(zip_raw), &PathBuf::from(&target_raw), fail_after);
     if let Some(exe) = relaunch_exe {
         if exe.is_file() {
-            let _ = Command::new(&exe).current_dir(&target_raw).spawn();
+            if let Err(relaunch_err) = spawn_child_app(&exe, Path::new(&target_raw)) {
+                eprintln!("[RF_UPDATER_PORTABLE_RELAUNCH_ERR] {relaunch_err}");
+            }
         }
     }
 

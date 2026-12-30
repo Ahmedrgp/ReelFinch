@@ -2,26 +2,26 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-banner-dark.svg" />
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-banner-light.svg" />
-    <img src="docs/assets/hero-banner-dark.svg" alt="ReelFinch v1.1.2: YouTube and media downloader for Windows 10/11" width="100%" />
+    <img src="docs/assets/hero-banner-dark.svg" alt="ReelFinch v1.1.3: Video downloader for Windows 10/11" width="100%" />
   </picture>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.2/ReelFinch_1.1.2_x64-setup.exe">
+  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.3/ReelFinch_1.1.3_x64-setup.exe">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="docs/assets/cta-download-dark.svg" />
       <source media="(prefers-color-scheme: light)" srcset="docs/assets/cta-download-light.svg" />
-      <img src="docs/assets/cta-download-dark.svg" alt="Download ReelFinch for Windows 10/11 (v1.1.2, 86 MB)" width="460" />
+      <img src="docs/assets/cta-download-dark.svg" alt="Download ReelFinch for Windows 10/11 (v1.1.3)" width="460" />
     </picture>
   </a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.2/ReelFinch_1.1.2_x64-portable.zip">Portable&nbsp;ZIP&nbsp;(107&nbsp;MB)</a>
+  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.3/ReelFinch_1.1.3_x64-portable.zip">Portable&nbsp;ZIP</a>
   &nbsp;&middot;&nbsp;
-  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.2/ReelFinch_1.1.2_x64-offline-setup.exe">Offline&nbsp;Setup&nbsp;(370&nbsp;MB)</a>
+  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.3/ReelFinch_1.1.3_x64-offline-setup.exe">Offline&nbsp;Setup</a>
   &nbsp;&middot;&nbsp;
-  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/tag/v1.1.2">Releases&nbsp;&amp;&nbsp;SHA-256</a>
+  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/tag/v1.1.3">Releases&nbsp;&amp;&nbsp;SHA-256</a>
   &nbsp;&middot;&nbsp;
   <a href="https://t.me/ApkBlitz">Telegram</a>
 </p>
@@ -44,7 +44,7 @@
 
 <p align="center">
   <img src="docs/assets/home-idle-ar-dark.png" alt="الشاشة الرئيسية في ReelFinch بالعربية" width="100%" /><br />
-  <sub>ألصق رابط فيديو أو قائمة تشغيل لاختيار الجودة والبدء.</sub>
+  <sub>قم بلصق رابط فيديو أو قائمة تشغيل لاختيار الجودة والبدء.</sub>
 </p>
 
 <table>
@@ -110,12 +110,10 @@
 <p>تضيف الإضافة زر ReelFinch تحت فيديوهات YouTube ونافذة في شريط المتصفح لاختيار الصيغة والجودة والمجلد ومتابعة التنزيلات الجارية. لتركيبها في 3 خطوات:</p>
 
 <ol>
-  <li>افتح صفحة الإضافات في متصفحك (<code dir="ltr">chrome://extensions</code> أو <code dir="ltr">edge://extensions</code> أو <code dir="ltr">brave://extensions</code>).</li>
-  <li>فعّل <strong>وضع المطور</strong> (<span dir="ltr">Developer mode</span>).</li>
-  <li>اضغط <strong><span dir="ltr">Load unpacked</span></strong> واختر مجلد <code dir="ltr">browser_extension</code> داخل مجلد ReelFinch.</li>
+  <li><strong>اختر المتصفح</strong> من <strong>الإعدادات</strong> ثم <strong>النظام والمتصفح</strong>. ينسخ ReelFinch عنوان صفحة الإضافات ويحدّد مجلد <code dir="ltr">browser_extension</code> في مستكشف الملفات.</li>
+  <li><strong>افتح صفحة الإضافات</strong>. في المتصفح، اضغط على <code dir="ltr">Ctrl+L</code> ثم <code dir="ltr">Ctrl+V</code> ثم <code dir="ltr">Enter</code> (<code dir="ltr">chrome://extensions</code> أو <code dir="ltr">edge://extensions</code> أو <code dir="ltr">brave://extensions</code>). فعّل <strong>وضع المطوّر</strong> (<span dir="ltr">Developer mode</span>).</li>
+  <li><strong>اسحب المجلد إلى الصفحة</strong>. اسحب مجلد <code dir="ltr">browser_extension</code> من مستكشف الملفات. إذا تعذّر السحب، اختر «تحميل إضافة غير مضغوطة» (<span dir="ltr">Load unpacked</span>) وحدّد المجلد.</li>
 </ol>
-
-<p>الخطوات نفسها متاحة داخل البرنامج من <strong>الإعدادات</strong> ثم <strong>النظام والمتصفح</strong>.</p>
 
 </div>
 
@@ -205,15 +203,13 @@ ReelFinch is a free, open-source Windows app for downloading videos, audio, play
   </tr>
 </table>
 
-The companion extension works in **Chrome**, **Edge**, and **Brave**. Pick MP4 or MP3, choose a quality and folder, and track active downloads straight from the toolbar popup.
+The companion extension works in **Chrome**, **Edge**, and **Brave**. Paste a video link from any tab, compare available qualities and estimated file sizes, pick a download folder, and track active downloads straight from the toolbar popup.
 
-Because it is not listed on the Chrome Web Store, install it in 3 steps:
+Because it is not listed on the Chrome Web Store, install it in 3 steps from **Settings > System & Browser**:
 
-1. Open your browser's extensions page (`chrome://extensions`, `edge://extensions`, or `brave://extensions`).
-2. Turn on **Developer mode**.
-3. Click **Load unpacked** and select the `browser_extension` folder inside your ReelFinch folder.
-
-You can also open the extensions page and copy the folder path from **Settings > System and Browser** inside the app.
+1. **Choose your browser**. ReelFinch copies the extensions address (`chrome://extensions`, `edge://extensions`, or `brave://extensions`) and selects the `browser_extension` folder in File Explorer.
+2. **Open the extensions page**. In the browser, press `Ctrl+L`, `Ctrl+V`, then `Enter`. Turn on **Developer mode**.
+3. **Drag the folder onto the page**. Drag `browser_extension` from File Explorer. If dragging is unavailable, choose **Load unpacked** and select the folder.
 
 ---
 
@@ -222,19 +218,19 @@ You can also open the extensions page and copy the folder path from **Settings >
 
 <br />
 
-| Package | Size | Best for | WebView2 |
-| --- | --- | --- | --- |
-| [**`ReelFinch_1.1.2_x64-setup.exe`**](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.2/ReelFinch_1.1.2_x64-setup.exe) | ~86 MB | Most Windows 10/11 users | Downloaded from Microsoft only if missing |
-| [**`ReelFinch_1.1.2_x64-portable.zip`**](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.2/ReelFinch_1.1.2_x64-portable.zip) | ~107 MB | USB drives and self-contained folders | Uses the system copy, prompts if missing |
-| [**`ReelFinch_1.1.2_x64-offline-setup.exe`**](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.2/ReelFinch_1.1.2_x64-offline-setup.exe) | ~370 MB | PCs without internet access | Bundled inside the installer |
-| [`SHA256SUMS.txt`](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.2/SHA256SUMS.txt) | 1 KB | Checksum verification | [View full v1.1.2 release](https://github.com/Ahmedrgp/ReelFinch/releases/tag/v1.1.2) |
+| Package | Best for | WebView2 |
+| --- | --- | --- |
+| [**`ReelFinch_1.1.3_x64-setup.exe`**](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.3/ReelFinch_1.1.3_x64-setup.exe) | Most Windows 10/11 users | Downloaded from Microsoft only if missing |
+| [**`ReelFinch_1.1.3_x64-portable.zip`**](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.3/ReelFinch_1.1.3_x64-portable.zip) | USB drives and self-contained folders | Uses the system copy, prompts if missing |
+| [**`ReelFinch_1.1.3_x64-offline-setup.exe`**](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.3/ReelFinch_1.1.3_x64-offline-setup.exe) | PCs without internet access | Bundled inside the installer |
+| [`SHA256SUMS.txt`](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.3/SHA256SUMS.txt) | Checksum verification | [View full v1.1.3 release](https://github.com/Ahmedrgp/ReelFinch/releases/tag/v1.1.3) |
 
 - **Portable mode:** keeps settings, queue, and logs inside `data\` next to the executable, saves downloads to `.\downloads`, and writes nothing to `AppData`.
 - **Signed updates:** in-app updates verify both the Minisign signature and SHA-256 hash before replacing any binary.
 - **Windows SmartScreen:** builds are not signed with an Authenticode publisher certificate yet, so Windows may show an unknown publisher prompt. Check your file hash against `SHA256SUMS.txt`:
 
 ```powershell
-Get-FileHash .\ReelFinch_1.1.2_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\ReelFinch_1.1.3_x64-setup.exe -Algorithm SHA256
 ```
 
 </details>

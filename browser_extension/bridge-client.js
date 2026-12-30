@@ -2,14 +2,111 @@
 
 export const NATIVE_HOST_NAME = "app.reelfinch.companion";
 const RECENT_DEDUP_WINDOW_MS = 5000;
+const MAX_URL_LEN = 4096;
+const MAX_SAFE_BYTES = 9007199254740991;
+
+const DIRECT_MEDIA_EXTS = [
+  ".mp4",
+  ".mkv",
+  ".webm",
+  ".mov",
+  ".m4a",
+  ".mp3",
+  ".ogg",
+  ".flac",
+  ".m3u8",
+  ".mpd",
+];
+
+const X_RESERVED_USERS = new Set([
+  "home",
+  "explore",
+  "search",
+  "settings",
+  "notifications",
+  "messages",
+  "compose",
+  "i",
+  "intent",
+  "login",
+  "signup",
+  "tos",
+  "privacy",
+]);
+
+const TWITCH_RESERVED_PATHS = new Set([
+  "directory",
+  "downloads",
+  "jobs",
+  "p",
+  "products",
+  "search",
+  "settings",
+  "subscriptions",
+  "inventory",
+  "wallet",
+  "drops",
+  "turbo",
+  "videos",
+  "following",
+  "friends",
+  "messages",
+  "login",
+  "signup",
+  "clips",
+  "embed",
+]);
+
+const SOUNDCLOUD_RESERVED_FIRST = new Set([
+  "discover",
+  "stream",
+  "you",
+  "upload",
+  "search",
+  "charts",
+  "pages",
+  "terms-of-use",
+  "people",
+  "popular",
+  "stations",
+  "messages",
+  "settings",
+  "notifications",
+  "pro",
+  "go",
+  "mobile",
+  "imprint",
+  "jobs",
+  "signin",
+  "signup",
+  "logout",
+  "creators",
+  "artists",
+]);
+
+const SOUNDCLOUD_RESERVED_SECOND = new Set([
+  "likes",
+  "reposts",
+  "following",
+  "followers",
+  "tracks",
+  "albums",
+  "sets",
+  "popular-tracks",
+  "comments",
+  "recommended",
+]);
 
 export function validateTargetUrl(rawUrl) {
   if (typeof rawUrl !== "string") {
     return { ok: false, error: "URL is required." };
   }
   const trimmed = rawUrl.trim();
-  if (!trimmed) {
+  if (!trimmed || trimmed.length > MAX_URL_LEN) {
     return { ok: false, error: "URL is required." };
+  }
+  if (/[\r\n\u0000-\u001f\u007f]/.test(trimmed)) {
+    return { ok: false, error: "Enter one valid link." };
   }
   let parsed;
   try {
@@ -20,10 +117,67 @@ export function validateTargetUrl(rawUrl) {
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     return { ok: false, error: `Unsupported URL scheme '${parsed.protocol}'.` };
   }
+  if (parsed.username || parsed.password) {
+    return { ok: false, error: "Links with embedded credentials are not supported." };
+  }
   if (!parsed.hostname) {
     return { ok: false, error: "URL must include a valid host." };
   }
   return { ok: true, url: parsed.toString() };
+}
+
+function isNonPublicHost(host) {
+  const clean = String(host || "").toLowerCase().replace(/\.$/, "");
+  if (!clean) return true;
+  if (
+    clean === "localhost" ||
+    clean.endsWith(".localhost") ||
+    clean.endsWith(".local") ||
+    clean.endsWith(".internal") ||
+    clean.endsWith(".lan") ||
+    clean.endsWith(".home") ||
+    clean.endsWith(".arpa")
+  ) {
+    return true;
+  }
+  const bare = clean.startsWith("[") && clean.endsWith("]") ? clean.slice(1, -1) : clean;
+  if (bare === "::1" || bare === "::" || bare.includes(":")) {
+    return true;
+  }
+  const ipv4 = bare.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4) {
+    const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+    if (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      a >= 224
+    ) {
+      return true;
+    }
+  }
+  return !clean.includes(".");
+}
+
+export function isPlausibleManualMediaUrl(rawUrl) {
+  const checked = validateTargetUrl(rawUrl);
+  if (!checked.ok) return { ok: false, isDirectMedia: false, url: "" };
+  let parsed;
+  try {
+    parsed = new URL(checked.url);
+  } catch {
+    return { ok: false, isDirectMedia: false, url: "" };
+  }
+  if (isNonPublicHost(parsed.hostname)) {
+    return { ok: false, isDirectMedia: false, url: "" };
+  }
+  const pathLow = parsed.pathname.toLowerCase();
+  const isDirectMedia = DIRECT_MEDIA_EXTS.some((ext) => pathLow.endsWith(ext));
+  return { ok: true, isDirectMedia, url: parsed.toString() };
 }
 
 export function isAllowedYouTubeOrigin(rawUrl) {
@@ -39,37 +193,392 @@ export function isAllowedYouTubeOrigin(rawUrl) {
 }
 
 export function isAllowedYouTubeVideoUrl(rawUrl) {
+  const info = parseYouTubeTabInfo(rawUrl);
+  if (!info) return false;
   try {
     const parsed = new URL(String(rawUrl || ""));
-    if (parsed.protocol !== "https:") return false;
-    const host = parsed.hostname.toLowerCase();
-    if (host === "youtu.be") {
-      return /^\/[A-Za-z0-9_-]{6,20}\/?$/.test(parsed.pathname);
-    }
-    if (host !== "www.youtube.com" && host !== "m.youtube.com") {
-      return false;
-    }
-    if (parsed.pathname === "/watch") {
-      const v = parsed.searchParams.get("v") || "";
-      return /^[A-Za-z0-9_-]{6,20}$/.test(v);
-    }
-    if (/^\/shorts\/[A-Za-z0-9_-]{6,20}\/?$/.test(parsed.pathname)) {
-      return true;
-    }
-    return false;
+    return parsed.protocol === "https:";
   } catch {
     return false;
   }
 }
 
-export function isAllowedMessageSender(sender, expectedExtId, { requireYouTubePage = false } = {}) {
+export function isAllowedMessageSender(
+  sender,
+  expectedExtId,
+  { requireYouTubePage = false, requireTopFrame = false, requirePopup = false, popupUrlPrefix = "" } = {}
+) {
   if (!sender || typeof sender !== "object") return false;
   if (!expectedExtId || sender.id !== expectedExtId) return false;
+  if (requirePopup) {
+    if (sender.tab) return false;
+    const sUrl = String(sender.url || "");
+    if (!popupUrlPrefix || !sUrl.startsWith(popupUrlPrefix)) return false;
+    return true;
+  }
   if (requireYouTubePage) {
+    if (requireTopFrame && sender.frameId !== undefined && sender.frameId !== 0) {
+      return false;
+    }
     const origin = sender.tab?.url || sender.url || "";
     return isAllowedYouTubeOrigin(origin);
   }
   return true;
+}
+
+export function parseYouTubeTabInfo(rawUrl) {
+  try {
+    if (typeof rawUrl !== "string") return null;
+    const trimmed = rawUrl.trim();
+    if (!trimmed || /[\r\n]/.test(trimmed)) return null;
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+    if (parsed.username || parsed.password) return null;
+    const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
+    const segs = parsed.pathname.split("/").filter(Boolean);
+
+    if (host === "youtu.be") {
+      if (segs.length !== 1 || !/^[A-Za-z0-9_-]{6,20}$/.test(segs[0])) return null;
+      const vid = segs[0];
+      const listRaw = parsed.searchParams.get("list") || "";
+      const listId = /^[A-Za-z0-9_-]{6,80}$/.test(listRaw) ? listRaw : "";
+      return {
+        kind: "watch",
+        id: vid,
+        listId,
+        videoUrl: `https://www.youtube.com/watch?v=${vid}`,
+        playlistUrl: listId ? `https://www.youtube.com/watch?v=${vid}&list=${listId}` : "",
+        thumbUrl: `https://i.ytimg.com/vi/${vid}/mqdefault.jpg`,
+      };
+    }
+
+    if (
+      host !== "youtube.com" &&
+      host !== "www.youtube.com" &&
+      host !== "m.youtube.com" &&
+      host !== "music.youtube.com"
+    ) {
+      return null;
+    }
+
+    if (parsed.pathname === "/watch") {
+      const v = parsed.searchParams.get("v") || "";
+      if (!/^[A-Za-z0-9_-]{6,20}$/.test(v)) return null;
+      const listRaw = parsed.searchParams.get("list") || "";
+      const listId = /^[A-Za-z0-9_-]{6,80}$/.test(listRaw) ? listRaw : "";
+      return {
+        kind: "watch",
+        id: v,
+        listId,
+        videoUrl: `https://www.youtube.com/watch?v=${v}`,
+        playlistUrl: listId ? `https://www.youtube.com/watch?v=${v}&list=${listId}` : "",
+        thumbUrl: `https://i.ytimg.com/vi/${v}/mqdefault.jpg`,
+      };
+    }
+
+    if (segs.length === 2 && (segs[0] === "shorts" || segs[0] === "live")) {
+      const vid = segs[1];
+      if (!/^[A-Za-z0-9_-]{6,20}$/.test(vid)) return null;
+      return {
+        kind: segs[0],
+        id: vid,
+        listId: "",
+        videoUrl:
+          segs[0] === "shorts"
+            ? `https://www.youtube.com/shorts/${vid}`
+            : `https://www.youtube.com/live/${vid}`,
+        playlistUrl: "",
+        thumbUrl: `https://i.ytimg.com/vi/${vid}/mqdefault.jpg`,
+      };
+    }
+
+    if (parsed.pathname === "/playlist") {
+      const listRaw = parsed.searchParams.get("list") || "";
+      if (!/^[A-Za-z0-9_-]{6,80}$/.test(listRaw)) return null;
+      return {
+        kind: "playlist",
+        id: "",
+        listId: listRaw,
+        videoUrl: `https://www.youtube.com/playlist?list=${listRaw}`,
+        playlistUrl: `https://www.youtube.com/playlist?list=${listRaw}`,
+        thumbUrl: "",
+      };
+    }
+
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function classifyMediaUrl(rawUrl) {
+  const empty = {
+    kind: "none",
+    provider: null,
+    canonicalUrl: "",
+    playlistUrl: "",
+    hasPlaylist: false,
+    isPlaylistOnly: false,
+    ytInfo: null,
+    directMedia: false,
+  };
+  const checked = validateTargetUrl(rawUrl);
+  if (!checked.ok) return empty;
+
+  let parsed;
+  try {
+    parsed = new URL(checked.url);
+  } catch {
+    return empty;
+  }
+  const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
+  if (isNonPublicHost(host)) return empty;
+
+  const segs = parsed.pathname.split("/").filter(Boolean);
+  const cleanUrl = () => {
+    const copy = new URL(parsed.toString());
+    copy.hash = "";
+    return copy.toString();
+  };
+
+  // 1. YouTube (youtube.com, www, m, music, youtu.be)
+  if (
+    host === "youtube.com" ||
+    host === "www.youtube.com" ||
+    host === "m.youtube.com" ||
+    host === "music.youtube.com" ||
+    host === "youtu.be"
+  ) {
+    const yt = parseYouTubeTabInfo(checked.url);
+    if (!yt) return empty;
+    return {
+      kind: "clear",
+      provider: "youtube",
+      canonicalUrl: yt.videoUrl,
+      playlistUrl: yt.playlistUrl,
+      hasPlaylist: Boolean(yt.listId),
+      isPlaylistOnly: yt.kind === "playlist",
+      ytInfo: yt,
+      directMedia: false,
+    };
+  }
+
+  // 2. Vimeo & player.vimeo.com
+  if (host === "vimeo.com" || host === "www.vimeo.com" || host === "player.vimeo.com") {
+    const isNum = (s) => /^\d{5,15}$/.test(s);
+    const isHash = (s) => /^[A-Za-z0-9]{6,32}$/.test(s);
+    if (host === "player.vimeo.com") {
+      if (segs[0] === "video" && isNum(segs[1] || "") && (segs.length === 2 || (segs.length === 3 && isHash(segs[2])))) {
+        return { ...empty, kind: "clear", provider: "vimeo", canonicalUrl: cleanUrl() };
+      }
+      return empty;
+    }
+    if (segs.length === 1 && isNum(segs[0])) {
+      return { ...empty, kind: "clear", provider: "vimeo", canonicalUrl: cleanUrl() };
+    }
+    if (segs.length === 2 && isNum(segs[0]) && isHash(segs[1])) {
+      return { ...empty, kind: "clear", provider: "vimeo", canonicalUrl: cleanUrl() };
+    }
+    if (segs[0] === "video" && isNum(segs[1] || "") && (segs.length === 2 || (segs.length === 3 && isHash(segs[2])))) {
+      return { ...empty, kind: "clear", provider: "vimeo", canonicalUrl: cleanUrl() };
+    }
+    if (segs[0] === "channels" && segs.length === 3 && segs[1].length > 0 && isNum(segs[2])) {
+      return { ...empty, kind: "clear", provider: "vimeo", canonicalUrl: cleanUrl() };
+    }
+    if (segs[0] === "groups" && segs[2] === "videos" && segs.length === 4 && isNum(segs[3])) {
+      return { ...empty, kind: "clear", provider: "vimeo", canonicalUrl: cleanUrl() };
+    }
+    if (segs[0] === "ondemand" && segs.length === 3 && segs[1].length > 0 && isNum(segs[2])) {
+      return { ...empty, kind: "clear", provider: "vimeo", canonicalUrl: cleanUrl() };
+    }
+    return empty;
+  }
+
+  // 3. TikTok
+  if (host === "tiktok.com" || host === "www.tiktok.com") {
+    if (
+      segs.length >= 3 &&
+      /^@[A-Za-z0-9_.-]{1,64}$/.test(segs[0]) &&
+      segs[1] === "video" &&
+      /^\d{6,30}$/.test(segs[2])
+    ) {
+      return { ...empty, kind: "clear", provider: "tiktok", canonicalUrl: cleanUrl() };
+    }
+    return empty;
+  }
+  if (host === "vm.tiktok.com" || host === "vt.tiktok.com") {
+    if (segs.length === 1 && /^[A-Za-z0-9_-]{5,32}$/.test(segs[0])) {
+      return { ...empty, kind: "ambiguous", provider: "tiktok", canonicalUrl: cleanUrl() };
+    }
+    return empty;
+  }
+
+  // 4. X & Twitter (ambiguous status posts require confirmed playable media)
+  if (
+    host === "x.com" ||
+    host === "www.x.com" ||
+    host === "mobile.x.com" ||
+    host === "twitter.com" ||
+    host === "www.twitter.com" ||
+    host === "mobile.twitter.com"
+  ) {
+    if (segs.length >= 4 && segs[0] === "i" && segs[1] === "web" && segs[2] === "status" && /^\d{5,30}$/.test(segs[3])) {
+      return { ...empty, kind: "ambiguous", provider: "x", canonicalUrl: cleanUrl() };
+    }
+    if (
+      segs.length >= 3 &&
+      !X_RESERVED_USERS.has(segs[0].toLowerCase()) &&
+      /^[A-Za-z0-9_]{1,32}$/.test(segs[0]) &&
+      segs[1] === "status" &&
+      /^\d{5,30}$/.test(segs[2])
+    ) {
+      if (segs.length === 3 || (segs.length === 5 && segs[3] === "video" && /^\d+$/.test(segs[4]))) {
+        return { ...empty, kind: "ambiguous", provider: "x", canonicalUrl: cleanUrl() };
+      }
+    }
+    return empty;
+  }
+
+  // 5. Instagram
+  if (host === "instagram.com" || host === "www.instagram.com") {
+    if (segs.length >= 2 && (segs[0] === "reel" || segs[0] === "reels" || segs[0] === "tv") && /^[A-Za-z0-9_-]{5,40}$/.test(segs[1])) {
+      return { ...empty, kind: "clear", provider: "instagram", canonicalUrl: cleanUrl() };
+    }
+    if (segs.length >= 2 && segs[0] === "p" && /^[A-Za-z0-9_-]{5,40}$/.test(segs[1])) {
+      return { ...empty, kind: "ambiguous", provider: "instagram", canonicalUrl: cleanUrl() };
+    }
+    return empty;
+  }
+
+  // 6. Facebook & fb.watch
+  if (host === "facebook.com" || host === "www.facebook.com" || host === "m.facebook.com") {
+    if (parsed.pathname === "/watch" || parsed.pathname === "/watch/") {
+      const v = parsed.searchParams.get("v") || "";
+      if (/^\d{5,30}$/.test(v)) {
+        return { ...empty, kind: "clear", provider: "facebook", canonicalUrl: cleanUrl() };
+      }
+      return empty;
+    }
+    if (segs.length >= 2 && segs[0] === "reel" && /^[A-Za-z0-9_-]{5,30}$/.test(segs[1])) {
+      return { ...empty, kind: "clear", provider: "facebook", canonicalUrl: cleanUrl() };
+    }
+    const vidIdx = segs.indexOf("videos");
+    if (vidIdx >= 0 && segs.length > vidIdx + 1) {
+      const tail = segs[segs.length - 1];
+      if (/^\d{5,30}$/.test(tail)) {
+        return { ...empty, kind: "clear", provider: "facebook", canonicalUrl: cleanUrl() };
+      }
+    }
+    return empty;
+  }
+  if (host === "fb.watch") {
+    if (segs.length === 1 && /^[A-Za-z0-9_-]{5,40}$/.test(segs[0])) {
+      return { ...empty, kind: "ambiguous", provider: "facebook", canonicalUrl: cleanUrl() };
+    }
+    return empty;
+  }
+
+  // 7. Twitch & clips.twitch.tv
+  if (host === "clips.twitch.tv") {
+    if (segs.length === 1 && /^[A-Za-z0-9_-]{6,100}$/.test(segs[0]) && !TWITCH_RESERVED_PATHS.has(segs[0].toLowerCase())) {
+      return { ...empty, kind: "clear", provider: "twitch", canonicalUrl: cleanUrl() };
+    }
+    return empty;
+  }
+  if (host === "twitch.tv" || host === "www.twitch.tv" || host === "m.twitch.tv") {
+    if (segs.length === 2 && segs[0] === "videos" && /^\d{5,20}$/.test(segs[1])) {
+      return { ...empty, kind: "clear", provider: "twitch", canonicalUrl: cleanUrl() };
+    }
+    if (
+      segs.length === 3 &&
+      /^[A-Za-z0-9_]{2,32}$/.test(segs[0]) &&
+      !TWITCH_RESERVED_PATHS.has(segs[0].toLowerCase()) &&
+      segs[1] === "clip" &&
+      /^[A-Za-z0-9_-]{6,100}$/.test(segs[2])
+    ) {
+      return { ...empty, kind: "clear", provider: "twitch", canonicalUrl: cleanUrl() };
+    }
+    if (
+      segs.length === 1 &&
+      /^[A-Za-z0-9_]{2,32}$/.test(segs[0]) &&
+      !TWITCH_RESERVED_PATHS.has(segs[0].toLowerCase())
+    ) {
+      return { ...empty, kind: "ambiguous", provider: "twitch", canonicalUrl: cleanUrl() };
+    }
+    return empty;
+  }
+
+  // 8. Reddit & v.redd.it
+  if (host === "v.redd.it") {
+    if (segs.length === 1 && /^[A-Za-z0-9_-]{5,32}$/.test(segs[0])) {
+      return { ...empty, kind: "clear", provider: "reddit", canonicalUrl: cleanUrl() };
+    }
+    return empty;
+  }
+  if (host === "reddit.com" || host === "www.reddit.com" || host === "old.reddit.com") {
+    if (
+      segs.length >= 4 &&
+      segs[0] === "r" &&
+      /^[A-Za-z0-9_]{2,40}$/.test(segs[1]) &&
+      segs[2] === "comments" &&
+      /^[A-Za-z0-9]{4,16}$/.test(segs[3])
+    ) {
+      return { ...empty, kind: "ambiguous", provider: "reddit", canonicalUrl: cleanUrl() };
+    }
+    if (segs.length >= 2 && segs[0] === "comments" && /^[A-Za-z0-9]{4,16}$/.test(segs[1])) {
+      return { ...empty, kind: "ambiguous", provider: "reddit", canonicalUrl: cleanUrl() };
+    }
+    return empty;
+  }
+
+  // 9. Dailymotion & dai.ly
+  if (host === "dailymotion.com" || host === "www.dailymotion.com") {
+    if (segs.length === 2 && segs[0] === "video" && /^[A-Za-z0-9_-]{4,32}$/.test(segs[1])) {
+      return { ...empty, kind: "clear", provider: "dailymotion", canonicalUrl: cleanUrl() };
+    }
+    if (segs.length === 3 && segs[0] === "embed" && segs[1] === "video" && /^[A-Za-z0-9_-]{4,32}$/.test(segs[2])) {
+      return { ...empty, kind: "clear", provider: "dailymotion", canonicalUrl: cleanUrl() };
+    }
+    return empty;
+  }
+  if (host === "dai.ly") {
+    if (segs.length === 1 && /^[A-Za-z0-9_-]{4,32}$/.test(segs[0])) {
+      return { ...empty, kind: "clear", provider: "dailymotion", canonicalUrl: cleanUrl() };
+    }
+    return empty;
+  }
+
+  // 10. SoundCloud
+  if (host === "soundcloud.com" || host === "www.soundcloud.com" || host === "m.soundcloud.com") {
+    if (segs.length === 2) {
+      const a = segs[0].toLowerCase();
+      const b = segs[1].toLowerCase();
+      if (!SOUNDCLOUD_RESERVED_FIRST.has(a) && !SOUNDCLOUD_RESERVED_SECOND.has(b) && /^[A-Za-z0-9_-]{1,80}$/.test(segs[0]) && /^[A-Za-z0-9_.-]{1,120}$/.test(segs[1])) {
+        return { ...empty, kind: "ambiguous", provider: "soundcloud", canonicalUrl: cleanUrl() };
+      }
+    }
+    if (segs.length === 3 && segs[1].toLowerCase() === "sets") {
+      const a = segs[0].toLowerCase();
+      if (!SOUNDCLOUD_RESERVED_FIRST.has(a) && /^[A-Za-z0-9_-]{1,80}$/.test(segs[0]) && /^[A-Za-z0-9_.-]{1,120}$/.test(segs[2])) {
+        return { ...empty, kind: "ambiguous", provider: "soundcloud", canonicalUrl: cleanUrl(), hasPlaylist: true, isPlaylistOnly: true };
+      }
+    }
+    return empty;
+  }
+
+  // Direct media links (for explicit manual paste beyond provider table)
+  const pathLow = parsed.pathname.toLowerCase();
+  if (DIRECT_MEDIA_EXTS.some((ext) => pathLow.endsWith(ext))) {
+    return {
+      ...empty,
+      kind: "ambiguous",
+      provider: "direct",
+      canonicalUrl: cleanUrl(),
+      directMedia: true,
+    };
+  }
+
+  return empty;
 }
 
 export function compareSemver(a, b) {
@@ -126,7 +635,7 @@ export function classifyNativeError(err, lang = "en") {
   }
   return {
     code: "native_error",
-    detail: raw || (ar ? "تعذر الاتصال ببرنامج ReelFinch." : "Could not connect to ReelFinch."),
+    detail: raw || (ar ? "افتح ReelFinch لربط الإضافة." : "Open ReelFinch to connect the extension."),
   };
 }
 
@@ -142,8 +651,8 @@ export function sanitizePublicFolders(rawList) {
     .filter((item) => item.folder_id.length > 0 && item.label.length > 0);
 }
 
-export function makeDedupFingerprint({ url, mode = "video", quality = "1080", folderId = "" }) {
-  return `${String(url).trim()}|${String(mode).trim().toLowerCase()}|${String(quality).trim().toLowerCase()}|${String(folderId).trim()}`;
+export function makeDedupFingerprint({ url, scope = "single", mode = "video", quality = "1080", folderId = "" }) {
+  return `${String(url).trim()}|${String(scope || "single").trim().toLowerCase()}|${String(mode).trim().toLowerCase()}|${String(quality).trim().toLowerCase()}|${String(folderId).trim()}`;
 }
 
 export function sanitizePublicActiveTasks(rawList) {
@@ -169,64 +678,209 @@ export function sanitizePublicActiveTasks(rawList) {
 
 export function normalizeQualityChoice(raw) {
   const low = String(raw || "").trim().toLowerCase().replace(/p$/, "");
-  if (low === "best" || low === "1080" || low === "720" || low === "480") {
-    return low;
+  if (low === "best") return "best";
+  if (/^\d{3,4}$/.test(low)) {
+    const h = Number.parseInt(low, 10);
+    if (h >= 144 && h <= 8640) {
+      return String(h);
+    }
   }
-  if (low === "2160" || low === "1440" || low === "4k") return "best";
-  if (low === "360" || low === "240") return "480";
   return null;
 }
 
-export function parseYouTubeTabInfo(rawUrl) {
+export function formatCompactBytes(bytes) {
+  if (bytes === null || bytes === undefined) return "";
+  const n = Number(bytes);
+  if (!Number.isFinite(n) || n <= 0) return "";
+  if (n >= 1024 * 1024 * 1024) {
+    return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  }
+  if (n >= 1024 * 1024) {
+    const mb = n / (1024 * 1024);
+    return `${mb >= 100 ? mb.toFixed(0) : mb.toFixed(1)} MB`;
+  }
+  return `${Math.max(1, Math.round(n / 1024))} KB`;
+}
+
+export function sanitizeProbeResponse(res) {
+  if (!res || typeof res !== "object") {
+    return { ok: false, requestId: "", errorCode: "probe_unavailable", appRunning: false };
+  }
+  const requestId = typeof res.request_id === "string" ? res.request_id.slice(0, 64) : "";
+  if (res.ok !== true) {
+    const allowedErrs = new Set([
+      "invalid_url",
+      "extension_disabled",
+      "no_media",
+      "probe_busy",
+      "probe_timeout",
+      "cancelled",
+      "probe_unavailable",
+      "policy_blocked",
+      "host_missing",
+    ]);
+    const rawErr = typeof res.error === "string" ? res.error : "probe_unavailable";
+    return {
+      ok: false,
+      requestId,
+      errorCode: allowedErrs.has(rawErr) ? rawErr : "probe_unavailable",
+      appRunning: res.app_running !== false,
+    };
+  }
+  const isLive = Boolean(res.is_live);
+  const isPlaylist = Boolean(res.is_playlist);
+  const isAudioOnly = Boolean(res.is_audio_only);
+  const rawList = Array.isArray(res.available_qualities) ? res.available_qualities : [];
+  const seenHeights = new Set();
+  const videos = [];
+  let mp3 = null;
+
+  for (const item of rawList) {
+    if (!item || typeof item !== "object" || typeof item.id !== "string") continue;
+    const rawSize = item.filesize_approx;
+    const size =
+      !isLive &&
+      !isPlaylist &&
+      typeof rawSize === "number" &&
+      Number.isInteger(rawSize) &&
+      rawSize > 0 &&
+      rawSize <= MAX_SAFE_BYTES
+        ? rawSize
+        : null;
+
+    if (item.id === "mp3" && (item.height === null || item.height === undefined)) {
+      if (!mp3) {
+        mp3 = { id: "mp3", height: null, filesize_approx: size };
+      }
+      continue;
+    }
+    const h = item.height;
+    if (
+      typeof h === "number" &&
+      Number.isInteger(h) &&
+      h >= 144 &&
+      h <= 8640 &&
+      item.id === String(h) &&
+      !seenHeights.has(h)
+    ) {
+      seenHeights.add(h);
+      videos.push({ id: String(h), height: h, filesize_approx: size });
+    }
+  }
+
+  videos.sort((a, b) => b.height - a.height);
+  const trimmedVideos = videos.slice(0, 64);
+  const availableQualities = isAudioOnly ? [] : [...trimmedVideos];
+  if (mp3) availableQualities.push(mp3);
+
+  const hasVideo = trimmedVideos.length > 0 && !isAudioOnly;
+  const hasAudio = isAudioOnly && Boolean(mp3);
+  if (!hasVideo && !hasAudio && !isPlaylist) {
+    return { ok: false, requestId, errorCode: "no_media", appRunning: true };
+  }
+
+  return {
+    ok: true,
+    requestId,
+    isLive,
+    isPlaylist,
+    isAudioOnly: isAudioOnly && !hasVideo,
+    availableQualities,
+  };
+}
+
+export function pickQualityChoice(videoQualities, preferredId) {
+  if (!Array.isArray(videoQualities) || videoQualities.length === 0) {
+    return normalizeQualityChoice(preferredId) || "1080";
+  }
+  if (preferredId === "best") return "best";
+  const prefNorm = normalizeQualityChoice(preferredId);
+  if (prefNorm && prefNorm !== "best" && videoQualities.some((q) => q.id === prefNorm)) {
+    return prefNorm;
+  }
+  const targetH = Number.parseInt(prefNorm || "1080", 10);
+  const sorted = [...videoQualities].sort((a, b) => b.height - a.height);
+  if (Number.isFinite(targetH)) {
+    const atOrBelow = sorted.find((q) => q.height <= targetH);
+    if (atOrBelow) return atOrBelow.id;
+  }
+  return sorted[0].id;
+}
+
+export function partitionQualityChips(videoQualities, selectedId) {
+  if (!Array.isArray(videoQualities) || videoQualities.length === 0) {
+    return { primary: [], overflow: [] };
+  }
+  const commonOrder = [1080, 720, 480];
+  const byHeight = new Map(videoQualities.map((q) => [q.height, q]));
+  const ordered = [];
+  const used = new Set();
+
+  for (const h of commonOrder) {
+    const hit = byHeight.get(h);
+    if (hit && !used.has(hit.id)) {
+      ordered.push(hit);
+      used.add(hit.id);
+    }
+  }
+  const restDesc = videoQualities
+    .filter((q) => !used.has(q.id))
+    .sort((a, b) => b.height - a.height);
+  const all = [...ordered, ...restDesc];
+
+  if (all.length <= 4) {
+    return { primary: all, overflow: [] };
+  }
+
+  let primary = all.slice(0, 3);
+  const selItem = all.find((q) => q.id === selectedId);
+  if (selItem && !primary.some((q) => q.id === selItem.id)) {
+    primary.push(selItem);
+  } else if (all[3]) {
+    primary.push(all[3]);
+  }
+  const primarySet = new Set(primary.map((q) => q.id));
+  const overflow = videoQualities
+    .filter((q) => !primarySet.has(q.id))
+    .sort((a, b) => b.height - a.height);
+  return { primary, overflow };
+}
+
+export async function probeMediaViaNative({
+  sendNative,
+  url,
+  scope = "single",
+  requestId = "",
+  browser = "",
+  lang = "en",
+}) {
+  const checked = validateTargetUrl(url);
+  if (!checked.ok) {
+    return { ok: false, requestId, errorCode: "invalid_url", appRunning: true };
+  }
+  const cleanScope = scope === "playlist" ? "playlist" : "single";
+  const reqId = requestId || `p_${Date.now()}_${Math.random().toString(16).slice(2, 8)}`;
   try {
-    const parsed = new URL(String(rawUrl || ""));
-    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
-    const host = parsed.hostname.toLowerCase();
-    if (host !== "www.youtube.com" && host !== "m.youtube.com" && host !== "youtu.be") {
-      return null;
-    }
-    if (host === "youtu.be") {
-      const m = parsed.pathname.match(/^\/([A-Za-z0-9_-]{6,20})\/?$/);
-      if (!m) return null;
-      const listRaw = parsed.searchParams.get("list") || "";
-      const listId = /^[A-Za-z0-9_-]{6,80}$/.test(listRaw) ? listRaw : "";
-      return {
-        kind: "watch",
-        id: m[1],
-        listId,
-        videoUrl: `https://www.youtube.com/watch?v=${m[1]}`,
-        playlistUrl: listId ? `https://www.youtube.com/watch?v=${m[1]}&list=${listId}` : "",
-        thumbUrl: `https://i.ytimg.com/vi/${m[1]}/mqdefault.jpg`,
-      };
-    }
-    if (parsed.pathname === "/watch") {
-      const v = parsed.searchParams.get("v") || "";
-      if (!/^[A-Za-z0-9_-]{6,20}$/.test(v)) return null;
-      const listRaw = parsed.searchParams.get("list") || "";
-      const listId = /^[A-Za-z0-9_-]{6,80}$/.test(listRaw) ? listRaw : "";
-      return {
-        kind: "watch",
-        id: v,
-        listId,
-        videoUrl: `https://www.youtube.com/watch?v=${v}`,
-        playlistUrl: listId ? `https://www.youtube.com/watch?v=${v}&list=${listId}` : "",
-        thumbUrl: `https://i.ytimg.com/vi/${v}/mqdefault.jpg`,
-      };
-    }
-    const shortsMatch = parsed.pathname.match(/^\/shorts\/([A-Za-z0-9_-]{6,20})\/?$/);
-    if (shortsMatch) {
-      return {
-        kind: "shorts",
-        id: shortsMatch[1],
-        listId: "",
-        videoUrl: `https://www.youtube.com/shorts/${shortsMatch[1]}`,
-        playlistUrl: "",
-        thumbUrl: `https://i.ytimg.com/vi/${shortsMatch[1]}/mqdefault.jpg`,
-      };
-    }
-    return null;
-  } catch {
-    return null;
+    const res = await sendNative({
+      action: "probe",
+      request_id: reqId,
+      url: checked.url,
+      scope: cleanScope,
+      browser: browser || undefined,
+      lang,
+    });
+    return sanitizeProbeResponse({ ...res, request_id: res?.request_id || reqId });
+  } catch (err) {
+    const classified = classifyNativeError(err, lang);
+    return {
+      ok: false,
+      requestId: reqId,
+      errorCode:
+        classified.code === "policy_blocked" || classified.code === "host_missing"
+          ? classified.code
+          : "probe_unavailable",
+      appRunning: false,
+    };
   }
 }
 
@@ -421,7 +1075,7 @@ export async function enqueueViaNative({
   quality = "1080",
   title = "",
   folderId = "",
-  scope = "",
+  scope = "single",
   requestId = "",
   openPreviewOnly = false,
   browser = "",
@@ -438,7 +1092,17 @@ export async function enqueueViaNative({
     };
   }
 
-  const fingerprint = makeDedupFingerprint({ url: checked.url, mode, quality, folderId });
+  const normMode = String(mode).trim().toLowerCase();
+  const normScope = scope === "playlist" ? "playlist" : "single";
+  const normQuality = normMode === "audio" ? "mp3" : normalizeQualityChoice(quality) || "1080";
+
+  const fingerprint = makeDedupFingerprint({
+    url: checked.url,
+    scope: normScope,
+    mode: normMode,
+    quality: normQuality,
+    folderId,
+  });
   if (recentMap && typeof recentMap === "object") {
     const prevTs = recentMap[fingerprint];
     if (typeof prevTs === "number" && nowMs - prevTs < RECENT_DEDUP_WINDOW_MS) {
@@ -457,11 +1121,11 @@ export async function enqueueViaNative({
     body = await sendNative({
       action: "enqueue",
       url: checked.url,
-      mode: String(mode).trim().toLowerCase(),
-      quality: String(quality).trim().toLowerCase(),
+      mode: normMode,
+      quality: normQuality,
       title: title ? String(title).trim() : undefined,
       folder_id: folderId ? String(folderId).trim() : undefined,
-      scope: scope ? String(scope).trim().toLowerCase() : undefined,
+      scope: normScope,
       request_id: reqId,
       open_preview_only: Boolean(openPreviewOnly),
       browser: browser || undefined,
@@ -500,10 +1164,11 @@ export async function enqueueViaNative({
     };
   }
 
+  const errCode = body?.error || "enqueue_failed";
   return {
-    outcome: body?.error || "native_error",
+    outcome: errCode,
     confirmed: false,
-    errorCode: body?.error || "native_error",
+    errorCode: errCode,
     detail: body?.message || (lang === "ar" ? "تعذر تسليم الرابط إلى ReelFinch." : "Could not deliver link to ReelFinch."),
   };
 }

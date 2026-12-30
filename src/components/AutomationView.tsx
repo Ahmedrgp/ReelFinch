@@ -12,7 +12,7 @@ import {
   IconRefresh,
   IconTrash,
 } from "./Icons";
-import { FinchIdle } from "./Illustrations";
+import { FinchChannelsEmpty, FinchSchedulesEmpty } from "./Illustrations";
 import { isRtl, type LocaleStrings } from "../i18n";
 import type {
   ChannelCheckResult,
@@ -459,7 +459,7 @@ export function AutomationView({
 
           {subscriptions.length === 0 ? (
             <div className="card empty-state" id="channels-empty">
-              <FinchIdle size={140} />
+              <FinchChannelsEmpty size={140} />
               <h3>{s.channelEmptyTitle}</h3>
               <p>{s.channelEmptyBody}</p>
             </div>
@@ -658,7 +658,7 @@ export function AutomationView({
 
           {schedules.length === 0 ? (
             <div className="card empty-state" id="schedules-empty">
-              <FinchIdle size={140} />
+              <FinchSchedulesEmpty size={140} />
               <h3>{s.scheduleEmptyTitle}</h3>
               <p>{s.scheduleEmptyBody}</p>
             </div>

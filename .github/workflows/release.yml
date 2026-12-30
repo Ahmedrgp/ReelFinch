@@ -233,6 +233,8 @@ jobs:
           node --test browser_extension/bridge-client.test.mjs
           cargo test --manifest-path src-tauri/Cargo.toml
           cargo check --manifest-path src-tauri/Cargo.toml --features dev-tools --bins
+          cargo build --release --locked --manifest-path src-tauri/Cargo.toml --bin reelfinch --bin rf_updater --bin rf_native_host
+          cargo test --release --locked --manifest-path src-tauri/Cargo.toml --test rf29_pe
 
       - name: Package and sign Windows x64 release
         shell: pwsh

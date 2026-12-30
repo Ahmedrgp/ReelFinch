@@ -1,7 +1,8 @@
 use crate::error::AppError;
 use crate::models::{Language, TaskRecord, TaskStatus};
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use tauri::image::Image;
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager};
 
@@ -9,6 +10,81 @@ const TRAY_ICON_16: &[u8] = include_bytes!("../icons/tray-16.png");
 const TRAY_ICON_24: &[u8] = include_bytes!("../icons/tray-24.png");
 const TRAY_ICON_32: &[u8] = include_bytes!("../icons/tray-32.png");
 const TRAY_ICON_48: &[u8] = include_bytes!("../icons/tray-48.png");
+
+pub const MAIN_TRAY_ID: &str = "main-tray";
+pub const TRAY_POPOVER_LABEL: &str = "tray-popover";
+pub const TRAY_POPOVER_WIDTH_DIP: f64 = 344.0;
+pub const TRAY_POPOVER_GAP_DIP: f64 = 8.0;
+pub const TRAY_POPOVER_DEFAULT_HEIGHT_DIP: f64 = 456.0;
+
+pub const MENU_SHOW: &str = "tray_show";
+pub const MENU_PAUSE_RESUME: &str = "tray_pause_resume";
+pub const MENU_OPEN_DOWNLOADS: &str = "tray_open_downloads";
+pub const MENU_CHECK_CHANNELS: &str = "tray_check_channels";
+pub const MENU_FULL_EXIT: &str = "tray_full_exit";
+pub const MENU_JOB_PREFIX: &str = "tray_toggle_job:";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WorkAreaRect {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MonitorMetrics {
+    pub bounds: WorkAreaRect,
+    pub work_area: WorkAreaRect,
+    pub scale_factor: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PopoverPlacement {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TrayPopoverTask {
+    pub task_id: u64,
+    pub display_title: String,
+    pub status: String,
+    pub percent: Option<u8>,
+    pub can_pause: bool,
+    pub can_resume: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TrayPopoverSnapshot {
+    pub version: String,
+    pub language: Language,
+    pub resolved_dark: bool,
+    pub pure_variant: bool,
+    pub reduced_motion: bool,
+    pub tasks: Vec<TrayPopoverTask>,
+    pub extra_tasks_count: usize,
+    pub can_pause_all: bool,
+    pub can_resume_all: bool,
+    pub has_enabled_channels: bool,
+    pub channels_checking: bool,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TrayPopoverAction {
+    PasteAndPreview,
+    CheckForUpdates,
+    PauseAll,
+    ResumeAll,
+    OpenDownloadsFolder,
+    CheckChannelsNow,
+    OpenApp,
+    FullExit,
+    ToggleTask { task_id: u64 },
+}
 
 /// Select the crisp triangle-free tray PNG bytes matching the current Windows small-icon DPI size.
 pub fn select_tray_icon_bytes(small_icon_px: i32) -> &'static [u8] {
@@ -40,14 +116,6 @@ pub fn load_dpi_tray_icon() -> Option<Image<'static>> {
     Image::from_bytes(bytes).ok()
 }
 
-pub const MAIN_TRAY_ID: &str = "main-tray";
-pub const MENU_SHOW: &str = "tray_show";
-pub const MENU_PAUSE_RESUME: &str = "tray_pause_resume";
-pub const MENU_OPEN_DOWNLOADS: &str = "tray_open_downloads";
-pub const MENU_CHECK_CHANNELS: &str = "tray_check_channels";
-pub const MENU_FULL_EXIT: &str = "tray_full_exit";
-pub const MENU_JOB_PREFIX: &str = "tray_toggle_job:";
-
 /// Pure close-policy decision: keep alive in System Tray when any background work is active
 /// or when minimize-to-tray is explicitly opted in; otherwise exit cleanly.
 pub fn should_hide_to_tray_on_close(
@@ -57,6 +125,260 @@ pub fn should_hide_to_tray_on_close(
     minimize_to_tray: bool,
 ) -> bool {
     has_active_downloads || has_enabled_subscriptions || has_enabled_schedules || minimize_to_tray
+}
+
+fn point_to_rect_dist_sq(px: i32, py: i32, r: WorkAreaRect) -> i128 {
+    let dx = if px < r.left {
+        (r.left as i128) - (px as i128)
+    } else if px >= r.right {
+        (px as i128) - (r.right as i128 - 1)
+    } else {
+        0
+    };
+    let dy = if py < r.top {
+        (r.top as i128) - (py as i128)
+    } else if py >= r.bottom {
+        (py as i128) - (r.bottom as i128 - 1)
+    } else {
+        0
+    };
+    dx * dx + dy * dy
+}
+
+/// Pick the monitor containing `click_phys`, falling back to the nearest monitor if disconnected or outside bounds.
+pub fn select_monitor_work_area(
+    click_phys: (i32, i32),
+    monitors: &[MonitorMetrics],
+) -> Option<(WorkAreaRect, f64)> {
+    if monitors.is_empty() {
+        return None;
+    }
+    if let Some(hit) = monitors.iter().find(|m| {
+        click_phys.0 >= m.bounds.left
+            && click_phys.0 < m.bounds.right
+            && click_phys.1 >= m.bounds.top
+            && click_phys.1 < m.bounds.bottom
+    }) {
+        return Some((hit.work_area, hit.scale_factor));
+    }
+    monitors
+        .iter()
+        .min_by_key(|m| point_to_rect_dist_sq(click_phys.0, click_phys.1, m.bounds))
+        .map(|m| (m.work_area, m.scale_factor))
+}
+
+/// Compute signed physical placement for the tray popover within the target monitor's work area.
+/// Converts DIPs once, rounds size outward, prefers above the tray icon, flips below if needed,
+/// and clamps both axes into `[work_start + gap, work_end - gap - size]` (preserving negative origins).
+pub fn compute_tray_popover_placement(
+    click_phys: (i32, i32),
+    work_area: WorkAreaRect,
+    scale_factor: f64,
+    content_dip: (f64, f64),
+) -> PopoverPlacement {
+    let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
+        scale_factor.clamp(0.5, 4.0)
+    } else {
+        1.0
+    };
+    let gap = (TRAY_POPOVER_GAP_DIP * scale).round() as i32;
+    let work_w = work_area.right.saturating_sub(work_area.left).max(1);
+    let work_h = work_area.bottom.saturating_sub(work_area.top).max(1);
+    let max_w = (work_w - 2 * gap).max(1);
+    let max_h = (work_h - 2 * gap).max(1);
+
+    let req_w = (content_dip.0.max(1.0) * scale).ceil() as i32;
+    let req_h = (content_dip.1.max(1.0) * scale).ceil() as i32;
+    let width = req_w.clamp(1, max_w);
+    let height = req_h.clamp(1, max_h);
+
+    let min_x = work_area.left.saturating_add(gap);
+    let max_x = work_area
+        .right
+        .saturating_sub(gap)
+        .saturating_sub(width)
+        .max(min_x);
+    let min_y = work_area.top.saturating_add(gap);
+    let max_y = work_area
+        .bottom
+        .saturating_sub(gap)
+        .saturating_sub(height)
+        .max(min_y);
+
+    // Prefer above the click; flip below when there isn't room above.
+    let above_y = click_phys.1.saturating_sub(gap).saturating_sub(height);
+    let preferred_y = if above_y >= min_y {
+        above_y
+    } else {
+        click_phys.1.saturating_add(gap)
+    };
+
+    // Center horizontally over the tray click, then clamp cleanly into the monitor work area.
+    let preferred_x = click_phys.0.saturating_sub(width / 2);
+
+    PopoverPlacement {
+        x: preferred_x.clamp(min_x, max_x),
+        y: preferred_y.clamp(min_y, max_y),
+        width: width as u32,
+        height: height as u32,
+    }
+}
+
+/// Query all current monitors from Tauri in signed physical coordinates.
+pub fn collect_tauri_monitor_metrics(app: &AppHandle) -> Vec<MonitorMetrics> {
+    let mut out = Vec::new();
+    let list = app.available_monitors().unwrap_or_default();
+    for m in list {
+        let pos = m.position();
+        let sz = m.size();
+        let wa = m.work_area();
+        out.push(MonitorMetrics {
+            bounds: WorkAreaRect {
+                left: pos.x,
+                top: pos.y,
+                right: pos.x.saturating_add(sz.width as i32),
+                bottom: pos.y.saturating_add(sz.height as i32),
+            },
+            work_area: WorkAreaRect {
+                left: wa.position.x,
+                top: wa.position.y,
+                right: wa.position.x.saturating_add(wa.size.width as i32),
+                bottom: wa.position.y.saturating_add(wa.size.height as i32),
+            },
+            scale_factor: m.scale_factor(),
+        });
+    }
+    if out.is_empty() {
+        if let Ok(Some(pm)) = app.primary_monitor() {
+            let pos = pm.position();
+            let sz = pm.size();
+            let wa = pm.work_area();
+            out.push(MonitorMetrics {
+                bounds: WorkAreaRect {
+                    left: pos.x,
+                    top: pos.y,
+                    right: pos.x.saturating_add(sz.width as i32),
+                    bottom: pos.y.saturating_add(sz.height as i32),
+                },
+                work_area: WorkAreaRect {
+                    left: wa.position.x,
+                    top: wa.position.y,
+                    right: wa.position.x.saturating_add(wa.size.width as i32),
+                    bottom: wa.position.y.saturating_add(wa.size.height as i32),
+                },
+                scale_factor: pm.scale_factor(),
+            });
+        }
+    }
+    out
+}
+
+/// Build the sanitized tray popover snapshot strictly in Rust before crossing IPC.
+/// Orders leaf tasks: running (extracting/downloading/processing/verifying), then queued, then paused,
+/// with stable ordering by `task_id`. Enforces privacy mode and pending conflict eligibility.
+#[allow(clippy::too_many_arguments)]
+pub fn build_tray_popover_snapshot(
+    version: &str,
+    lang: Language,
+    resolved_dark: bool,
+    pure_variant: bool,
+    reduced_motion: bool,
+    privacy_mode: bool,
+    tasks: &[TaskRecord],
+    pending_conflict_ids: &HashSet<u64>,
+    has_enabled_channels: bool,
+    channels_checking: bool,
+) -> TrayPopoverSnapshot {
+    let mut live: Vec<&TaskRecord> = tasks
+        .iter()
+        .filter(|t| !t.is_parent && (t.status.is_queued_or_active() || t.status == TaskStatus::Paused))
+        .collect();
+
+    let status_rank = |s: TaskStatus| -> u8 {
+        match s {
+            TaskStatus::Downloading
+            | TaskStatus::Processing
+            | TaskStatus::Verifying
+            | TaskStatus::Extracting => 0,
+            TaskStatus::Queued => 1,
+            TaskStatus::Paused => 2,
+            _ => 3,
+        }
+    };
+    live.sort_by_key(|t| (status_rank(t.status), t.task_id));
+
+    let can_pause_all = live.iter().any(|t| t.status.is_queued_or_active());
+    let can_resume_all = !can_pause_all
+        && live
+            .iter()
+            .any(|t| t.status == TaskStatus::Paused && !pending_conflict_ids.contains(&t.task_id));
+
+    let total_live = live.len();
+    let shown: Vec<TrayPopoverTask> = live
+        .into_iter()
+        .take(3)
+        .enumerate()
+        .map(|(idx, t)| {
+            let display_title = if privacy_mode {
+                match lang {
+                    Language::Ar => format!("مهمة {}", idx + 1),
+                    Language::En => format!("Task {}", idx + 1),
+                }
+            } else {
+                let clean = t.title.trim();
+                if clean.is_empty() {
+                    match lang {
+                        Language::Ar => format!("مهمة {}", idx + 1),
+                        Language::En => format!("Task {}", idx + 1),
+                    }
+                } else {
+                    clean.chars().take(72).collect()
+                }
+            };
+            let status_str = match t.status {
+                TaskStatus::Downloading => "downloading",
+                TaskStatus::Processing | TaskStatus::Verifying => "merging",
+                TaskStatus::Extracting => "extracting",
+                TaskStatus::Queued => "queued",
+                TaskStatus::Paused => "paused",
+                _ => "queued",
+            };
+            let pct_known = matches!(
+                t.status,
+                TaskStatus::Downloading | TaskStatus::Processing | TaskStatus::Verifying | TaskStatus::Paused
+            ) && t.percent.is_finite()
+                && (t.percent > 0.0 || t.status == TaskStatus::Downloading);
+            let percent = if pct_known {
+                Some((t.percent.round() as i32).clamp(0, 100) as u8)
+            } else {
+                None
+            };
+            let can_pause = t.status.is_queued_or_active();
+            let can_resume = t.status == TaskStatus::Paused && !pending_conflict_ids.contains(&t.task_id);
+            TrayPopoverTask {
+                task_id: t.task_id,
+                display_title,
+                status: status_str.to_string(),
+                percent,
+                can_pause,
+                can_resume,
+            }
+        })
+        .collect();
+
+    TrayPopoverSnapshot {
+        version: version.to_string(),
+        language: lang,
+        resolved_dark,
+        pure_variant,
+        reduced_motion,
+        extra_tasks_count: total_live.saturating_sub(shown.len()),
+        tasks: shown,
+        can_pause_all,
+        can_resume_all,
+        has_enabled_channels,
+        channels_checking,
+    }
 }
 
 pub fn build_tray_tooltip(tasks: &[TaskRecord], lang: Language, privacy_mode: bool) -> String {
@@ -104,134 +426,55 @@ pub fn build_tray_tooltip(tasks: &[TaskRecord], lang: Language, privacy_mode: bo
     joined.chars().take(120).collect()
 }
 
-pub fn build_tray_menu(app: &AppHandle, lang: Language) -> Result<Menu<tauri::Wry>, AppError> {
-    build_tray_menu_with_jobs(app, lang, &[], false)
-}
-
-pub fn build_tray_menu_with_jobs(
+pub fn refresh_tray_progress(
     app: &AppHandle,
     lang: Language,
     tasks: &[TaskRecord],
     privacy_mode: bool,
-) -> Result<Menu<tauri::Wry>, AppError> {
-    let (lbl_show, lbl_pr, lbl_open_dl, lbl_check, lbl_exit) = match lang {
-        Language::Ar => (
-            "إظهار ReelFinch",
-            "إيقاف / استئناف الكل",
-            "فتح مجلد التنزيلات",
-            "فحص القنوات الآن",
-            "خروج كامل",
-        ),
-        Language::En => (
-            "Show ReelFinch",
-            "Pause / Resume All",
-            "Open Downloads Folder",
-            "Check Channels Now",
-            "Full Exit",
-        ),
-    };
-
-    let show_item = MenuItem::with_id(app, MENU_SHOW, lbl_show, true, None::<&str>)
-        .map_err(|e| AppError::internal(format!("tray menu show failed: {e}")))?;
-    let pr_item = MenuItem::with_id(app, MENU_PAUSE_RESUME, lbl_pr, true, None::<&str>)
-        .map_err(|e| AppError::internal(format!("tray menu pause/resume failed: {e}")))?;
-    let open_dl_item = MenuItem::with_id(app, MENU_OPEN_DOWNLOADS, lbl_open_dl, true, None::<&str>)
-        .map_err(|e| AppError::internal(format!("tray menu open downloads failed: {e}")))?;
-    let check_item = MenuItem::with_id(app, MENU_CHECK_CHANNELS, lbl_check, true, None::<&str>)
-        .map_err(|e| AppError::internal(format!("tray menu check channels failed: {e}")))?;
-    let exit_item = MenuItem::with_id(app, MENU_FULL_EXIT, lbl_exit, true, None::<&str>)
-        .map_err(|e| AppError::internal(format!("tray menu exit failed: {e}")))?;
-
-    let menu = Menu::new(app).map_err(|e| AppError::internal(format!("menu new failed: {e}")))?;
-    let _ = menu.append(&show_item);
-
-    // Up to 3 active/paused per-job Pause / Resume items
-    let job_items: Vec<&TaskRecord> = tasks
-        .iter()
-        .filter(|t| !t.is_parent && (t.status.is_queued_or_active() || t.status == TaskStatus::Paused))
-        .take(3)
-        .collect();
-    if !job_items.is_empty() {
-        let sep0 = PredefinedMenuItem::separator(app)
-            .map_err(|e| AppError::internal(format!("tray sep failed: {e}")))?;
-        let _ = menu.append(&sep0);
-        for (idx, job) in job_items.iter().enumerate() {
-            let short_title = if privacy_mode {
-                match lang {
-                    Language::Ar => format!("مهمة #{}", idx + 1),
-                    Language::En => format!("Task #{}", idx + 1),
-                }
-            } else {
-                job.title.chars().take(24).collect()
-            };
-            let action_lbl = match (lang, job.status == TaskStatus::Paused) {
-                (Language::Ar, true) => "استئناف",
-                (Language::Ar, false) => "إيقاف",
-                (Language::En, true) => "Resume",
-                (Language::En, false) => "Pause",
-            };
-            let pct = (job.percent.round() as u32).min(99);
-            let label = format!("{action_lbl}: {short_title} ({pct}%)");
-            let id = format!("{MENU_JOB_PREFIX}{}", job.task_id);
-            if let Ok(item) = MenuItem::with_id(app, id, label, true, None::<&str>) {
-                let _ = menu.append(&item);
-            }
-        }
-    }
-
-    let sep1 = PredefinedMenuItem::separator(app)
-        .map_err(|e| AppError::internal(format!("tray sep failed: {e}")))?;
-    let sep2 = PredefinedMenuItem::separator(app)
-        .map_err(|e| AppError::internal(format!("tray sep failed: {e}")))?;
-    let _ = menu.append(&sep1);
-    let _ = menu.append(&pr_item);
-    let _ = menu.append(&open_dl_item);
-    let _ = menu.append(&check_item);
-    let _ = menu.append(&sep2);
-    let _ = menu.append(&exit_item);
-    Ok(menu)
-}
-
-pub fn refresh_tray_progress(app: &AppHandle, lang: Language, tasks: &[TaskRecord], privacy_mode: bool) {
+) {
     if let Some(tray) = app.tray_by_id(MAIN_TRAY_ID) {
-        if let Ok(menu) = build_tray_menu_with_jobs(app, lang, tasks, privacy_mode) {
-            let _ = tray.set_menu(Some(menu));
-        }
         let tip = build_tray_tooltip(tasks, lang, privacy_mode);
         let _ = tray.set_tooltip(Some(&tip));
     }
 }
 
-pub fn setup_system_tray<F>(
+pub fn setup_system_tray<FL, FR>(
     app: &AppHandle,
     lang: Language,
-    on_menu_action: F,
+    on_left_click: FL,
+    on_right_click: FR,
 ) -> Result<(), AppError>
 where
-    F: Fn(&AppHandle, &str) + Send + Sync + 'static,
+    FL: Fn(&AppHandle) + Send + Sync + 'static,
+    FR: Fn(&AppHandle, (i32, i32)) + Send + Sync + 'static,
 {
-    let menu = build_tray_menu(app, lang)?;
     let tooltip = match lang {
         Language::Ar => "ReelFinch (يعمل في الخلفية)",
         Language::En => "ReelFinch",
     };
 
     let mut builder = TrayIconBuilder::with_id(MAIN_TRAY_ID)
-        .menu(&menu)
         .tooltip(tooltip)
         .show_menu_on_left_click(false)
-        .on_menu_event(move |app_handle, event| {
-            on_menu_action(app_handle, event.id.as_ref());
-        })
-        .on_tray_icon_event(|tray, event| {
+        .on_tray_icon_event(move |tray, event| {
             if let TrayIconEvent::Click {
-                button: MouseButton::Left,
+                button,
                 button_state: MouseButtonState::Up,
+                position,
                 ..
             } = event
             {
                 let app_handle = tray.app_handle();
-                restore_main_window(app_handle);
+                match button {
+                    MouseButton::Left => on_left_click(app_handle),
+                    MouseButton::Right => {
+                        on_right_click(
+                            app_handle,
+                            (position.x.round() as i32, position.y.round() as i32),
+                        );
+                    }
+                    _ => {}
+                }
             }
         });
 
@@ -247,9 +490,6 @@ where
 
 pub fn refresh_tray_language(app: &AppHandle, lang: Language) {
     if let Some(tray) = app.tray_by_id(MAIN_TRAY_ID) {
-        if let Ok(menu) = build_tray_menu(app, lang) {
-            let _ = tray.set_menu(Some(menu));
-        }
         let tooltip = match lang {
             Language::Ar => "ReelFinch (يعمل في الخلفية)",
             Language::En => "ReelFinch",
@@ -259,6 +499,9 @@ pub fn refresh_tray_language(app: &AppHandle, lang: Language) {
 }
 
 pub fn restore_main_window(app: &AppHandle) {
+    if let Some(pop) = app.get_webview_window(TRAY_POPOVER_LABEL) {
+        let _ = pop.hide();
+    }
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.show();
         let _ = win.unminimize();
@@ -267,18 +510,49 @@ pub fn restore_main_window(app: &AppHandle) {
 }
 
 pub fn destroy_system_tray(app: &AppHandle) {
+    if let Some(pop) = app.get_webview_window(TRAY_POPOVER_LABEL) {
+        let _ = pop.destroy();
+    }
     let _ = app.remove_tray_by_id(MAIN_TRAY_ID);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::{ConflictPolicy, DownloadFormat};
+
+    fn make_task(id: u64, title: &str, status: TaskStatus, percent: f64) -> TaskRecord {
+        TaskRecord {
+            task_id: id,
+            attempt_id: format!("att-{id}"),
+            title: title.to_string(),
+            url: format!("https://example.com/watch?v={id}"),
+            format: DownloadFormat::Mp4,
+            dest_dir: "C:\\Downloads".to_string(),
+            status,
+            percent,
+            downloaded_bytes: 0,
+            total_bytes: None,
+            speed_bps: None,
+            eta_secs: None,
+            filepath: None,
+            file_size_bytes: None,
+            error_detail: None,
+            parent_task_id: None,
+            is_parent: false,
+            child_summary: None,
+            use_archive: false,
+            conflict_policy: ConflictPolicy::Ask,
+            quality_override: None,
+            options: crate::models::DownloadOptions::default(),
+            duplicate_key: None,
+            updated_at_ms: 1,
+        }
+    }
 
     #[test]
     fn tray_close_policy_distinguishes_active_vs_idle() {
-        // Idle with minimize_to_tray=false -> exit cleanly (false)
         assert!(!should_hide_to_tray_on_close(false, false, false, false));
-        // Any background reason -> hide to tray (true)
         assert!(should_hide_to_tray_on_close(true, false, false, false));
         assert!(should_hide_to_tray_on_close(false, true, false, false));
         assert!(should_hide_to_tray_on_close(false, false, true, false));
@@ -294,5 +568,137 @@ mod tests {
         assert_eq!(select_tray_icon_bytes(48), TRAY_ICON_48);
         assert!(Image::from_bytes(TRAY_ICON_16).is_ok());
         assert!(Image::from_bytes(TRAY_ICON_48).is_ok());
+    }
+
+    #[test]
+    fn placement_clamps_bottom_right_and_negative_multi_monitor_origins() {
+        // Primary 1920x1080 @ 125% DPI, bottom taskbar (work bottom = 1032)
+        let wa = WorkAreaRect {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1032,
+        };
+        let p = compute_tray_popover_placement((1860, 1055), wa, 1.25, (344.0, 420.0));
+        assert_eq!(p.width, 430); // ceil(344 * 1.25)
+        assert_eq!(p.height, 525); // ceil(420 * 1.25)
+        assert!(p.x >= 10 && p.x + p.width as i32 <= 1920 - 10);
+        assert!(p.y >= 10 && p.y + p.height as i32 <= 1032 - 10);
+
+        // Secondary monitor to the LEFT with negative X and negative Y origins @ 150% DPI
+        let neg_wa = WorkAreaRect {
+            left: -2560,
+            top: -1440,
+            right: 0,
+            bottom: -48,
+        };
+        let p_neg = compute_tray_popover_placement((-2540, -1430), neg_wa, 1.5, (344.0, 400.0));
+        assert!(p_neg.x >= neg_wa.left + 12);
+        assert!(p_neg.x + p_neg.width as i32 <= neg_wa.right - 12);
+        // Click near top edge flips below cleanly instead of going negative off-screen
+        assert!(p_neg.y >= neg_wa.top + 12);
+        assert!(p_neg.y + p_neg.height as i32 <= neg_wa.bottom - 12);
+    }
+
+    #[test]
+    fn placement_flips_below_for_top_taskbar_and_clamps_oversized_content() {
+        let top_bar_wa = WorkAreaRect {
+            left: 0,
+            top: 48,
+            right: 1280,
+            bottom: 720,
+        };
+        let p = compute_tray_popover_placement((1200, 24), top_bar_wa, 1.0, (344.0, 400.0));
+        assert_eq!(p.y, 48 + 8);
+        assert_eq!(p.x, 1280 - 8 - 344);
+
+        // Oversized content on short 200% DPI screen is bounded inside work area
+        let tiny_wa = WorkAreaRect {
+            left: 0,
+            top: 0,
+            right: 640,
+            bottom: 480,
+        };
+        let p_over = compute_tray_popover_placement((600, 470), tiny_wa, 2.0, (344.0, 600.0));
+        assert!(p_over.width as i32 <= 640 - 32);
+        assert!(p_over.height as i32 <= 480 - 32);
+        assert!(p_over.x >= 16);
+        assert!(p_over.y >= 16);
+    }
+
+    #[test]
+    fn select_monitor_falls_back_to_nearest_after_hotplug() {
+        let m1 = MonitorMetrics {
+            bounds: WorkAreaRect { left: 0, top: 0, right: 1920, bottom: 1080 },
+            work_area: WorkAreaRect { left: 0, top: 0, right: 1920, bottom: 1032 },
+            scale_factor: 1.0,
+        };
+        let m2 = MonitorMetrics {
+            bounds: WorkAreaRect { left: -1920, top: 0, right: 0, bottom: 1080 },
+            work_area: WorkAreaRect { left: -1920, top: 0, right: 0, bottom: 1032 },
+            scale_factor: 1.5,
+        };
+        // Point outside both (removed third monitor far left) picks m2
+        let (wa, scale) = select_monitor_work_area((-2400, 500), &[m1, m2]).unwrap();
+        assert_eq!(wa, m2.work_area);
+        assert!((scale - 1.5).abs() < 0.001);
+    }
+
+    #[test]
+    fn tray_snapshot_orders_jobs_sanitizes_privacy_and_respects_conflicts() {
+        let tasks = vec![
+            make_task(10, "Secret Paused", TaskStatus::Paused, 50.0),
+            make_task(5, "Secret Downloading", TaskStatus::Downloading, 64.4),
+            make_task(7, "Secret Queued", TaskStatus::Queued, 0.0),
+            make_task(12, "Extra Paused", TaskStatus::Paused, 10.0),
+            make_task(1, "Done Item", TaskStatus::Finished, 100.0),
+        ];
+        let mut conflicts = HashSet::new();
+        conflicts.insert(10u64);
+
+        let snap = build_tray_popover_snapshot(
+            "1.1.3",
+            Language::Ar,
+            true,
+            false,
+            false,
+            true,
+            &tasks,
+            &conflicts,
+            true,
+            false,
+        );
+        assert_eq!(snap.tasks.len(), 3);
+        assert_eq!(snap.extra_tasks_count, 1);
+        assert_eq!(snap.tasks[0].task_id, 5);
+        assert_eq!(snap.tasks[0].display_title, "مهمة 1");
+        assert_eq!(snap.tasks[0].percent, Some(64));
+        assert!(snap.tasks[0].can_pause);
+        assert_eq!(snap.tasks[1].task_id, 7);
+        assert_eq!(snap.tasks[1].percent, None);
+        assert_eq!(snap.tasks[2].task_id, 10);
+        // Conflict prevents resuming paused task 10
+        assert!(!snap.tasks[2].can_resume);
+        // Mixed queue: pause_all wins
+        assert!(snap.can_pause_all);
+        assert!(!snap.can_resume_all);
+
+        // Paused-only queue where the only paused task has a pending conflict -> cannot resume_all
+        let conflict_only = vec![make_task(10, "Conflict", TaskStatus::Paused, 30.0)];
+        let snap2 = build_tray_popover_snapshot(
+            "1.1.3",
+            Language::En,
+            false,
+            true,
+            true,
+            false,
+            &conflict_only,
+            &conflicts,
+            false,
+            false,
+        );
+        assert!(!snap2.can_pause_all);
+        assert!(!snap2.can_resume_all);
+        assert_eq!(snap2.tasks[0].display_title, "Conflict");
     }
 }

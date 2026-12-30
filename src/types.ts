@@ -539,8 +539,13 @@ export interface DetectedBrowserInfo {
 
 export interface OpenBrowserExtResult {
   opened: boolean;
+  browser_opened: boolean;
+  explorer_opened: boolean;
   url: string;
   browser_name: string;
+  folder_path: string | null;
+  browser_error: string | null;
+  explorer_error: string | null;
 }
 
 export interface NativeHostBrowserReg {
@@ -634,3 +639,37 @@ export interface TaskbarStatusPayload {
   } | null;
   rebind_count: number;
 }
+
+export interface TrayPopoverTask {
+  task_id: number;
+  display_title: string;
+  status: "downloading" | "merging" | "extracting" | "queued" | "paused" | string;
+  percent: number | null;
+  can_pause: boolean;
+  can_resume: boolean;
+}
+
+export interface TrayPopoverSnapshot {
+  version: string;
+  language: Language;
+  resolved_dark: boolean;
+  pure_variant: boolean;
+  reduced_motion: boolean;
+  tasks: TrayPopoverTask[];
+  extra_tasks_count: number;
+  can_pause_all: boolean;
+  can_resume_all: boolean;
+  has_enabled_channels: boolean;
+  channels_checking: boolean;
+}
+
+export type TrayPopoverAction =
+  | { kind: "paste_and_preview" }
+  | { kind: "check_for_updates" }
+  | { kind: "pause_all" }
+  | { kind: "resume_all" }
+  | { kind: "open_downloads_folder" }
+  | { kind: "check_channels_now" }
+  | { kind: "open_app" }
+  | { kind: "full_exit" }
+  | { kind: "toggle_task"; task_id: number };

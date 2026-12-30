@@ -37,6 +37,187 @@ pub fn validate_media_url(raw: &str) -> Result<String, AppError> {
     Ok(parsed.to_string())
 }
 
+/// Returns true if an IP address is loopback, private, link-local, CGNAT, multicast,
+/// unspecified, documentation, or an IPv4-mapped IPv6 wrapping any non-public IPv4 address.
+pub fn is_non_public_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let [a, b, c, _d] = v4.octets();
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || v4.is_unspecified()
+                || a == 0
+                || (a == 100 && (64..=127).contains(&b)) // RFC 6598 CGNAT
+                || (a == 192 && b == 0 && c == 0) // IETF protocol assignments
+                || (a == 192 && b == 0 && c == 2) // TEST-NET-1
+                || (a == 198 && (b == 18 || b == 19)) // Benchmarking
+                || (a == 198 && b == 51 && c == 100) // TEST-NET-2
+                || (a == 203 && b == 0 && c == 113) // TEST-NET-3
+                || a >= 240 // Reserved
+        }
+        std::net::IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return is_non_public_ip(std::net::IpAddr::V4(mapped));
+            }
+            let seg = v6.segments();
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (seg[0] & 0xfe00) == 0xfc00 // ULA fc00::/7
+                || (seg[0] & 0xffc0) == 0xfe80 // Link-local fe80::/10
+                || (seg[0] & 0xffc0) == 0xfec0 // Deprecated site-local fec0::/10
+                || (seg[0] == 0x2001 && seg[1] == 0x0db8) // Documentation 2001:db8::/32
+                || (seg[0] == 0x0064 && seg[1] == 0xff9b) // NAT64 well-known prefix
+        }
+    }
+}
+
+/// Exact normalized host allowlist for background extension probing.
+pub fn is_approved_extension_probe_host(host: &str) -> bool {
+    let low = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    matches!(
+        low.as_str(),
+        "youtube.com"
+            | "www.youtube.com"
+            | "m.youtube.com"
+            | "music.youtube.com"
+            | "youtu.be"
+            | "vimeo.com"
+            | "www.vimeo.com"
+            | "player.vimeo.com"
+            | "tiktok.com"
+            | "www.tiktok.com"
+            | "vm.tiktok.com"
+            | "vt.tiktok.com"
+            | "x.com"
+            | "www.x.com"
+            | "mobile.x.com"
+            | "twitter.com"
+            | "www.twitter.com"
+            | "mobile.twitter.com"
+            | "instagram.com"
+            | "www.instagram.com"
+            | "facebook.com"
+            | "www.facebook.com"
+            | "m.facebook.com"
+            | "fb.watch"
+            | "twitch.tv"
+            | "www.twitch.tv"
+            | "m.twitch.tv"
+            | "clips.twitch.tv"
+            | "reddit.com"
+            | "www.reddit.com"
+            | "old.reddit.com"
+            | "v.redd.it"
+            | "dailymotion.com"
+            | "www.dailymotion.com"
+            | "dai.ly"
+            | "soundcloud.com"
+            | "www.soundcloud.com"
+            | "m.soundcloud.com"
+    )
+}
+
+/// Strictly validate an extension probe target URL against SSRF, credentials, local names,
+/// non-public IP literals, and DNS resolution to non-public addresses.
+/// Non-approved arbitrary hosts are rejected with `probe_unavailable` because delegated
+/// extractors can follow arbitrary redirects beyond an initial DNS check; users can still
+/// open explicit desktop preview.
+pub fn validate_extension_probe_url(raw: &str, check_dns: bool) -> Result<String, AppError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 4096 {
+        return Err(AppError::new("invalid_url", "URL is missing or too long."));
+    }
+    if trimmed.bytes().any(|b| b <= 0x1F || b == 0x7F) {
+        return Err(AppError::new("invalid_url", "URL contains control characters."));
+    }
+    let parsed = Url::parse(trimmed)
+        .map_err(|_| AppError::new("invalid_url", "Invalid URL format."))?;
+    match parsed.scheme() {
+        "http" | "https" => {}
+        _ => {
+            return Err(AppError::new(
+                "invalid_url",
+                "Only http:// and https:// URLs are supported.",
+            ));
+        }
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(AppError::new(
+            "invalid_url",
+            "URLs with embedded credentials are not allowed.",
+        ));
+    }
+    let Some(host_str) = parsed.host_str() else {
+        return Err(AppError::new("invalid_url", "URL must include a valid host."));
+    };
+    let clean_host = host_str.trim().trim_end_matches('.').to_ascii_lowercase();
+    if clean_host.is_empty() {
+        return Err(AppError::new("invalid_url", "URL must include a valid host."));
+    }
+    if clean_host == "localhost"
+        || clean_host.ends_with(".localhost")
+        || clean_host.ends_with(".local")
+        || clean_host.ends_with(".internal")
+        || clean_host.ends_with(".lan")
+        || clean_host.ends_with(".home")
+        || clean_host.ends_with(".arpa")
+    {
+        return Err(AppError::new(
+            "invalid_url",
+            "Local network addresses are not allowed for background probing.",
+        ));
+    }
+    let ip_candidate = clean_host.trim_start_matches('[').trim_end_matches(']');
+    if let Ok(ip) = ip_candidate.parse::<std::net::IpAddr>() {
+        if is_non_public_ip(ip) {
+            return Err(AppError::new(
+                "invalid_url",
+                "Non-public IP addresses are not allowed.",
+            ));
+        }
+        return Err(AppError::new(
+            "probe_unavailable",
+            "Background probing is unavailable for raw IP URLs. Use Preview in app instead.",
+        ));
+    }
+    if !clean_host.contains('.') {
+        return Err(AppError::new(
+            "invalid_url",
+            "Single-label local hostnames are not allowed.",
+        ));
+    }
+    if !is_approved_extension_probe_host(&clean_host) {
+        return Err(AppError::new(
+            "probe_unavailable",
+            "Background probing is restricted to supported providers. Use Preview in app.",
+        ));
+    }
+    if check_dns {
+        use std::net::ToSocketAddrs;
+        let port = parsed.port_or_known_default().unwrap_or(443);
+        let addrs: Vec<std::net::SocketAddr> = (clean_host.as_str(), port)
+            .to_socket_addrs()
+            .map_err(|_| {
+                AppError::new(
+                    "probe_unavailable",
+                    "Could not resolve destination host safely.",
+                )
+            })?
+            .collect();
+        if addrs.is_empty() || addrs.iter().any(|sa| is_non_public_ip(sa.ip())) {
+            return Err(AppError::new(
+                "invalid_url",
+                "Destination resolved to a non-public IP address.",
+            ));
+        }
+    }
+    Ok(parsed.to_string())
+}
+
 /// Validate destination directory path and return cleaned absolute canonical path.
 pub fn validate_dest_dir(raw: &str) -> Result<PathBuf, AppError> {
     let trimmed = raw.trim();
@@ -804,5 +985,60 @@ mod tests {
         let _ = fs::write(&zero, b"");
         assert!(verify_staged_media(0, false, Some(&zero.to_string_lossy()), &tmp, SystemTime::now(), None).is_err());
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn rf29_extension_probe_url_blocks_ssrf_credentials_and_unapproved_hosts() {
+        use std::net::IpAddr;
+        // Non-public IPv4 & IPv6 & IPv4-mapped IPv6
+        for ip_s in [
+            "127.0.0.1",
+            "10.0.0.5",
+            "172.16.1.2",
+            "192.168.1.10",
+            "169.254.169.254",
+            "100.64.0.1",
+            "0.0.0.0",
+            "::1",
+            "fe80::1",
+            "fc00::1",
+            "::ffff:127.0.0.1",
+            "::ffff:10.0.0.1",
+            "2001:db8::1",
+        ] {
+            let ip: IpAddr = ip_s.parse().unwrap();
+            assert!(is_non_public_ip(ip), "expected non-public: {ip_s}");
+        }
+        assert!(!is_non_public_ip("8.8.8.8".parse().unwrap()));
+        assert!(!is_non_public_ip("2606:4700:4700::1111".parse().unwrap()));
+
+        // Blocked URLs: credentials, non-web schemes, localhost/local, private IP literals, control chars
+        for bad in [
+            "javascript:alert(1)",
+            "file:///C:/Windows/win.ini",
+            "https://noreply@www.youtube.com/watch?v=abcdefghijk",
+            "https://user:pass@127.0.0.1/watch?v=abcdefghijk",
+            "http://localhost/watch?v=1",
+            "http://box.local/video.mp4",
+            "http://intranet/video.mp4",
+            "http://127.0.0.1:48921/v1/ping",
+            "http://[::1]/v1/ping",
+            "http://[::ffff:127.0.0.1]/v1/ping",
+            "https://www.youtube.com/watch?v=abc\r\nHost: evil",
+        ] {
+            let err = validate_extension_probe_url(bad, false).unwrap_err();
+            assert_eq!(err.code, "invalid_url", "expected invalid_url for {bad}, got {}", err.code);
+        }
+
+        // Unapproved public hosts fail closed with probe_unavailable
+        let err_gh = validate_extension_probe_url("https://github.com/Ahmedrgp/ReelFinch", false).unwrap_err();
+        assert_eq!(err_gh.code, "probe_unavailable");
+        let err_lookalike = validate_extension_probe_url("https://youtube.com.evil.example/watch?v=12345678901", false).unwrap_err();
+        assert_eq!(err_lookalike.code, "probe_unavailable");
+
+        // Approved provider host passes syntactic validation
+        assert!(validate_extension_probe_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ", false).is_ok());
+        assert!(validate_extension_probe_url("https://vimeo.com/123456789", false).is_ok());
+        assert!(validate_extension_probe_url("https://clips.twitch.tv/FunClipSlug", false).is_ok());
     }
 }

@@ -1,19 +1,20 @@
 use crate::dpapi::{protect_secret, unprotect_secret};
 use crate::error::AppError;
 use crate::models::{BridgeStatus, PairedClientInfo, PairingChallengeInfo};
+use crate::probe::ProbeController;
 use crate::store::{atomic_write, now_ms};
-use crate::verify::validate_media_url;
+use crate::verify::{validate_extension_probe_url, validate_media_url};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use subtle::ConstantTimeEq;
 
 pub const DEFAULT_BRIDGE_PORT: u16 = 48921;
@@ -21,6 +22,382 @@ pub const MAX_BRIDGE_BODY_BYTES: usize = 8192;
 pub const MAX_BRIDGE_HEADER_BYTES: usize = 8192;
 pub const PAIRING_TTL_MS: u64 = 120_000;
 const MAX_REQUEST_ID_CACHE: usize = 256;
+pub const MAX_PROBE_CACHE_ENTRIES: usize = 128;
+pub const PROBE_CACHE_TTL_SECS: u64 = 300;
+const MAX_CONCURRENT_PROBES: usize = 2;
+const MAX_PROBE_WAITERS: usize = 8;
+const MAX_PROBE_QUALITIES: usize = 64;
+const PROBE_WAIT_TIMEOUT: Duration = Duration::from_secs(11);
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BridgeProbeRequest {
+    pub request_id: String,
+    pub url: String,
+    pub scope: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PublicQualityOption {
+    pub id: String,
+    pub height: Option<u32>,
+    pub filesize_approx: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BridgeProbeOutcome {
+    pub is_live: bool,
+    pub is_playlist: bool,
+    pub is_audio_only: bool,
+    pub available_qualities: Vec<PublicQualityOption>,
+}
+
+pub fn sanitize_probe_outcome(raw: BridgeProbeOutcome) -> Result<BridgeProbeOutcome, AppError> {
+    const MAX_SAFE_JS_INT: u64 = 9_007_199_254_740_991;
+    let mut seen_heights: HashSet<u32> = HashSet::new();
+    let mut videos: Vec<PublicQualityOption> = Vec::new();
+    let mut mp3_opt: Option<PublicQualityOption> = None;
+
+    for q in raw.available_qualities {
+        let safe_size = q
+            .filesize_approx
+            .filter(|&b| b > 0 && b <= MAX_SAFE_JS_INT);
+        if q.id == "mp3" && q.height.is_none() {
+            if mp3_opt.is_none() {
+                mp3_opt = Some(PublicQualityOption {
+                    id: "mp3".to_string(),
+                    height: None,
+                    filesize_approx: if raw.is_live || raw.is_playlist {
+                        None
+                    } else {
+                        safe_size
+                    },
+                });
+            }
+            continue;
+        }
+        if let Some(h) = q.height {
+            if h >= 144 && h <= 8640 && q.id == h.to_string() && seen_heights.insert(h) {
+                videos.push(PublicQualityOption {
+                    id: h.to_string(),
+                    height: Some(h),
+                    filesize_approx: if raw.is_live || raw.is_playlist {
+                        None
+                    } else {
+                        safe_size
+                    },
+                });
+            }
+        }
+    }
+
+    videos.sort_by(|a, b| b.height.cmp(&a.height));
+    videos.truncate(MAX_PROBE_QUALITIES);
+
+    let mut out = if raw.is_audio_only {
+        Vec::new()
+    } else {
+        videos
+    };
+    if let Some(mp3) = mp3_opt {
+        out.push(mp3);
+    }
+
+    let has_video = out.iter().any(|q| q.height.is_some());
+    let has_audio = raw.is_audio_only && out.iter().any(|q| q.id == "mp3");
+    if !has_video && !has_audio && !raw.is_playlist {
+        return Err(AppError::new(
+            "no_media",
+            "No playable video or audio found at this link.",
+        ));
+    }
+
+    Ok(BridgeProbeOutcome {
+        is_live: raw.is_live,
+        is_playlist: raw.is_playlist,
+        is_audio_only: raw.is_audio_only && !has_video,
+        available_qualities: out,
+    })
+}
+
+pub fn build_probe_cache_key(raw_url: &str, scope: &str) -> String {
+    let clean_scope = if scope == "playlist" {
+        "playlist"
+    } else {
+        "single"
+    };
+    let Ok(mut parsed) = url::Url::parse(raw_url.trim()) else {
+        return format!("{clean_scope}:{}", raw_url.trim());
+    };
+    parsed.set_fragment(None);
+    let host_low = parsed
+        .host_str()
+        .map(|h| h.to_ascii_lowercase())
+        .unwrap_or_default();
+    let is_yt = matches!(
+        host_low.as_str(),
+        "youtube.com" | "www.youtube.com" | "m.youtube.com" | "music.youtube.com" | "youtu.be"
+    );
+    let mut kept: Vec<(String, String)> = parsed
+        .query_pairs()
+        .filter(|(k, _)| {
+            let kl = k.to_ascii_lowercase();
+            if kl.starts_with("utm_")
+                || matches!(
+                    kl.as_str(),
+                    "si" | "pp" | "feature" | "fbclid" | "gclid" | "igsh" | "ref" | "t" | "time_continue"
+                )
+            {
+                return false;
+            }
+            if is_yt && clean_scope == "single" && parsed.path() == "/watch" && (kl == "list" || kl == "index") {
+                return false;
+            }
+            true
+        })
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect();
+    kept.sort();
+    parsed.set_query(None);
+    if !kept.is_empty() {
+        let mut pairs = parsed.query_pairs_mut();
+        for (k, v) in kept {
+            pairs.append_pair(&k, &v);
+        }
+    }
+    format!("{clean_scope}:{}", parsed.as_str())
+}
+
+struct CachedProbeEntry {
+    outcome: BridgeProbeOutcome,
+    inserted_secs: u64,
+}
+
+struct InFlightProbe {
+    controller: Arc<ProbeController>,
+    subscribers: AtomicUsize,
+    done: Mutex<Option<Result<BridgeProbeOutcome, AppError>>>,
+    cvar: Condvar,
+}
+
+struct ProbeCoordinatorInner {
+    cache_order: VecDeque<String>,
+    cache_map: HashMap<String, CachedProbeEntry>,
+    in_flight: HashMap<String, Arc<InFlightProbe>>,
+    total_waiters: usize,
+    shutting_down: bool,
+}
+
+pub struct BridgeProbeCoordinator {
+    inner: Mutex<ProbeCoordinatorInner>,
+    clock_secs: Arc<dyn Fn() -> u64 + Send + Sync>,
+    ttl_secs: u64,
+    max_entries: usize,
+}
+
+impl BridgeProbeCoordinator {
+    pub fn new() -> Self {
+        let epoch = Instant::now();
+        Self::with_clock(
+            Arc::new(move || epoch.elapsed().as_secs()),
+            PROBE_CACHE_TTL_SECS,
+            MAX_PROBE_CACHE_ENTRIES,
+        )
+    }
+
+    pub fn with_clock(
+        clock_secs: Arc<dyn Fn() -> u64 + Send + Sync>,
+        ttl_secs: u64,
+        max_entries: usize,
+    ) -> Self {
+        Self {
+            inner: Mutex::new(ProbeCoordinatorInner {
+                cache_order: VecDeque::new(),
+                cache_map: HashMap::new(),
+                in_flight: HashMap::new(),
+                total_waiters: 0,
+                shutting_down: false,
+            }),
+            clock_secs,
+            ttl_secs,
+            max_entries: max_entries.max(1),
+        }
+    }
+
+    pub fn invalidate_cache(&self) {
+        if let Ok(mut g) = self.inner.lock() {
+            g.cache_map.clear();
+            g.cache_order.clear();
+        }
+    }
+
+    pub fn shutdown_and_cancel_all(&self) {
+        let active: Vec<Arc<InFlightProbe>> = if let Ok(mut g) = self.inner.lock() {
+            g.shutting_down = true;
+            g.cache_map.clear();
+            g.cache_order.clear();
+            g.in_flight.values().cloned().collect()
+        } else {
+            Vec::new()
+        };
+        for job in active {
+            job.controller.cancel_active();
+            if let Ok(mut d) = job.done.lock() {
+                if d.is_none() {
+                    *d = Some(Err(AppError::new("cancelled", "Bridge shutting down.")));
+                    job.cvar.notify_all();
+                }
+            }
+        }
+    }
+
+    pub fn execute_or_join(
+        self: &Arc<Self>,
+        url: &str,
+        scope: &str,
+        handler: Arc<dyn BridgeHandler>,
+        wait_timeout: Duration,
+    ) -> Result<BridgeProbeOutcome, AppError> {
+        self.execute_or_join_with_abort(url, scope, handler, wait_timeout, || false)
+    }
+
+    pub fn execute_or_join_with_abort<F>(
+        self: &Arc<Self>,
+        url: &str,
+        scope: &str,
+        handler: Arc<dyn BridgeHandler>,
+        wait_timeout: Duration,
+        abort_check: F,
+    ) -> Result<BridgeProbeOutcome, AppError>
+    where
+        F: Fn() -> bool,
+    {
+        let key = build_probe_cache_key(url, scope);
+        let now_s = (self.clock_secs)();
+
+        let (job, spawned_new) = {
+            let mut g = self
+                .inner
+                .lock()
+                .map_err(|_| AppError::new("probe_unavailable", "Probe state unavailable."))?;
+            if g.shutting_down {
+                return Err(AppError::new("cancelled", "Bridge is shutting down."));
+            }
+            if let Some(entry) = g.cache_map.get(&key) {
+                if now_s.saturating_sub(entry.inserted_secs) < self.ttl_secs {
+                    return Ok(entry.outcome.clone());
+                }
+                g.cache_map.remove(&key);
+                g.cache_order.retain(|k| k != &key);
+            }
+            if g.total_waiters >= MAX_PROBE_WAITERS {
+                return Err(AppError::new("probe_busy", "Too many concurrent probes."));
+            }
+            if let Some(existing) = g.in_flight.get(&key).cloned() {
+                existing.subscribers.fetch_add(1, Ordering::AcqRel);
+                g.total_waiters += 1;
+                (existing, false)
+            } else {
+                if g.in_flight.len() >= MAX_CONCURRENT_PROBES {
+                    return Err(AppError::new("probe_busy", "Probe worker busy."));
+                }
+                let created = Arc::new(InFlightProbe {
+                    controller: Arc::new(ProbeController::new()),
+                    subscribers: AtomicUsize::new(1),
+                    done: Mutex::new(None),
+                    cvar: Condvar::new(),
+                });
+                g.in_flight.insert(key.clone(), Arc::clone(&created));
+                g.total_waiters += 1;
+                (created, true)
+            }
+        };
+
+        if spawned_new {
+            let coord_c = Arc::clone(self);
+            let job_c = Arc::clone(&job);
+            let key_c = key.clone();
+            let url_c = url.to_string();
+            let scope_c = scope.to_string();
+            let _ = thread::Builder::new()
+                .name("rf-bridge-probe".to_string())
+                .spawn(move || {
+                    let raw_res = handler.on_probe(&url_c, &scope_c, &job_c.controller);
+                    let sanitized = raw_res.and_then(sanitize_probe_outcome);
+                    {
+                        if let Ok(mut g) = coord_c.inner.lock() {
+                            g.in_flight.remove(&key_c);
+                            if !g.shutting_down {
+                                if let Ok(ref ok_out) = sanitized {
+                                    if !ok_out.is_live {
+                                        let ts = (coord_c.clock_secs)();
+                                        if g.cache_map.contains_key(&key_c) {
+                                            g.cache_order.retain(|k| k != &key_c);
+                                        }
+                                        g.cache_map.insert(
+                                            key_c.clone(),
+                                            CachedProbeEntry {
+                                                outcome: ok_out.clone(),
+                                                inserted_secs: ts,
+                                            },
+                                        );
+                                        g.cache_order.push_back(key_c.clone());
+                                        while g.cache_order.len() > coord_c.max_entries {
+                                            if let Some(evict) = g.cache_order.pop_front() {
+                                                g.cache_map.remove(&evict);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if let Ok(mut d) = job_c.done.lock() {
+                        *d = Some(sanitized);
+                        job_c.cvar.notify_all();
+                    }
+                });
+        }
+
+        let deadline = Instant::now() + wait_timeout;
+        let result = {
+            let mut guard = job
+                .done
+                .lock()
+                .map_err(|_| AppError::new("probe_unavailable", "Probe lock failed."))?;
+            loop {
+                if let Some(ref res) = *guard {
+                    break res.clone();
+                }
+                if abort_check() {
+                    break Err(AppError::new("cancelled", "Client disconnected."));
+                }
+                let rem = deadline.saturating_duration_since(Instant::now());
+                if rem.is_zero() {
+                    break Err(AppError::new("probe_timeout", "Media probe timed out."));
+                }
+                let step = rem.min(Duration::from_millis(80));
+                let (next_g, _) = job
+                    .cvar
+                    .wait_timeout(guard, step)
+                    .map_err(|_| AppError::new("probe_unavailable", "Probe wait failed."))?;
+                guard = next_g;
+            }
+        };
+
+        let remaining_subs = job.subscribers.fetch_sub(1, Ordering::AcqRel).saturating_sub(1);
+        if let Ok(mut g) = self.inner.lock() {
+            g.total_waiters = g.total_waiters.saturating_sub(1);
+        }
+        if remaining_subs == 0 {
+            let finished = job.done.lock().ok().map(|d| d.is_some()).unwrap_or(true);
+            if !finished {
+                job.controller.cancel_active();
+            }
+        }
+        result
+    }
+}
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct BridgeEnqueuePayload {
@@ -265,6 +642,20 @@ pub trait BridgeHandler: Send + Sync {
     fn on_extension_contact(&self, _browser: Option<&str>) {}
     fn on_legacy_extension_detected(&self) {}
     fn on_pairing_requested(&self, _challenge: PairingChallengeInfo) {}
+    fn on_probe(
+        &self,
+        _url: &str,
+        _scope: &str,
+        _controller: &ProbeController,
+    ) -> Result<BridgeProbeOutcome, AppError> {
+        Err(AppError::new(
+            "probe_unavailable",
+            "Probe handler is not configured.",
+        ))
+    }
+    fn on_validate_probe_url(&self, raw_url: &str) -> Result<String, AppError> {
+        validate_extension_probe_url(raw_url, true)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -415,6 +806,7 @@ pub struct LocalBridgeServer {
     state_file: PathBuf,
     paired_file: PathBuf,
     pairing: Arc<Mutex<PairingState>>,
+    probe_coord: Arc<BridgeProbeCoordinator>,
     shutdown: Arc<AtomicBool>,
     accepted: Arc<AtomicU64>,
     rejected: Arc<AtomicU64>,
@@ -471,6 +863,7 @@ impl LocalBridgeServer {
         }
 
         let pairing = Arc::new(Mutex::new(PairingState::load(&paired_file)));
+        let probe_coord = Arc::new(BridgeProbeCoordinator::new());
         let shutdown = Arc::new(AtomicBool::new(false));
         let accepted = Arc::new(AtomicU64::new(0));
         let rejected = Arc::new(AtomicU64::new(0));
@@ -481,23 +874,25 @@ impl LocalBridgeServer {
         let rejected_c = Arc::clone(&rejected);
         let token_c = token.clone();
         let pairing_c = Arc::clone(&pairing);
+        let probe_coord_c = Arc::clone(&probe_coord);
         let paired_file_c = paired_file.clone();
 
         let handle = thread::spawn(move || {
             while !shutdown_c.load(Ordering::Acquire) {
                 match listener.accept() {
-                    Ok((mut stream, _addr)) => {
+                    Ok((stream, _addr)) => {
                         let _ = stream.set_nonblocking(false);
                         let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
                         let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
                         let ok = handle_http_request(
-                            &mut stream,
+                            stream,
                             actual_port,
                             &token_c,
-                            handler.as_ref(),
+                            Arc::clone(&handler),
                             &dedup,
                             &pairing_c,
                             &paired_file_c,
+                            Arc::clone(&probe_coord_c),
                         );
                         if ok {
                             accepted_c.fetch_add(1, Ordering::Relaxed);
@@ -521,6 +916,7 @@ impl LocalBridgeServer {
             state_file,
             paired_file,
             pairing,
+            probe_coord,
             shutdown,
             accepted,
             rejected,
@@ -644,8 +1040,13 @@ impl LocalBridgeServer {
         0
     }
 
+    pub fn invalidate_probe_cache(&self) {
+        self.probe_coord.invalidate_cache();
+    }
+
     pub fn stop(&self) {
         self.shutdown.store(true, Ordering::Release);
+        self.probe_coord.shutdown_and_cancel_all();
         if let Ok(mut guard) = self.worker.lock() {
             if let Some(handle) = guard.take() {
                 let _ = handle.join();
@@ -735,14 +1136,56 @@ fn sanitize_browser_label(raw: &str) -> String {
     }
 }
 
+fn is_valid_probe_request_id(raw: &str) -> bool {
+    let bytes = raw.as_bytes();
+    (1..=64).contains(&bytes.len())
+        && bytes
+            .iter()
+            .all(|&b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+fn is_json_content_type(ct: Option<&str>) -> bool {
+    let Some(raw) = ct.map(str::trim) else {
+        return false;
+    };
+    let mime = raw.split(';').next().unwrap_or("").trim();
+    mime.eq_ignore_ascii_case("application/json")
+}
+
+fn allowlisted_probe_error_code(code: &str) -> (&'static str, u16, &'static str) {
+    match code {
+        "invalid_url" => ("invalid_url", 400, "Bad Request"),
+        "extension_disabled" => ("extension_disabled", 403, "Forbidden"),
+        "no_media" => ("no_media", 422, "Unprocessable Entity"),
+        "probe_busy" => ("probe_busy", 429, "Too Many Requests"),
+        "probe_timeout" => ("probe_timeout", 504, "Gateway Timeout"),
+        "cancelled" | "probe_cancelled" => ("cancelled", 408, "Request Timeout"),
+        _ => ("probe_unavailable", 422, "Unprocessable Entity"),
+    }
+}
+
+fn is_tcp_peer_disconnected(stream: &TcpStream) -> bool {
+    let _ = stream.set_nonblocking(true);
+    let mut b = [0u8; 1];
+    let disconnected = match stream.peek(&mut b) {
+        Ok(0) => true,
+        Ok(_) => false,
+        Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => false,
+        Err(_) => true,
+    };
+    let _ = stream.set_nonblocking(false);
+    disconnected
+}
+
 fn handle_http_request(
-    stream: &mut TcpStream,
+    mut stream: TcpStream,
     listen_port: u16,
     session_token: &str,
-    handler: &dyn BridgeHandler,
+    handler: Arc<dyn BridgeHandler>,
     dedup: &Arc<Mutex<DedupCache>>,
     pairing: &Arc<Mutex<PairingState>>,
     paired_file: &Path,
+    probe_coord: Arc<BridgeProbeCoordinator>,
 ) -> bool {
     let mut raw = Vec::with_capacity(2048);
     let mut chunk = [0u8; 1024];
@@ -758,7 +1201,7 @@ fn handle_http_request(
                     break;
                 }
                 if raw.len() > MAX_BRIDGE_HEADER_BYTES {
-                    send_json(stream, 413, "Payload Too Large", None, &json!({
+                    send_json(&mut stream, 413, "Payload Too Large", None, &json!({
                         "ok": false,
                         "error": "headers_too_large"
                     }));
@@ -785,7 +1228,7 @@ fn handle_http_request(
 
     let host_header = headers.get("host").map(String::as_str);
     if !is_allowed_host_header(host_header, listen_port) {
-        send_json(stream, 403, "Forbidden", None, &json!({
+        send_json(&mut stream, 403, "Forbidden", None, &json!({
             "ok": false,
             "error": "forbidden_host",
             "message": "Host header is not allowed."
@@ -795,7 +1238,7 @@ fn handle_http_request(
 
     let origin_header = headers.get("origin").map(String::as_str);
     if !is_allowed_origin(origin_header) {
-        send_json(stream, 403, "Forbidden", None, &json!({
+        send_json(&mut stream, 403, "Forbidden", None, &json!({
             "ok": false,
             "error": "forbidden_origin",
             "message": "Origin is not allowed to call ReelFinch local bridge."
@@ -805,7 +1248,7 @@ fn handle_http_request(
 
     let cors_origin = origin_header;
     if method.eq_ignore_ascii_case("OPTIONS") {
-        send_cors_preflight(stream, cors_origin);
+        send_cors_preflight(&mut stream, cors_origin);
         return true;
     }
 
@@ -814,7 +1257,7 @@ fn handle_http_request(
         Some(raw_len) => match raw_len.parse::<usize>() {
             Ok(v) if v <= MAX_BRIDGE_BODY_BYTES => v,
             Ok(_) => {
-                send_json(stream, 413, "Payload Too Large", cors_origin, &json!({
+                send_json(&mut stream, 413, "Payload Too Large", cors_origin, &json!({
                     "ok": false,
                     "error": "payload_too_large",
                     "message": "Request body exceeds 8192 byte limit."
@@ -822,7 +1265,7 @@ fn handle_http_request(
                 return false;
             }
             Err(_) => {
-                send_json(stream, 400, "Bad Request", cors_origin, &json!({
+                send_json(&mut stream, 400, "Bad Request", cors_origin, &json!({
                     "ok": false,
                     "error": "invalid_content_length"
                 }));
@@ -839,7 +1282,7 @@ fn handle_http_request(
         Vec::new()
     };
     if body.len() > MAX_BRIDGE_BODY_BYTES {
-        send_json(stream, 413, "Payload Too Large", cors_origin, &json!({
+        send_json(&mut stream, 413, "Payload Too Large", cors_origin, &json!({
             "ok": false,
             "error": "payload_too_large"
         }));
@@ -853,7 +1296,7 @@ fn handle_http_request(
             Ok(n) => {
                 body.extend_from_slice(&chunk[..n]);
                 if body.len() > MAX_BRIDGE_BODY_BYTES {
-                    send_json(stream, 413, "Payload Too Large", cors_origin, &json!({
+                    send_json(&mut stream, 413, "Payload Too Large", cors_origin, &json!({
                         "ok": false,
                         "error": "payload_too_large"
                     }));
@@ -868,7 +1311,7 @@ fn handle_http_request(
     // Already-paired tokens remain accepted on /v1/ping, /v1/folders, and /v1/enqueue for compatibility.
     if method == "POST" && target_path == "/v1/pair/request" {
         handler.on_legacy_extension_detected();
-        send_json(stream, 410, "Gone", cors_origin, &json!({
+        send_json(&mut stream, 410, "Gone", cors_origin, &json!({
             "ok": false,
             "error": "update_extension_required",
             "message": "Update the ReelFinch browser extension from Settings. Pairing codes are no longer used."
@@ -882,7 +1325,7 @@ fn handle_http_request(
             .and_then(|v| v.get("challenge_id").and_then(|s| s.as_str()).map(str::to_string))
             .unwrap_or_default();
         if challenge_id.is_empty() {
-            send_json(stream, 400, "Bad Request", cors_origin, &json!({
+            send_json(&mut stream, 400, "Bad Request", cors_origin, &json!({
                 "ok": false,
                 "error": "missing_challenge_id"
             }));
@@ -890,11 +1333,11 @@ fn handle_http_request(
         }
         let now = now_ms();
         let Ok(mut p) = pairing.lock() else {
-            send_json(stream, 500, "Internal Server Error", cors_origin, &json!({"ok": false}));
+            send_json(&mut stream, 500, "Internal Server Error", cors_origin, &json!({"ok": false}));
             return false;
         };
         let Some(pos) = p.challenges.iter().position(|c| c.challenge_id == challenge_id) else {
-            send_json(stream, 404, "Not Found", cors_origin, &json!({
+            send_json(&mut stream, 404, "Not Found", cors_origin, &json!({
                 "ok": false,
                 "error": "challenge_not_found",
                 "message": "Pairing challenge not found or expired."
@@ -905,7 +1348,7 @@ fn handle_http_request(
         if ch.expires_at_ms <= now {
             ch.consumed = true;
             ch.issued_token = None;
-            send_json(stream, 410, "Gone", cors_origin, &json!({
+            send_json(&mut stream, 410, "Gone", cors_origin, &json!({
                 "ok": false,
                 "error": "challenge_expired",
                 "message": "Pairing code expired. Request a new code."
@@ -914,7 +1357,7 @@ fn handle_http_request(
         }
         if ch.denied {
             ch.consumed = true;
-            send_json(stream, 403, "Forbidden", cors_origin, &json!({
+            send_json(&mut stream, 403, "Forbidden", cors_origin, &json!({
                 "ok": false,
                 "error": "pairing_denied",
                 "message": "Pairing was denied in ReelFinch."
@@ -922,7 +1365,7 @@ fn handle_http_request(
             return false;
         }
         if ch.consumed {
-            send_json(stream, 409, "Conflict", cors_origin, &json!({
+            send_json(&mut stream, 409, "Conflict", cors_origin, &json!({
                 "ok": false,
                 "error": "challenge_used",
                 "message": "Pairing challenge was already used."
@@ -930,7 +1373,7 @@ fn handle_http_request(
             return false;
         }
         if !ch.approved {
-            send_json(stream, 202, "Accepted", cors_origin, &json!({
+            send_json(&mut stream, 202, "Accepted", cors_origin, &json!({
                 "ok": true,
                 "status": "pending_approval",
                 "message": "Waiting for explicit approval in ReelFinch."
@@ -942,7 +1385,7 @@ fn handle_http_request(
         ch.consumed = true;
         match (token_opt, client_id_opt) {
             (Some(tok), Some(cid)) => {
-                send_json(stream, 200, "OK", cors_origin, &json!({
+                send_json(&mut stream, 200, "OK", cors_origin, &json!({
                     "ok": true,
                     "status": "paired",
                     "client_id": cid,
@@ -951,7 +1394,7 @@ fn handle_http_request(
                 return true;
             }
             _ => {
-                send_json(stream, 409, "Conflict", cors_origin, &json!({
+                send_json(&mut stream, 409, "Conflict", cors_origin, &json!({
                     "ok": false,
                     "error": "challenge_used"
                 }));
@@ -976,7 +1419,7 @@ fn handle_http_request(
     let session_ok = constant_time_token_eq(session_token, provided_token);
 
     if paired_client_id.is_none() && !session_ok {
-        send_json(stream, 401, "Unauthorized", cors_origin, &json!({
+        send_json(&mut stream, 401, "Unauthorized", cors_origin, &json!({
             "ok": false,
             "error": "unauthorized",
             "message": "Missing, invalid, or revoked bridge pairing token."
@@ -987,7 +1430,120 @@ fn handle_http_request(
     let browser_hdr = headers.get("x-reelfinch-browser").map(|s| sanitize_browser_label(s));
     handler.on_extension_contact(browser_hdr.as_deref());
 
+    if target_path == "/v1/probe" && method != "POST" {
+        send_json(&mut stream, 405, "Method Not Allowed", cors_origin, &json!({
+            "ok": false,
+            "error": "method_not_allowed"
+        }));
+        return false;
+    }
+
     match (method, target_path) {
+        ("POST", "/v1/probe") => {
+            if !session_ok {
+                send_json(&mut stream, 403, "Forbidden", cors_origin, &json!({
+                    "ok": false,
+                    "error": "session_token_required"
+                }));
+                return false;
+            }
+            if !handler.on_extension_allowed() {
+                send_json(&mut stream, 403, "Forbidden", cors_origin, &json!({
+                    "ok": false,
+                    "error": "extension_disabled"
+                }));
+                return false;
+            }
+            if !is_json_content_type(headers.get("content-type").map(String::as_str)) {
+                send_json(&mut stream, 415, "Unsupported Media Type", cors_origin, &json!({
+                    "ok": false,
+                    "error": "unsupported_media_type"
+                }));
+                return false;
+            }
+            let payload: BridgeProbeRequest = match serde_json::from_slice(&body) {
+                Ok(p) => p,
+                Err(_) => {
+                    send_json(&mut stream, 400, "Bad Request", cors_origin, &json!({
+                        "ok": false,
+                        "error": "invalid_url"
+                    }));
+                    return false;
+                }
+            };
+            if !is_valid_probe_request_id(&payload.request_id)
+                || !matches!(payload.scope.as_str(), "single" | "playlist")
+                || payload.url.trim().is_empty()
+                || payload.url.len() > 4096
+            {
+                send_json(&mut stream, 400, "Bad Request", cors_origin, &json!({
+                    "ok": false,
+                    "error": "invalid_url"
+                }));
+                return false;
+            }
+            let valid_url = match handler.on_validate_probe_url(&payload.url) {
+                Ok(u) => u,
+                Err(e) => {
+                    let (code, status, reason) = allowlisted_probe_error_code(&e.code);
+                    send_json(&mut stream, status, reason, cors_origin, &json!({
+                        "ok": false,
+                        "request_id": payload.request_id,
+                        "error": code
+                    }));
+                    return false;
+                }
+            };
+            let cors_owned = cors_origin.map(str::to_string);
+            let req_id = payload.request_id;
+            let scope = payload.scope;
+            let _ = thread::Builder::new()
+                .name("rf-probe-http".to_string())
+                .spawn(move || {
+                    let outcome = probe_coord.execute_or_join_with_abort(
+                        &valid_url,
+                        &scope,
+                        handler,
+                        PROBE_WAIT_TIMEOUT,
+                        || is_tcp_peer_disconnected(&stream),
+                    );
+                    let _ = stream.set_nonblocking(false);
+                    let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
+                    match outcome {
+                        Ok(out) => {
+                            send_json(
+                                &mut stream,
+                                200,
+                                "OK",
+                                cors_owned.as_deref(),
+                                &json!({
+                                    "ok": true,
+                                    "request_id": req_id,
+                                    "is_live": out.is_live,
+                                    "is_playlist": out.is_playlist,
+                                    "is_audio_only": out.is_audio_only,
+                                    "available_qualities": out.available_qualities
+                                }),
+                            );
+                        }
+                        Err(e) => {
+                            let (code, status, reason) = allowlisted_probe_error_code(&e.code);
+                            send_json(
+                                &mut stream,
+                                status,
+                                reason,
+                                cors_owned.as_deref(),
+                                &json!({
+                                    "ok": false,
+                                    "request_id": req_id,
+                                    "error": code
+                                }),
+                            );
+                        }
+                    }
+                });
+            true
+        }
         ("GET", "/v1/ping") => {
             let info = handler.on_ping();
             let theme = if info.theme.eq_ignore_ascii_case("light") {
@@ -996,7 +1552,7 @@ fn handle_http_request(
                 "dark"
             };
             let active_tasks: Vec<&PublicActiveTask> = info.active_tasks.iter().take(3).collect();
-            send_json(stream, 200, "OK", cors_origin, &json!({
+            send_json(&mut stream, 200, "OK", cors_origin, &json!({
                 "ok": true,
                 "app": "ReelFinch",
                 "version": env!("CARGO_PKG_VERSION"),
@@ -1026,7 +1582,7 @@ fn handle_http_request(
                             } else if low == "queue" || low == "download" {
                                 Some(low)
                             } else {
-                                send_json(stream, 400, "Bad Request", cors_origin, &json!({
+                                send_json(&mut stream, 400, "Bad Request", cors_origin, &json!({
                                     "ok": false,
                                     "error": "invalid_tab",
                                     "message": "Tab must be 'queue' or 'download'."
@@ -1035,7 +1591,7 @@ fn handle_http_request(
                             }
                         }
                         Some(_) => {
-                            send_json(stream, 400, "Bad Request", cors_origin, &json!({
+                            send_json(&mut stream, 400, "Bad Request", cors_origin, &json!({
                                 "ok": false,
                                 "error": "invalid_tab",
                                 "message": "Tab must be a string."
@@ -1044,7 +1600,7 @@ fn handle_http_request(
                         }
                     },
                     Err(e) => {
-                        send_json(stream, 400, "Bad Request", cors_origin, &json!({
+                        send_json(&mut stream, 400, "Bad Request", cors_origin, &json!({
                             "ok": false,
                             "error": "invalid_json",
                             "message": format!("Invalid JSON body: {e}")
@@ -1054,7 +1610,7 @@ fn handle_http_request(
                 }
             };
             handler.on_focus(tab.as_deref());
-            send_json(stream, 200, "OK", cors_origin, &json!({
+            send_json(&mut stream, 200, "OK", cors_origin, &json!({
                 "ok": true,
                 "focused": true,
                 "tab": tab
@@ -1063,7 +1619,7 @@ fn handle_http_request(
         }
         ("GET", "/v1/folders") => {
             if !handler.on_extension_allowed() {
-                send_json(stream, 403, "Forbidden", cors_origin, &json!({
+                send_json(&mut stream, 403, "Forbidden", cors_origin, &json!({
                     "ok": false,
                     "error": "extension_disabled",
                     "message": "Browser extension access is turned off in ReelFinch Settings."
@@ -1071,7 +1627,7 @@ fn handle_http_request(
                 return false;
             }
             let folders = handler.on_list_public_folders();
-            send_json(stream, 200, "OK", cors_origin, &json!({
+            send_json(&mut stream, 200, "OK", cors_origin, &json!({
                 "ok": true,
                 "folders": folders
             }));
@@ -1079,7 +1635,7 @@ fn handle_http_request(
         }
         ("POST", "/v1/folders/register") => {
             if !session_ok {
-                send_json(stream, 403, "Forbidden", cors_origin, &json!({
+                send_json(&mut stream, 403, "Forbidden", cors_origin, &json!({
                     "ok": false,
                     "error": "session_token_required",
                     "message": "Folder registration requires the local native host session."
@@ -1087,7 +1643,7 @@ fn handle_http_request(
                 return false;
             }
             if !handler.on_extension_allowed() {
-                send_json(stream, 403, "Forbidden", cors_origin, &json!({
+                send_json(&mut stream, 403, "Forbidden", cors_origin, &json!({
                     "ok": false,
                     "error": "extension_disabled",
                     "message": "Browser extension access is turned off in ReelFinch Settings."
@@ -1099,7 +1655,7 @@ fn handle_http_request(
                 .and_then(|v| v.get("path").and_then(|p| p.as_str()).map(str::to_string))
                 .unwrap_or_default();
             if raw_path.trim().is_empty() {
-                send_json(stream, 400, "Bad Request", cors_origin, &json!({
+                send_json(&mut stream, 400, "Bad Request", cors_origin, &json!({
                     "ok": false,
                     "error": "invalid_input",
                     "message": "Folder path is required."
@@ -1108,7 +1664,7 @@ fn handle_http_request(
             }
             match handler.on_register_folder(&raw_path) {
                 Ok(item) => {
-                    send_json(stream, 200, "OK", cors_origin, &json!({
+                    send_json(&mut stream, 200, "OK", cors_origin, &json!({
                         "ok": true,
                         "folder_id": item.folder_id,
                         "label": item.label,
@@ -1119,7 +1675,7 @@ fn handle_http_request(
                 Err(e) => {
                     let status = if e.code == "invalid_input" { 400 } else { 500 };
                     let reason = if status == 400 { "Bad Request" } else { "Internal Server Error" };
-                    send_json(stream, status, reason, cors_origin, &json!({
+                    send_json(&mut stream, status, reason, cors_origin, &json!({
                         "ok": false,
                         "error": e.code,
                         "message": e.message
@@ -1135,7 +1691,7 @@ fn handle_http_request(
                     p.persist(paired_file);
                 }
             }
-            send_json(stream, 200, "OK", cors_origin, &json!({
+            send_json(&mut stream, 200, "OK", cors_origin, &json!({
                 "ok": true,
                 "status": "unpaired"
             }));
@@ -1145,7 +1701,7 @@ fn handle_http_request(
             let payload: BridgeEnqueuePayload = match serde_json::from_slice(&body) {
                 Ok(p) => p,
                 Err(e) => {
-                    send_json(stream, 400, "Bad Request", cors_origin, &json!({
+                    send_json(&mut stream, 400, "Bad Request", cors_origin, &json!({
                         "ok": false,
                         "error": "invalid_json",
                         "message": format!("Invalid JSON body: {e}")
@@ -1154,7 +1710,7 @@ fn handle_http_request(
                 }
             };
             if let Err(e) = validate_media_url(&payload.url) {
-                send_json(stream, 400, "Bad Request", cors_origin, &json!({
+                send_json(&mut stream, 400, "Bad Request", cors_origin, &json!({
                     "ok": false,
                     "error": "invalid_url",
                     "message": e.message
@@ -1166,7 +1722,7 @@ fn handle_http_request(
                 if !clean_rid.is_empty() {
                     if let Ok(cache) = dedup.lock() {
                         if let Some(existing_tid) = cache.get(clean_rid) {
-                            send_json(stream, 200, "OK", cors_origin, &json!({
+                            send_json(&mut stream, 200, "OK", cors_origin, &json!({
                                 "ok": true,
                                 "status": "duplicate",
                                 "task_id": existing_tid,
@@ -1192,7 +1748,7 @@ fn handle_http_request(
                             cache.insert(rid, out.task_id.or(out.existing_task_id));
                         }
                     }
-                    send_json(stream, 200, "OK", cors_origin, &json!({
+                    send_json(&mut stream, 200, "OK", cors_origin, &json!({
                         "ok": true,
                         "status": out.status,
                         "task_id": out.task_id,
@@ -1217,7 +1773,7 @@ fn handle_http_request(
                         400 => "Bad Request",
                         _ => "Internal Server Error",
                     };
-                    send_json(stream, status, reason, cors_origin, &json!({
+                    send_json(&mut stream, status, reason, cors_origin, &json!({
                         "ok": false,
                         "error": e.code,
                         "message": e.message
@@ -1227,7 +1783,7 @@ fn handle_http_request(
             }
         }
         _ => {
-            send_json(stream, 404, "Not Found", cors_origin, &json!({
+            send_json(&mut stream, 404, "Not Found", cors_origin, &json!({
                 "ok": false,
                 "error": "not_found"
             }));
@@ -1553,6 +2109,382 @@ mod tests {
         }
 
         server.stop();
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    struct ProbeTestHandler {
+        allowed: AtomicBool,
+        probe_calls: AtomicU64,
+        gate: Arc<(Mutex<bool>, Condvar)>,
+        started_tx: Mutex<Option<std::sync::mpsc::Sender<()>>>,
+        live_mode: AtomicBool,
+        fail_mode: AtomicBool,
+        last_cancelled: AtomicBool,
+    }
+
+    impl ProbeTestHandler {
+        fn new(blocked: bool) -> Self {
+            Self {
+                allowed: AtomicBool::new(true),
+                probe_calls: AtomicU64::new(0),
+                gate: Arc::new((Mutex::new(!blocked), Condvar::new())),
+                started_tx: Mutex::new(None),
+                live_mode: AtomicBool::new(false),
+                fail_mode: AtomicBool::new(false),
+                last_cancelled: AtomicBool::new(false),
+            }
+        }
+
+        fn release_gate(&self) {
+            let (lock, cv) = &*self.gate;
+            if let Ok(mut open) = lock.lock() {
+                *open = true;
+                cv.notify_all();
+            }
+        }
+    }
+
+    impl BridgeHandler for ProbeTestHandler {
+        fn on_ping(&self) -> BridgePingInfo {
+            BridgePingInfo {
+                active_count: 0,
+                in_tray: false,
+                theme: "dark".to_string(),
+                default_quality: "1080".to_string(),
+                active_tasks: Vec::new(),
+            }
+        }
+        fn on_enqueue(&self, _payload: BridgeEnqueuePayload) -> Result<BridgeEnqueueOutcome, AppError> {
+            Ok(BridgeEnqueueOutcome {
+                status: "enqueued".to_string(),
+                task_id: Some(77),
+                existing_task_id: None,
+                message: None,
+            })
+        }
+        fn on_extension_allowed(&self) -> bool {
+            self.allowed.load(Ordering::Acquire)
+        }
+        fn on_validate_probe_url(&self, raw_url: &str) -> Result<String, AppError> {
+            validate_extension_probe_url(raw_url, false)
+        }
+        fn on_probe(
+            &self,
+            _url: &str,
+            scope: &str,
+            controller: &ProbeController,
+        ) -> Result<BridgeProbeOutcome, AppError> {
+            self.probe_calls.fetch_add(1, Ordering::SeqCst);
+            let dummy_job = Arc::new(crate::job::JobHandle::new().unwrap());
+            let req_seq = controller.begin_probe(dummy_job);
+            if let Ok(mut tx_g) = self.started_tx.lock() {
+                if let Some(tx) = tx_g.take() {
+                    let _ = tx.send(());
+                }
+            }
+            let (lock, cv) = &*self.gate;
+            let mut open = lock.lock().unwrap();
+            while !*open {
+                if !controller.is_latest(req_seq) {
+                    self.last_cancelled.store(true, Ordering::Release);
+                    return Err(AppError::new("cancelled", r"C:\Users\Public\stderr_leak.txt"));
+                }
+                let (next, _) = cv.wait_timeout(open, Duration::from_millis(20)).unwrap();
+                open = next;
+            }
+            if !controller.is_latest(req_seq) {
+                self.last_cancelled.store(true, Ordering::Release);
+                return Err(AppError::new("cancelled", "cancelled"));
+            }
+            if self.fail_mode.load(Ordering::Acquire) {
+                return Err(AppError::process(r"stderr C:\Users\Public\yt-dlp.exe failed"));
+            }
+            let is_live = self.live_mode.load(Ordering::Acquire);
+            Ok(BridgeProbeOutcome {
+                is_live,
+                is_playlist: scope == "playlist",
+                is_audio_only: false,
+                available_qualities: vec![
+                    PublicQualityOption {
+                        id: "2160".to_string(),
+                        height: Some(2160),
+                        filesize_approx: Some(120_000_000),
+                    },
+                    PublicQualityOption {
+                        id: "1080".to_string(),
+                        height: Some(1080),
+                        filesize_approx: Some(44_040_192),
+                    },
+                    PublicQualityOption {
+                        id: "360".to_string(),
+                        height: Some(360),
+                        filesize_approx: Some(11_000_000),
+                    },
+                    PublicQualityOption {
+                        id: "mp3".to_string(),
+                        height: None,
+                        filesize_approx: Some(5_033_165),
+                    },
+                ],
+            })
+        }
+    }
+
+    #[test]
+    fn rf29_probe_enforces_auth_disabled_validation_and_zero_leak() {
+        let tmp = std::env::temp_dir().join(format!("rf29_probe_auth_{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let handler = Arc::new(ProbeTestHandler::new(false));
+        let server = LocalBridgeServer::start(tmp.join("bridge.json"), Some(0), handler.clone()).unwrap();
+        let port = server.port();
+        let token = server.token().to_string();
+
+        // Wrong HTTP method -> 405
+        let (c_meth, _) = raw_http(
+            port,
+            &format!("GET /v1/probe HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-REELFINCH-Token: {token}\r\nConnection: close\r\n\r\n"),
+        );
+        assert_eq!(c_meth, 405);
+
+        // Wrong Content-Type -> 415
+        let body = r#"{"request_id":"p1","scope":"single","url":"https://www.youtube.com/watch?v=abcdefghijk"}"#;
+        let (c_ct, _) = raw_http(
+            port,
+            &format!("POST /v1/probe HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-REELFINCH-Token: {token}\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()),
+        );
+        assert_eq!(c_ct, 415);
+
+        // Unknown field rejected by deny_unknown_fields -> 400
+        let bad_field = r#"{"request_id":"p1","scope":"single","url":"https://www.youtube.com/watch?v=abcdefghijk","extra":1}"#;
+        let (c_extra, _) = raw_http(
+            port,
+            &format!("POST /v1/probe HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-REELFINCH-Token: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{bad_field}", bad_field.len()),
+        );
+        assert_eq!(c_extra, 400);
+
+        // Valid request populates cache and preserves exact numeric heights (2160, 1080, 360, mp3)
+        let (c_ok, b_ok) = raw_http(
+            port,
+            &format!("POST /v1/probe HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-REELFINCH-Token: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()),
+        );
+        assert_eq!(c_ok, 200);
+        let parsed: serde_json::Value = serde_json::from_str(&b_ok).unwrap();
+        assert_eq!(parsed["ok"], true);
+        assert_eq!(parsed["request_id"], "p1");
+        let obj = parsed.as_object().unwrap();
+        assert_eq!(obj.len(), 6);
+        assert!(b_ok.contains("\"2160\""));
+        assert!(b_ok.contains("\"360\""));
+        assert!(!b_ok.contains("title"));
+        assert!(!b_ok.contains("C:\\"));
+
+        // Second request with different request_id hits cache (still 1 call) and preserves new request_id
+        let body2 = r#"{"request_id":"p2","scope":"single","url":"https://www.youtube.com/watch?v=abcdefghijk&si=tracking"}"#;
+        let (c_hit, b_hit) = raw_http(
+            port,
+            &format!("POST /v1/probe HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-REELFINCH-Token: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body2}", body2.len()),
+        );
+        assert_eq!(c_hit, 200);
+        let parsed2: serde_json::Value = serde_json::from_str(&b_hit).unwrap();
+        assert_eq!(parsed2["request_id"], "p2");
+        assert_eq!(handler.probe_calls.load(Ordering::SeqCst), 1);
+
+        // Disabling extension blocks EVEN cached URL before cache hit
+        handler.allowed.store(false, Ordering::Release);
+        let (c_dis, b_dis) = raw_http(
+            port,
+            &format!("POST /v1/probe HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-REELFINCH-Token: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body2}", body2.len()),
+        );
+        assert_eq!(c_dis, 403);
+        assert!(b_dis.contains("extension_disabled"));
+        handler.allowed.store(true, Ordering::Release);
+
+        // Failure never leaks raw paths or stderr and is never negatively cached
+        server.invalidate_probe_cache();
+        handler.fail_mode.store(true, Ordering::Release);
+        let (c_err, b_err) = raw_http(
+            port,
+            &format!("POST /v1/probe HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-REELFINCH-Token: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()),
+        );
+        assert_eq!(c_err, 422);
+        assert!(b_err.contains("probe_unavailable"));
+        assert!(!b_err.contains("Users"));
+        assert!(!b_err.contains("stderr"));
+        handler.fail_mode.store(false, Ordering::Release);
+        let (c_rec, _) = raw_http(
+            port,
+            &format!("POST /v1/probe HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-REELFINCH-Token: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()),
+        );
+        assert_eq!(c_rec, 200);
+
+        server.stop();
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn rf29_probe_nonblocking_coalescing_disconnect_and_ttl_eviction() {
+        let tmp = std::env::temp_dir().join(format!("rf29_probe_conc_{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let handler = Arc::new(ProbeTestHandler::new(true));
+        let (tx, rx) = std::sync::mpsc::channel();
+        *handler.started_tx.lock().unwrap() = Some(tx);
+        let server = LocalBridgeServer::start(tmp.join("bridge.json"), Some(0), handler.clone()).unwrap();
+        let port = server.port();
+        let token = server.token().to_string();
+
+        let mk_probe = |rid: &str| {
+            let b = format!(r#"{{"request_id":"{rid}","scope":"single","url":"https://www.youtube.com/watch?v=coalesce123"}}"#);
+            format!("POST /v1/probe HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-REELFINCH-Token: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}", b.len())
+        };
+
+        // Hold two coalesced probes open simultaneously
+        let req_a = mk_probe("subA");
+        let req_b = mk_probe("subB");
+        let t1 = thread::spawn(move || raw_http(port, &req_a));
+        rx.recv_timeout(Duration::from_secs(3)).expect("probe A started");
+        let t2 = thread::spawn(move || raw_http(port, &req_b));
+        thread::sleep(Duration::from_millis(60));
+
+        // While probe is held open, /v1/ping, /v1/folders, and /v1/enqueue must respond immediately!
+        let t_ping = Instant::now();
+        let (c_ping, _) = raw_http(
+            port,
+            &format!("GET /v1/ping HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-REELFINCH-Token: {token}\r\nConnection: close\r\n\r\n"),
+        );
+        let (c_fld, _) = raw_http(
+            port,
+            &format!("GET /v1/folders HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-REELFINCH-Token: {token}\r\nConnection: close\r\n\r\n"),
+        );
+        let enq = r#"{"url":"https://www.youtube.com/watch?v=other123456","mode":"video","quality":"2160","request_id":"enq1"}"#;
+        let (c_enq, _) = raw_http(
+            port,
+            &format!("POST /v1/enqueue HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-REELFINCH-Token: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{enq}", enq.len()),
+        );
+        assert_eq!(c_ping, 200);
+        assert_eq!(c_fld, 200);
+        assert_eq!(c_enq, 200);
+        assert!(t_ping.elapsed() < Duration::from_secs(2));
+
+        // Release gate -> BOTH subscribers get 200 with their own request_id from ONE extraction!
+        handler.release_gate();
+        let (ca, ba) = t1.join().unwrap();
+        let (cb, bb) = t2.join().unwrap();
+        assert_eq!(ca, 200);
+        assert_eq!(cb, 200);
+        assert!(ba.contains("\"subA\""));
+        assert!(bb.contains("\"subB\""));
+        assert_eq!(handler.probe_calls.load(Ordering::SeqCst), 1);
+        server.stop();
+
+        // Direct coordinator tests: fake clock TTL expiry, 128-entry cap, live skip, subscriber cancel
+        let clock = Arc::new(AtomicU64::new(1000));
+        let clock_c = Arc::clone(&clock);
+        let coord = Arc::new(BridgeProbeCoordinator::with_clock(
+            Arc::new(move || clock_c.load(Ordering::Acquire)),
+            300,
+            3,
+        ));
+        let h2 = Arc::new(ProbeTestHandler::new(false));
+        let r1 = coord
+            .execute_or_join("https://www.youtube.com/watch?v=ttl00000001", "single", h2.clone(), Duration::from_secs(2))
+            .unwrap();
+        assert!(!r1.is_live);
+        assert_eq!(h2.probe_calls.load(Ordering::SeqCst), 1);
+
+        // Within 300s -> cache hit
+        clock.store(1299, Ordering::Release);
+        let _ = coord
+            .execute_or_join("https://www.youtube.com/watch?v=ttl00000001", "single", h2.clone(), Duration::from_secs(2))
+            .unwrap();
+        assert_eq!(h2.probe_calls.load(Ordering::SeqCst), 1);
+
+        // At 300s -> expired -> re-probes
+        clock.store(1300, Ordering::Release);
+        let _ = coord
+            .execute_or_join("https://www.youtube.com/watch?v=ttl00000001", "single", h2.clone(), Duration::from_secs(2))
+            .unwrap();
+        assert_eq!(h2.probe_calls.load(Ordering::SeqCst), 2);
+
+        // Live streams skip caching
+        h2.live_mode.store(true, Ordering::Release);
+        let _ = coord
+            .execute_or_join("https://www.youtube.com/watch?v=live0000001", "single", h2.clone(), Duration::from_secs(2))
+            .unwrap();
+        let _ = coord
+            .execute_or_join("https://www.youtube.com/watch?v=live0000001", "single", h2.clone(), Duration::from_secs(2))
+            .unwrap();
+        assert_eq!(h2.probe_calls.load(Ordering::SeqCst), 4);
+        h2.live_mode.store(false, Ordering::Release);
+
+        // Bounded eviction (cap=3): adding 4 distinct URLs evicts oldest
+        for i in 1..=4 {
+            let u = format!("https://www.youtube.com/watch?v=cap0000000{i}");
+            let _ = coord.execute_or_join(&u, "single", h2.clone(), Duration::from_secs(2)).unwrap();
+        }
+        let calls_before = h2.probe_calls.load(Ordering::SeqCst);
+        let _ = coord
+            .execute_or_join("https://www.youtube.com/watch?v=cap00000001", "single", h2.clone(), Duration::from_secs(2))
+            .unwrap();
+        assert_eq!(h2.probe_calls.load(Ordering::SeqCst), calls_before + 1);
+
+        // One of two subscribers cancels -> shared job continues for subscriber 2
+        let h3 = Arc::new(ProbeTestHandler::new(true));
+        let (tx3, rx3) = std::sync::mpsc::channel();
+        *h3.started_tx.lock().unwrap() = Some(tx3);
+        let coord_c1 = Arc::clone(&coord);
+        let h3_c1 = Arc::clone(&h3);
+        let abort1 = Arc::new(AtomicBool::new(false));
+        let abort1_c = Arc::clone(&abort1);
+        let j1 = thread::spawn(move || {
+            coord_c1.execute_or_join_with_abort(
+                "https://www.youtube.com/watch?v=shared00001",
+                "single",
+                h3_c1,
+                Duration::from_secs(3),
+                move || abort1_c.load(Ordering::Acquire),
+            )
+        });
+        rx3.recv_timeout(Duration::from_secs(2)).unwrap();
+        let coord_c2 = Arc::clone(&coord);
+        let h3_c2 = Arc::clone(&h3);
+        let j2 = thread::spawn(move || {
+            coord_c2.execute_or_join(
+                "https://www.youtube.com/watch?v=shared00001",
+                "single",
+                h3_c2,
+                Duration::from_secs(3),
+            )
+        });
+        thread::sleep(Duration::from_millis(40));
+        abort1.store(true, Ordering::Release);
+        assert!(j1.join().unwrap().is_err());
+        assert!(!h3.last_cancelled.load(Ordering::Acquire));
+        h3.release_gate();
+        assert!(j2.join().unwrap().is_ok());
+
+        // Lone subscriber cancels -> controller IS cancelled
+        let h4 = Arc::new(ProbeTestHandler::new(true));
+        let (tx4, rx4) = std::sync::mpsc::channel();
+        *h4.started_tx.lock().unwrap() = Some(tx4);
+        let abort_lone = Arc::new(AtomicBool::new(false));
+        let abort_lone_c = Arc::clone(&abort_lone);
+        let coord_c4 = Arc::clone(&coord);
+        let h4_c = Arc::clone(&h4);
+        let j4 = thread::spawn(move || {
+            coord_c4.execute_or_join_with_abort(
+                "https://www.youtube.com/watch?v=lonecancel1",
+                "single",
+                h4_c,
+                Duration::from_secs(3),
+                move || abort_lone_c.load(Ordering::Acquire),
+            )
+        });
+        rx4.recv_timeout(Duration::from_secs(2)).unwrap();
+        abort_lone.store(true, Ordering::Release);
+        assert!(j4.join().unwrap().is_err());
+        thread::sleep(Duration::from_millis(60));
+        assert!(h4.last_cancelled.load(Ordering::Acquire));
+
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

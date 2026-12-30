@@ -58,8 +58,9 @@ import { SearchView } from "./components/SearchView";
 import { OptionRow, Segmented, SettingsTabs, type SettingsTab } from "./components/SettingsControls";
 import {
   FinchError,
-  FinchIdle,
+  FinchLibraryEmpty,
   FinchPreview,
+  FinchQueueEmpty,
   FinchSaved,
   FinchSaving,
 } from "./components/Illustrations";
@@ -377,6 +378,10 @@ export default function App() {
   const [runtimeMode, setRuntimeMode] = useState<RuntimeModeInfo | null>(null);
   const [appUpdate, setAppUpdate] = useState<AppUpdateStatus | null>(null);
   const [appUpdateBusy, setAppUpdateBusy] = useState(false);
+  const appUpdateBusyRef = useRef(false);
+  const appUpdateStatusRef = useRef<string | null>(null);
+  appUpdateBusyRef.current = appUpdateBusy;
+  appUpdateStatusRef.current = appUpdate?.status ?? null;
   const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
   const [updateDialogMode, setUpdateDialogMode] = useState<UpdateDialogViewMode>("available");
   const [whatsNewPayload, setWhatsNewPayload] = useState<WhatsNewPayload | null>(null);
@@ -596,6 +601,13 @@ export default function App() {
             void invoke("reveal_main_window").catch(() => {});
           });
         });
+        void invoke<string | null>("take_pending_main_action")
+          .then((pendingAct) => {
+            if (mounted && pendingAct) {
+              dispatchMainActionRef.current(pendingAct);
+            }
+          })
+          .catch(() => {});
         if (handoffs.length > 0) {
           const last = handoffs[handoffs.length - 1];
           if (last.kind === "batch_file" && last.urls.length > 0) {
@@ -673,6 +685,18 @@ export default function App() {
     void listen<string>("rf://navigate-tab", (ev) => {
       const target = ev.payload;
       if (target === "queue" || target === "download") setView(target);
+    }).then((fn) => unsubs.push(fn));
+    void listen<string>("rf-main-action", (ev) => {
+      if (ev.payload) {
+        void invoke<string | null>("take_pending_main_action").catch(() => null);
+        dispatchMainActionRef.current(ev.payload);
+      }
+    }).then((fn) => unsubs.push(fn));
+    void listen<{ kind?: string; body?: string }>("rf-notification", (ev) => {
+      const body = ev.payload?.body?.trim();
+      if (body && ev.payload?.kind === "error") {
+        pushToast("err", body);
+      }
     }).then((fn) => unsubs.push(fn));
     void invoke<HotkeyStatus>("get_global_hotkey_status")
       .then((hs) => {
@@ -1271,6 +1295,41 @@ export default function App() {
     };
   }, [activePreview?.available_qualities, format, selectedQuality, showAllQualities]);
 
+  const handleCheckAppUpdate = useCallback(() => {
+    const stNow = appUpdateStatusRef.current;
+    if (appUpdateBusyRef.current || stNow === "downloading" || stNow === "applying") {
+      return;
+    }
+    setAppUpdateBusy(true);
+    void invoke<AppUpdateStatus>("check_app_update")
+      .then((res) => {
+        setAppUpdate(res);
+        if (res.update_available) {
+          setUpdateDialogMode("available");
+          setUpdateDialogOpen(true);
+        }
+      })
+      .catch((err) => {
+        const msg = extractError(err);
+        setAppUpdate((prev) => ({
+          current_version: prev?.current_version ?? runtimeMode?.app_version ?? "1.1.3",
+          package_kind: prev?.package_kind ?? (runtimeMode?.is_portable ? "portable" : "installer"),
+          status: "error",
+          latest_version: prev?.latest_version ?? null,
+          update_available: prev?.update_available ?? false,
+          staged_path: prev?.staged_path ?? null,
+          manifest_url: prev?.manifest_url ?? null,
+          last_message: msg,
+          error_code: "rejected",
+        }));
+      })
+      .finally(() => setAppUpdateBusy(false));
+  }, [runtimeMode?.app_version, runtimeMode?.is_portable]);
+
+  const handlePasteUrlRef = useRef<() => Promise<void>>(async () => {});
+  const handleCheckAppUpdateRef = useRef<() => void>(() => {});
+  const dispatchMainActionRef = useRef<(action: string) => void>(() => {});
+
   const handlePasteUrl = useCallback(async () => {
     let text: string;
     try {
@@ -1292,6 +1351,38 @@ export default function App() {
       lastAutoProbedUrlRef.current = "";
     }
   }, [clearAutoProbeTimer, handleInspectUrl, pushToast, s.pasteEmpty, s.pasteFailed, updateUrlInput]);
+
+  handlePasteUrlRef.current = handlePasteUrl;
+  handleCheckAppUpdateRef.current = handleCheckAppUpdate;
+  dispatchMainActionRef.current = (action: string) => {
+    if (action === "paste_and_preview") {
+      setView("download");
+      const runPaste = () => {
+        window.focus();
+        if (document.hasFocus()) {
+          void handlePasteUrlRef.current();
+          return;
+        }
+        let ran = false;
+        const finish = () => {
+          if (ran) return;
+          ran = true;
+          window.removeEventListener("focus", onFocus);
+          void handlePasteUrlRef.current();
+        };
+        const onFocus = () => {
+          window.requestAnimationFrame(finish);
+        };
+        window.addEventListener("focus", onFocus, { once: true });
+        window.setTimeout(finish, 180);
+      };
+      window.requestAnimationFrame(() => window.requestAnimationFrame(runPaste));
+    } else if (action === "check_for_updates") {
+      setView("settings");
+      setSettingsTab("network");
+      handleCheckAppUpdateRef.current();
+    }
+  };
 
   const buildCurrentOptions = useCallback((): DownloadOptions => {
     const startSecs = trimStartText.trim() ? parseHms(trimStartText) : null;
@@ -2673,7 +2764,7 @@ export default function App() {
 
             {!hasAnyTask ? (
               <section className="card empty-state" id="queue-empty">
-                <FinchIdle size={160} />
+                <FinchQueueEmpty size={160} />
                 <h3>{s.queueEmptyTitle}</h3>
                 <p>{s.queueEmptyBody}</p>
                 <button type="button" className="btn btn-cta" onClick={() => setView("download")}>
@@ -2976,7 +3067,7 @@ export default function App() {
 
               {libraryItems.length === 0 ? (
                 <div className="empty-state">
-                  <FinchIdle size={140} />
+                  <FinchLibraryEmpty size={140} />
                   <h3>{s.libraryEmptyTitle}</h3>
                   <p>{s.libraryEmptyBody}</p>
                 </div>
@@ -3747,32 +3838,7 @@ export default function App() {
                           id="btn-check-app-update"
                           className="btn"
                           disabled={appUpdateBusy || appUpdate?.status === "downloading" || appUpdate?.status === "applying"}
-                          onClick={() => {
-                            setAppUpdateBusy(true);
-                            void invoke<AppUpdateStatus>("check_app_update")
-                              .then((res) => {
-                                setAppUpdate(res);
-                                if (res.update_available) {
-                                  setUpdateDialogMode("available");
-                                  setUpdateDialogOpen(true);
-                                }
-                              })
-                              .catch((err) => {
-                                const msg = extractError(err);
-                                setAppUpdate((prev) => ({
-                                  current_version: prev?.current_version ?? runtimeMode?.app_version ?? "1.1.0",
-                                  package_kind: prev?.package_kind ?? (runtimeMode?.is_portable ? "portable" : "installer"),
-                                  status: "error",
-                                  latest_version: prev?.latest_version ?? null,
-                                  update_available: prev?.update_available ?? false,
-                                  staged_path: prev?.staged_path ?? null,
-                                  manifest_url: prev?.manifest_url ?? null,
-                                  last_message: msg,
-                                  error_code: "rejected",
-                                }));
-                              })
-                              .finally(() => setAppUpdateBusy(false));
-                          }}
+                          onClick={handleCheckAppUpdate}
                         >
                           <IconRefresh />
                           <span>{s.appUpdaterCheckBtn}</span>

@@ -219,6 +219,253 @@ pub struct AppState {
     pub last_extension_contact_ms: Arc<AtomicU64>,
     pub last_extension_browser: Arc<Mutex<Option<String>>>,
     pub legacy_extension_detected: Arc<AtomicBool>,
+    pub tray_popover_anchor: Arc<Mutex<Option<(i32, i32)>>>,
+    pub tray_popover_size_dip: Arc<Mutex<(f64, f64)>>,
+    pub tray_popover_last_shown_ms: Arc<AtomicU64>,
+    pub pending_main_action: Arc<Mutex<Option<String>>>,
+    pub channels_check_in_flight: Arc<AtomicBool>,
+}
+
+fn require_main_window(window: &tauri::WebviewWindow) -> Result<(), AppError> {
+    if window.label() != "main" {
+        return Err(AppError::new(
+            "forbidden_window",
+            "This action is only available from the main ReelFinch window.",
+        ));
+    }
+    Ok(())
+}
+
+fn require_tray_popover_window(window: &tauri::WebviewWindow) -> Result<(), AppError> {
+    if window.label() != tray::TRAY_POPOVER_LABEL {
+        return Err(AppError::new(
+            "forbidden_window",
+            "This action is only available from the tray popover.",
+        ));
+    }
+    Ok(())
+}
+
+fn require_non_tray_window(window: &tauri::WebviewWindow) -> Result<(), AppError> {
+    if window.label() == tray::TRAY_POPOVER_LABEL {
+        return Err(AppError::new(
+            "forbidden_window",
+            "This action is not permitted from the tray popover.",
+        ));
+    }
+    Ok(())
+}
+
+fn build_current_tray_popover_snapshot(st: &AppState) -> tray::TrayPopoverSnapshot {
+    let settings = st.store.load_settings().ok();
+    let lang = settings.as_ref().map(|s| s.language).unwrap_or(Language::Ar);
+    let privacy = settings
+        .as_ref()
+        .map(|s| s.notification_privacy_mode)
+        .unwrap_or(false);
+    let reduced_motion = settings
+        .as_ref()
+        .map(|s| s.reduced_motion)
+        .unwrap_or(false);
+    let (resolved_dark, pure_variant) = settings
+        .as_ref()
+        .map(resolve_titlebar_theme)
+        .unwrap_or((true, false));
+    let (tasks, conflicts): (Vec<TaskRecord>, HashSet<u64>) = st
+        .queue
+        .lock()
+        .ok()
+        .map(|q| {
+            let cs = q.pending_conflicts().iter().map(|c| c.task_id).collect();
+            (q.tasks().to_vec(), cs)
+        })
+        .unwrap_or_default();
+    let has_enabled_channels = monitor::has_enabled_subscriptions(&st.store);
+    let channels_checking = st.channels_check_in_flight.load(Ordering::Acquire);
+    tray::build_tray_popover_snapshot(
+        env!("CARGO_PKG_VERSION"),
+        lang,
+        resolved_dark,
+        pure_variant,
+        reduced_motion,
+        privacy,
+        &tasks,
+        &conflicts,
+        has_enabled_channels,
+        channels_checking,
+    )
+}
+
+fn emit_tray_popover_snapshot_if_visible(app: &AppHandle, st: &AppState) {
+    if let Some(pop) = app.get_webview_window(tray::TRAY_POPOVER_LABEL) {
+        if pop.is_visible().unwrap_or(false) {
+            let snap = build_current_tray_popover_snapshot(st);
+            let _ = app.emit_to(tray::TRAY_POPOVER_LABEL, "rf-tray-popover-snapshot", snap);
+        }
+    }
+}
+
+fn place_tray_popover_window(
+    app: &AppHandle,
+    win: &tauri::WebviewWindow,
+    click_phys: (i32, i32),
+    size_dip: (f64, f64),
+) {
+    let monitors = tray::collect_tauri_monitor_metrics(app);
+    if let Some((work_area, scale)) = tray::select_monitor_work_area(click_phys, &monitors) {
+        let placement = tray::compute_tray_popover_placement(click_phys, work_area, scale, size_dip);
+        let _ = win.set_size(tauri::Size::Physical(tauri::PhysicalSize::new(
+            placement.width,
+            placement.height,
+        )));
+        let _ = win.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(
+            placement.x,
+            placement.y,
+        )));
+    }
+}
+
+fn ensure_and_toggle_tray_popover(app: &AppHandle, click_phys: (i32, i32)) {
+    let st = app.state::<AppState>();
+    if let Some(win) = app.get_webview_window(tray::TRAY_POPOVER_LABEL) {
+        if win.is_visible().unwrap_or(false) {
+            let _ = win.hide();
+            return;
+        }
+        if let Ok(mut g) = st.tray_popover_anchor.lock() {
+            *g = Some(click_phys);
+        }
+        let snap = build_current_tray_popover_snapshot(&st);
+        let (bg, _) = window_bg_for_theme(snap.resolved_dark, snap.pure_variant);
+        let _ = win.set_background_color(Some(bg));
+        let size_dip = st
+            .tray_popover_size_dip
+            .lock()
+            .ok()
+            .map(|g| *g)
+            .unwrap_or((tray::TRAY_POPOVER_WIDTH_DIP, tray::TRAY_POPOVER_DEFAULT_HEIGHT_DIP));
+        let _ = app.emit_to(tray::TRAY_POPOVER_LABEL, "rf-tray-popover-snapshot", snap);
+        place_tray_popover_window(app, &win, click_phys, size_dip);
+        st.tray_popover_last_shown_ms
+            .store(now_ms(), Ordering::Release);
+        let _ = win.show();
+        let _ = win.set_focus();
+        return;
+    }
+
+    if let Ok(mut g) = st.tray_popover_anchor.lock() {
+        *g = Some(click_phys);
+    }
+    let snap = build_current_tray_popover_snapshot(&st);
+    let (bg, bg_hex) = window_bg_for_theme(snap.resolved_dark, snap.pure_variant);
+    let theme_str = if snap.resolved_dark { "dark" } else { "light" };
+    let var_str = if snap.pure_variant { "pure" } else { "default" };
+    let lang_str = match snap.language {
+        Language::En => "en",
+        Language::Ar => "ar",
+    };
+    let dir_str = match snap.language {
+        Language::En => "ltr",
+        Language::Ar => "rtl",
+    };
+    let init_script = format!(
+        "(function(){{var r=document.documentElement;if(!r)return;r.dataset.theme='{theme_str}';r.dataset.variant='{var_str}';r.lang='{lang_str}';r.dir='{dir_str}';r.style.backgroundColor='{bg_hex}';r.style.colorScheme='{theme_str}';var s=document.createElement('style');s.id='rf-boot-bg';s.textContent='html,body{{background-color:{bg_hex}!important;overflow:hidden;}}';(document.head||r).appendChild(s);}})();"
+    );
+    let url = tauri::WebviewUrl::App("index.html?view=tray-popover".into());
+    let built = tauri::WebviewWindowBuilder::new(app, tray::TRAY_POPOVER_LABEL, url)
+        .title("ReelFinch")
+        .inner_size(
+            tray::TRAY_POPOVER_WIDTH_DIP,
+            tray::TRAY_POPOVER_DEFAULT_HEIGHT_DIP,
+        )
+        .resizable(false)
+        .decorations(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .visible(false)
+        .background_color(bg)
+        .initialization_script(&init_script)
+        .build();
+
+    if let Ok(win) = built {
+        #[cfg(windows)]
+        {
+            if let Ok(hwnd) = win.hwnd() {
+                unsafe {
+                    use windows_sys::Win32::UI::WindowsAndMessaging::{
+                        GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_TOOLWINDOW,
+                    };
+                    let raw = hwnd.0 as windows_sys::Win32::Foundation::HWND;
+                    let ex = GetWindowLongPtrW(raw, GWL_EXSTYLE);
+                    let _ = SetWindowLongPtrW(raw, GWL_EXSTYLE, ex | (WS_EX_TOOLWINDOW as isize));
+                }
+            }
+        }
+        let app_ev = app.clone();
+        win.on_window_event(move |event| {
+            if let tauri::WindowEvent::Focused(false) = event {
+                let st_ev = app_ev.state::<AppState>();
+                let shown_at = st_ev.tray_popover_last_shown_ms.load(Ordering::Acquire);
+                if now_ms().saturating_sub(shown_at) >= 180 {
+                    if let Some(w) = app_ev.get_webview_window(tray::TRAY_POPOVER_LABEL) {
+                        let _ = w.hide();
+                    }
+                }
+            }
+        });
+        let size_dip = st
+            .tray_popover_size_dip
+            .lock()
+            .ok()
+            .map(|g| *g)
+            .unwrap_or((tray::TRAY_POPOVER_WIDTH_DIP, tray::TRAY_POPOVER_DEFAULT_HEIGHT_DIP));
+        place_tray_popover_window(app, &win, click_phys, size_dip);
+        st.tray_popover_last_shown_ms
+            .store(now_ms(), Ordering::Release);
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+}
+
+fn surface_tray_action_error(
+    app: &AppHandle,
+    st: &AppState,
+    code: &str,
+    ar_msg: &str,
+    en_msg: &str,
+) {
+    let lang = st
+        .store
+        .load_settings()
+        .map(|s| s.language)
+        .unwrap_or(Language::Ar);
+    let body = match lang {
+        Language::Ar => ar_msg.to_string(),
+        Language::En => en_msg.to_string(),
+    };
+    let toast_notice = notifications::CompletionNotice {
+        title: "ReelFinch".to_string(),
+        body: body.clone(),
+        item_count: 1,
+        privacy_masked: false,
+        filepath: None,
+        folder: None,
+        is_grouped: false,
+    };
+    if !clipboard::is_fullscreen_or_busy() {
+        notifications::show_windows_toast(&toast_notice);
+    }
+    let _ = app.emit_to(
+        "main",
+        "rf-notification",
+        serde_json::json!({
+            "id": format!("tray-err-{code}-{}", now_ms()),
+            "kind": "error",
+            "title": "ReelFinch",
+            "body": body,
+            "created_at_ms": now_ms(),
+        }),
+    );
 }
 
 fn main_hwnd_isize(app: &AppHandle) -> isize {
@@ -278,7 +525,7 @@ fn sync_taskbar_and_tray(
         if hwnd != 0 {
             let _ = taskbar::apply_taskbar_state_to_hwnd(hwnd, &tb_state);
         }
-        let _ = app.emit("rf-taskbar-updated", tb_state);
+        let _ = app.emit_to("main", "rf-taskbar-updated", tb_state);
     }
 
     let now = now_ms();
@@ -286,11 +533,13 @@ fn sync_taskbar_and_tray(
     if force_tray || now.saturating_sub(prev) >= 1000 {
         last_tray_ms.store(now, Ordering::Release);
         tray::refresh_tray_progress(app, lang, tasks, privacy);
+        let st_ref = app.state::<AppState>();
+        emit_tray_popover_snapshot_if_visible(app, &st_ref);
     }
 }
 
 fn show_clipboard_prompt_window(app: &AppHandle, offer: &ClipboardPromptEvent) {
-    let _ = app.emit("rf-clipboard-offer", offer.clone());
+    let _ = app.emit_to("clipboard-prompt", "rf-clipboard-offer", offer.clone());
     if let Some(win) = app.get_webview_window("clipboard-prompt") {
         let _ = win.show();
         return;
@@ -392,7 +641,7 @@ fn trigger_global_hotkey_paste(app: &AppHandle) {
         if let Ok(mut pending) = st.pending_handoffs.lock() {
             pending.push(evt.clone());
         }
-        let _ = app.emit("rf-inbound-handoff", evt);
+        let _ = app.emit_to("main", "rf-inbound-handoff", evt);
     }
 }
 
@@ -401,7 +650,7 @@ fn emit_queue_save_error_state(app: &AppHandle, detail: Option<&str>) {
         "ok": detail.is_none(),
         "detail": detail,
     });
-    let _ = app.emit("rf-queue-save-error", payload);
+    let _ = app.emit_to("main", "rf-queue-save-error", payload);
 }
 
 fn handle_queue_save_outcome(
@@ -457,7 +706,7 @@ fn handle_queue_save_outcome(
                         detail: full_msg.clone(),
                         summary: Some(snap.summary.clone()),
                     });
-                    let _ = a.emit("rf-queue-updated", snap);
+                    let _ = a.emit_to("main", "rf-queue-updated", snap);
                 }
             }
             Err(AppError::io(full_msg))
@@ -477,7 +726,7 @@ impl AppState {
         let snap_tasks = if let Ok(q) = self.queue.lock() {
             let snap = q.snapshot();
             let tasks = snap.tasks.clone();
-            let _ = app.emit("rf-queue-updated", snap);
+            let _ = app.emit_to("main", "rf-queue-updated", snap);
             Some(tasks)
         } else {
             None
@@ -496,28 +745,29 @@ impl AppState {
 
     pub fn emit_history(&self, app: &AppHandle) {
         if let Ok(entries) = self.store.load_history() {
-            let _ = app.emit("rf-history-updated", entries);
+            let _ = app.emit_to("main", "rf-history-updated", entries);
         }
     }
 
     pub fn emit_subscriptions(&self, app: &AppHandle) {
         if let Ok(subs) = self.store.load_subscriptions() {
-            let _ = app.emit("rf-subscriptions-updated", subs);
+            let _ = app.emit_to("main", "rf-subscriptions-updated", subs);
         }
+        emit_tray_popover_snapshot_if_visible(app, self);
     }
 
     pub fn emit_schedules(&self, app: &AppHandle) {
         if let Ok(list) = self.store.load_schedules() {
-            let _ = app.emit("rf-schedules-updated", list);
+            let _ = app.emit_to("main", "rf-schedules-updated", list);
         }
         if let Ok(missed) = self.scheduler.list_missed_schedules(&self.store) {
-            let _ = app.emit("rf-missed-schedules-updated", missed);
+            let _ = app.emit_to("main", "rf-missed-schedules-updated", missed);
         }
     }
 
     pub fn emit_tray_status(&self, app: &AppHandle) {
         let status = self.build_tray_status(app);
-        let _ = app.emit("rf-tray-state-changed", status);
+        let _ = app.emit_to("main", "rf-tray-state-changed", status);
     }
 
     pub fn build_tray_status(&self, app: &AppHandle) -> TrayLifecycleStatus {
@@ -680,7 +930,7 @@ impl SchedulerCtx {
         let snap_tasks = if let Ok(q) = self.queue.lock() {
             let snap = q.snapshot();
             let tasks = snap.tasks.clone();
-            let _ = self.app.emit("rf-queue-updated", snap);
+            let _ = self.app.emit_to("main", "rf-queue-updated", snap);
             Some(tasks)
         } else {
             None
@@ -797,7 +1047,7 @@ impl SchedulerCtx {
             let app_u = self.app.clone();
             thread::spawn(move || {
                 if let Ok(updated) = engine_updater::activate_pending_update(&store_u, &tools_u) {
-                    let _ = app_u.emit("rf-engine-update-changed", updated);
+                    let _ = app_u.emit_to("main", "rf-engine-update-changed", updated);
                 }
             });
         }
@@ -885,7 +1135,7 @@ impl SchedulerCtx {
         if let Ok(mut guard) = self.power_countdown.lock() {
             *guard = Some(initial.clone());
         }
-        let _ = self.app.emit("rf-power-countdown", initial);
+        let _ = self.app.emit_to("main", "rf-power-countdown", initial);
 
         let ctx = self.clone();
         thread::spawn(move || {
@@ -905,7 +1155,7 @@ impl SchedulerCtx {
                 if let Ok(mut guard) = ctx.power_countdown.lock() {
                     *guard = Some(tick.clone());
                 }
-                let _ = ctx.app.emit("rf-power-countdown", tick);
+                let _ = ctx.app.emit_to("main", "rf-power-countdown", tick);
                 thread::sleep(Duration::from_secs(1));
             }
             if ctx.power_countdown_seq.load(Ordering::Acquire) != seq
@@ -932,7 +1182,7 @@ impl SchedulerCtx {
         if let Ok(mut guard) = self.power_countdown.lock() {
             *guard = None;
         }
-        let _ = self.app.emit("rf-power-countdown", cleared);
+        let _ = self.app.emit_to("main", "rf-power-countdown", cleared);
 
         let settings = self.store.load_persisted_settings().ok();
         let allow_fail = settings
@@ -1331,14 +1581,14 @@ impl SchedulerCtx {
         };
         match self.store.add_history_entry(entry) {
             Ok(updated_hist) => {
-                let _ = self.app.emit("rf-history-updated", updated_hist);
+                let _ = self.app.emit_to("main", "rf-history-updated", updated_hist);
                 if let Ok(updated_settings) = self.store.increment_completed_downloads_count() {
                     let about = community::build_about_info(
                         &updated_settings,
                         community::active_repo_url(),
                         community::effective_prompt_threshold(),
                     );
-                    let _ = self.app.emit("rf-about-updated", about);
+                    let _ = self.app.emit_to("main", "rf-about-updated", about);
                 }
             }
             Err(e) => {
@@ -1463,22 +1713,34 @@ fn parse_format(raw: &str) -> Result<DownloadFormat, AppError> {
 // ---------- Settings & Engine Commands ----------
 
 #[tauri::command]
-fn get_settings(state: State<'_, AppState>) -> Result<AppSettings, AppError> {
+fn get_settings(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<AppSettings, AppError> {
+    require_non_tray_window(&window)?;
     state.store.load_settings()
 }
 
 #[tauri::command]
 fn update_settings(
+    window: tauri::WebviewWindow,
     patch: SettingsPatch,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<AppSettings, AppError> {
+    require_main_window(&window)?;
     if let Some(ref d) = patch.default_dir {
         let _ = validate_dest_dir(d)?;
     }
     let updated = state.store.update_settings(patch)?;
+    if let Ok(br) = state.bridge.lock() {
+        if let Some(ref srv) = *br {
+            srv.invalidate_probe_cache();
+        }
+    }
     let (dark, pure_variant) = resolve_titlebar_theme(&updated);
     apply_main_window_theme(&app, dark, pure_variant);
+    emit_tray_popover_snapshot_if_visible(&app, &state);
     Ok(updated)
 }
 
@@ -1732,6 +1994,7 @@ fn set_language(
         ..Default::default()
     })?;
     tray::refresh_tray_language(&app, lang);
+    emit_tray_popover_snapshot_if_visible(&app, &state);
     Ok(updated)
 }
 
@@ -1787,7 +2050,11 @@ async fn get_engine_status(state: State<'_, AppState>) -> Result<EngineStatus, A
 // ---------- Queue Commands ----------
 
 #[tauri::command]
-fn get_queue_snapshot(state: State<'_, AppState>) -> Result<QueueSnapshot, AppError> {
+fn get_queue_snapshot(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<QueueSnapshot, AppError> {
+    require_main_window(&window)?;
     let q = state
         .queue
         .lock()
@@ -2724,10 +2991,12 @@ fn resolve_conflict(
 
 #[tauri::command]
 fn query_library(
+    window: tauri::WebviewWindow,
     search: Option<String>,
     filter: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<Vec<LibraryItem>, AppError> {
+    require_main_window(&window)?;
     let entries = state.store.load_history()?;
     let q_low = search.unwrap_or_default().trim().to_lowercase();
     let f_low = filter.unwrap_or_else(|| "all".to_string()).trim().to_lowercase();
@@ -2759,7 +3028,11 @@ fn query_library(
 }
 
 #[tauri::command]
-fn get_history(state: State<'_, AppState>) -> Result<Vec<HistoryEntry>, AppError> {
+fn get_history(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<Vec<HistoryEntry>, AppError> {
+    require_main_window(&window)?;
     state.store.load_history()
 }
 
@@ -2901,21 +3174,33 @@ fn clear_archive(state: State<'_, AppState>) -> Result<(), AppError> {
 }
 
 #[tauri::command]
-fn get_error_log_tail(max_lines: Option<usize>, state: State<'_, AppState>) -> Result<String, AppError> {
+fn get_error_log_tail(
+    window: tauri::WebviewWindow,
+    max_lines: Option<usize>,
+    state: State<'_, AppState>,
+) -> Result<String, AppError> {
+    require_main_window(&window)?;
     state.store.read_error_log_tail(max_lines.unwrap_or(100))
 }
 
 #[tauri::command]
-fn export_backup_zip(out_path: String, state: State<'_, AppState>) -> Result<BackupExportResult, AppError> {
+fn export_backup_zip(
+    window: tauri::WebviewWindow,
+    out_path: String,
+    state: State<'_, AppState>,
+) -> Result<BackupExportResult, AppError> {
+    require_main_window(&window)?;
     crate::backup::export_backup_zip(&state.store, Path::new(out_path.trim()))
 }
 
 #[tauri::command]
 fn import_backup_zip(
+    window: tauri::WebviewWindow,
     in_path: String,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<BackupImportResult, AppError> {
+    require_main_window(&window)?;
     let res = crate::backup::import_backup_zip(&state.store, Path::new(in_path.trim()))?;
     state.emit_history(&app);
     Ok(res)
@@ -3238,7 +3523,11 @@ fn evaluate_schedules_internal(
 }
 
 #[tauri::command]
-fn list_subscriptions(state: State<'_, AppState>) -> Result<Vec<ChannelSubscription>, AppError> {
+fn list_subscriptions(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<Vec<ChannelSubscription>, AppError> {
+    require_main_window(&window)?;
     state.store.load_subscriptions()
 }
 
@@ -3359,11 +3648,22 @@ async fn check_subscription_now(
     .map_err(|e| AppError::internal(format!("check_subscription_now failed: {e}")))?
 }
 
-#[tauri::command]
-async fn check_all_subscriptions_now(app: AppHandle) -> Result<Vec<ChannelCheckResult>, AppError> {
-    let app_c = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let st = app_c.state::<AppState>();
+fn check_all_subscriptions_internal(
+    app: &AppHandle,
+    st: &AppState,
+) -> Result<(Vec<ChannelCheckResult>, Vec<String>), AppError> {
+    if st
+        .channels_check_in_flight
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return Err(AppError::new(
+            "channels_check_busy",
+            "Channel check is already running.",
+        ));
+    }
+    emit_tray_popover_snapshot_if_visible(app, st);
+    let outcome = (|| {
         let ids: Vec<String> = st
             .store
             .load_subscriptions()?
@@ -3372,10 +3672,44 @@ async fn check_all_subscriptions_now(app: AppHandle) -> Result<Vec<ChannelCheckR
             .map(|s| s.id)
             .collect();
         let mut results = Vec::with_capacity(ids.len());
+        let mut failures = Vec::new();
         for id in ids {
-            if let Ok(r) = check_single_subscription_internal(&app_c, &st, &id) {
-                results.push(r);
+            match check_single_subscription_internal(app, st, &id) {
+                Ok(r) => results.push(r),
+                Err(e) => failures.push(e.message),
             }
+        }
+        Ok::<(Vec<ChannelCheckResult>, Vec<String>), AppError>((results, failures))
+    })();
+    st.channels_check_in_flight.store(false, Ordering::Release);
+    emit_tray_popover_snapshot_if_visible(app, st);
+    outcome
+}
+
+#[tauri::command]
+async fn check_all_subscriptions_now(app: AppHandle) -> Result<Vec<ChannelCheckResult>, AppError> {
+    let app_c = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let st = app_c.state::<AppState>();
+        let (results, failures) = check_all_subscriptions_internal(&app_c, &st)?;
+        if !failures.is_empty() && results.is_empty() {
+            return Err(AppError::new(
+                "network",
+                format!(
+                    "Channel check failed for {} channel(s): {}",
+                    failures.len(),
+                    failures[0]
+                ),
+            ));
+        }
+        if !failures.is_empty() {
+            surface_tray_action_error(
+                &app_c,
+                &st,
+                "channels_partial",
+                &format!("تعذر فحص {} قناة. حاول مرة أخرى لاحقا.", failures.len()),
+                &format!("Could not check {} channel(s). Try again later.", failures.len()),
+            );
         }
         Ok::<Vec<ChannelCheckResult>, AppError>(results)
     })
@@ -3384,7 +3718,11 @@ async fn check_all_subscriptions_now(app: AppHandle) -> Result<Vec<ChannelCheckR
 }
 
 #[tauri::command]
-fn list_schedules(state: State<'_, AppState>) -> Result<Vec<ScheduledDownload>, AppError> {
+fn list_schedules(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<Vec<ScheduledDownload>, AppError> {
+    require_main_window(&window)?;
     state.store.load_schedules()
 }
 
@@ -3637,7 +3975,11 @@ fn get_bridge_status(state: State<'_, AppState>) -> BridgeStatus {
 }
 
 #[tauri::command]
-fn get_bridge_token(state: State<'_, AppState>) -> Result<String, AppError> {
+fn get_bridge_token(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<String, AppError> {
+    require_main_window(&window)?;
     let guard = state
         .bridge
         .lock()
@@ -3678,10 +4020,18 @@ fn set_extension_enabled(
     enabled: bool,
     state: State<'_, AppState>,
 ) -> Result<AppSettings, AppError> {
-    state.store.update_settings(SettingsPatch {
+    let updated = state.store.update_settings(SettingsPatch {
         extension_enabled: Some(enabled),
         ..Default::default()
-    })
+    })?;
+    if !enabled {
+        if let Ok(br) = state.bridge.lock() {
+            if let Some(ref srv) = *br {
+                srv.invalidate_probe_cache();
+            }
+        }
+    }
+    Ok(updated)
 }
 
 #[derive(serde::Serialize)]
@@ -3772,8 +4122,126 @@ fn detect_installed_browsers() -> Vec<native_host::DetectedBrowserInfo> {
 #[derive(serde::Serialize)]
 struct OpenBrowserExtResult {
     opened: bool,
+    browser_opened: bool,
+    explorer_opened: bool,
     url: String,
     browser_name: String,
+    folder_path: Option<String>,
+    browser_error: Option<String>,
+    explorer_error: Option<String>,
+}
+
+/// Build the exact `/select,"<abs_path>"` raw argument string for Windows Explorer.
+/// Rejects embedded quotes or control characters so commas, spaces, and Arabic characters
+/// are handled safely without shell interpolation.
+pub fn build_explorer_select_raw_arg(dir: &Path) -> Result<String, AppError> {
+    let clean = crate::verify::clean_display_path(dir);
+    let normalized = clean.to_string_lossy().replace('/', "\\");
+    let trimmed = normalized.trim_end_matches('\\');
+    if trimmed.is_empty()
+        || trimmed.contains('"')
+        || trimmed.bytes().any(|b| b <= 0x1F || b == 0x7F)
+    {
+        return Err(AppError::invalid_input(
+            "Extension folder path contains invalid characters.",
+        ));
+    }
+    Ok(format!("/select,\"{trimmed}\""))
+}
+
+#[cfg(windows)]
+fn launch_explorer_select(dir: &Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    let raw = build_explorer_select_raw_arg(dir).map_err(|e| e.code)?;
+    std::process::Command::new("explorer.exe")
+        .raw_arg(&raw)
+        .spawn()
+        .map(|_| ())
+        .map_err(|_| "explorer_launch_failed".to_string())
+}
+
+#[cfg(not(windows))]
+fn launch_explorer_select(_dir: &Path) -> Result<(), String> {
+    Err("explorer_unsupported".to_string())
+}
+
+#[cfg(windows)]
+fn focus_existing_browser_window(exe_path: &str) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        BringWindowToTop, EnumWindows, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+        SetForegroundWindow, ShowWindow, SW_RESTORE,
+    };
+
+    let target_norm = crate::verify::clean_display_path(Path::new(exe_path))
+        .to_string_lossy()
+        .replace('/', "\\")
+        .to_ascii_lowercase();
+    if target_norm.is_empty() {
+        return false;
+    }
+
+    struct Ctx {
+        target_norm: String,
+        found: HWND,
+    }
+
+    unsafe extern "system" fn enum_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let ctx = &mut *(lparam as *mut Ctx);
+        if IsWindowVisible(hwnd) == 0 {
+            return 1;
+        }
+        let mut pid: u32 = 0;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid == 0 {
+            return 1;
+        }
+        let proc_h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if proc_h.is_null() {
+            return 1;
+        }
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(proc_h, 0, buf.as_mut_ptr(), &mut len);
+        CloseHandle(proc_h);
+        if ok != 0 && len > 0 {
+            let path = String::from_utf16_lossy(&buf[..len as usize])
+                .replace('/', "\\")
+                .to_ascii_lowercase();
+            if path == ctx.target_norm {
+                ctx.found = hwnd;
+                return 0;
+            }
+        }
+        1
+    }
+
+    let mut ctx = Ctx {
+        target_norm,
+        found: std::ptr::null_mut(),
+    };
+    unsafe {
+        EnumWindows(Some(enum_cb), &mut ctx as *mut Ctx as LPARAM);
+    }
+    if ctx.found.is_null() {
+        return false;
+    }
+    unsafe {
+        if IsIconic(ctx.found) != 0 {
+            ShowWindow(ctx.found, SW_RESTORE);
+        }
+        let _ = BringWindowToTop(ctx.found);
+        let _ = SetForegroundWindow(ctx.found);
+    }
+    true
+}
+
+#[cfg(not(windows))]
+fn focus_existing_browser_window(_exe_path: &str) -> bool {
+    false
 }
 
 #[tauri::command]
@@ -3783,14 +4251,42 @@ fn open_browser_extensions_page(browser_id: String) -> Result<OpenBrowserExtResu
         .into_iter()
         .find(|b| b.id.eq_ignore_ascii_case(browser_id.trim()))
         .ok_or_else(|| AppError::not_found("Selected browser was not found on this PC."))?;
-    let spawned = std::process::Command::new(&target.exe_path)
-        .arg(&target.extensions_url)
-        .spawn()
-        .is_ok();
+
+    // 1. Resolve extension folder and highlight it in File Explorer first so browser focus wins after.
+    let (folder_path, explorer_opened, explorer_error) = match locate_extension_folder() {
+        Ok(dir) => {
+            let path_str = dir.to_string_lossy().to_string();
+            match launch_explorer_select(&dir) {
+                Ok(()) => (Some(path_str), true, None),
+                Err(code) => (Some(path_str), false, Some(code)),
+            }
+        }
+        Err(_) => (None, false, Some("extension_folder_missing".to_string())),
+    };
+
+    if explorer_opened {
+        thread::sleep(Duration::from_millis(120));
+    }
+
+    // 2. Focus an existing matching browser window or launch it WITHOUT any internal chrome:// URL argument.
+    let (browser_opened, browser_error) = if focus_existing_browser_window(&target.exe_path) {
+        (true, None)
+    } else {
+        match std::process::Command::new(&target.exe_path).spawn() {
+            Ok(_) => (true, None),
+            Err(_) => (false, Some("browser_launch_failed".to_string())),
+        }
+    };
+
     Ok(OpenBrowserExtResult {
-        opened: spawned,
+        opened: browser_opened && explorer_opened,
+        browser_opened,
+        explorer_opened,
         url: target.extensions_url,
         browser_name: target.name,
+        folder_path,
+        browser_error,
+        explorer_error,
     })
 }
 
@@ -3817,7 +4313,8 @@ fn cancel_power_countdown(app: AppHandle, state: State<'_, AppState>) -> bool {
         .ok()
         .and_then(|mut g| g.take());
     if let Some(p) = prev {
-        let _ = app.emit(
+        let _ = app.emit_to(
+            "main",
             "rf-power-countdown",
             PowerCountdownState {
                 active: false,
@@ -3879,7 +4376,7 @@ async fn check_ytdlp_update(
     })
     .await
     .map_err(|e| AppError::internal(format!("check_ytdlp_update failed: {e}")))??;
-    let _ = app.emit("rf-engine-update-changed", res.clone());
+    let _ = app.emit_to("main", "rf-engine-update-changed", res.clone());
     Ok(res)
 }
 
@@ -3905,7 +4402,12 @@ async fn apply_ytdlp_update(
     })
     .await
     .map_err(|e| AppError::internal(format!("apply_ytdlp_update failed: {e}")))??;
-    let _ = app.emit("rf-engine-update-changed", res.clone());
+    if let Ok(br) = state.bridge.lock() {
+        if let Some(ref srv) = *br {
+            srv.invalidate_probe_cache();
+        }
+    }
+    let _ = app.emit_to("main", "rf-engine-update-changed", res.clone());
     Ok(res)
 }
 
@@ -3991,7 +4493,7 @@ impl BridgeHandler for AppBridgeHandler {
         st.emit_tray_status(&self.app);
         if let Some(t) = tab {
             if t == "queue" || t == "download" {
-                let _ = self.app.emit("rf://navigate-tab", t);
+                let _ = self.app.emit_to("main", "rf://navigate-tab", t);
             }
         }
     }
@@ -4099,7 +4601,8 @@ impl BridgeHandler for AppBridgeHandler {
                 .lock()
                 .ok()
                 .and_then(|g| g.clone());
-            let _ = self.app.emit(
+            let _ = self.app.emit_to(
+                "main",
                 "rf-extension-connected",
                 serde_json::json!({
                     "connected": true,
@@ -4113,7 +4616,8 @@ impl BridgeHandler for AppBridgeHandler {
     fn on_legacy_extension_detected(&self) {
         let st = self.app.state::<AppState>();
         st.legacy_extension_detected.store(true, Ordering::Release);
-        let _ = self.app.emit(
+        let _ = self.app.emit_to(
+            "main",
             "rf-legacy-extension-detected",
             serde_json::json!({ "update_extension_required": true }),
         );
@@ -4124,7 +4628,106 @@ impl BridgeHandler for AppBridgeHandler {
         let st = self.app.state::<AppState>();
         st.in_tray.store(false, Ordering::Release);
         st.emit_tray_status(&self.app);
-        let _ = self.app.emit("rf-pairing-requested", challenge);
+        let _ = self.app.emit_to("main", "rf-pairing-requested", challenge);
+    }
+
+    fn on_probe(
+        &self,
+        url: &str,
+        scope: &str,
+        controller: &probe::ProbeController,
+    ) -> Result<bridge::BridgeProbeOutcome, AppError> {
+        let st = self.app.state::<AppState>();
+        let tools = st.current_tools();
+        let settings = st.store.load_settings().ok();
+        let pref_q = settings
+            .as_ref()
+            .map(|s| s.default_quality.clone())
+            .unwrap_or_else(|| "1080".to_string());
+        let pref_a = settings
+            .as_ref()
+            .map(|s| s.preferred_audio_lang.clone())
+            .unwrap_or_default();
+        let pref_s = settings
+            .as_ref()
+            .map(|s| s.preferred_sub_langs.clone())
+            .unwrap_or_default();
+        let effective_url = if scope == "playlist" {
+            if let Ok(parsed) = url::Url::parse(url) {
+                let is_yt = parsed
+                    .host_str()
+                    .map(|h| {
+                        matches!(
+                            h.to_ascii_lowercase().as_str(),
+                            "youtube.com" | "www.youtube.com" | "m.youtube.com" | "music.youtube.com"
+                        )
+                    })
+                    .unwrap_or(false);
+                if is_yt && parsed.path() == "/watch" {
+                    if let Some((_, list_id)) = parsed
+                        .query_pairs()
+                        .find(|(k, v)| k.eq_ignore_ascii_case("list") && !v.trim().is_empty())
+                    {
+                        format!("https://www.youtube.com/playlist?list={list_id}")
+                    } else {
+                        url.to_string()
+                    }
+                } else {
+                    url.to_string()
+                }
+            } else {
+                url.to_string()
+            }
+        } else {
+            url.to_string()
+        };
+        let preview = probe::probe_media_url_with_timeout(
+            &effective_url,
+            &pref_q,
+            &pref_a,
+            &pref_s,
+            &tools,
+            controller,
+            Some(Duration::from_secs(10)),
+        )
+        .map_err(|e| match e.code.as_str() {
+            "probe_cancelled" | "cancelled" => AppError::new("cancelled", "Probe cancelled."),
+            "probe_timeout" => AppError::new("probe_timeout", "Probe timed out."),
+            "no_media" => AppError::new("no_media", "No playable media found."),
+            _ => AppError::new("probe_unavailable", "Media probe failed."),
+        })?;
+        let is_playlist = preview.is_playlist || scope == "playlist";
+        let has_video = preview
+            .available_qualities
+            .iter()
+            .any(|q| !q.is_audio_only && q.height.is_some());
+        let has_real_audio = preview.is_audio_only || !preview.audio_tracks.is_empty();
+        let has_playlist_entries = preview.is_playlist && preview.playlist_count.unwrap_or(0) > 0;
+        if !has_video && !has_real_audio && !has_playlist_entries {
+            return Err(AppError::new(
+                "no_media",
+                "No playable video or audio found at this link.",
+            ));
+        }
+        let available_qualities = preview
+            .available_qualities
+            .into_iter()
+            .map(|q| bridge::PublicQualityOption {
+                id: q.id,
+                height: q.height,
+                filesize_approx: if is_playlist || preview.is_live {
+                    None
+                } else {
+                    q.filesize_approx
+                },
+            })
+            .collect();
+        Ok(bridge::BridgeProbeOutcome {
+            is_live: preview.is_live,
+            is_playlist,
+            is_audio_only: preview.is_audio_only && !has_video,
+            available_qualities,
+        })
     }
 
     fn on_enqueue(&self, payload: BridgeEnqueuePayload) -> Result<BridgeEnqueueOutcome, AppError> {
@@ -4199,7 +4802,7 @@ impl BridgeHandler for AppBridgeHandler {
             if let Ok(mut pending) = st.pending_handoffs.lock() {
                 pending.push(evt.clone());
             }
-            let _ = self.app.emit("rf-inbound-handoff", evt);
+            let _ = self.app.emit_to("main", "rf-inbound-handoff", evt);
             return Ok(BridgeEnqueueOutcome {
                 status: "opened_preview".to_string(),
                 task_id: None,
@@ -4393,9 +4996,11 @@ fn apply_persisted_snooze_fields(
 
 #[tauri::command]
 fn get_app_update_status(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     state: tauri::State<'_, AppState>,
-) -> app_updater::AppUpdateStatus {
+) -> Result<app_updater::AppUpdateStatus, AppError> {
+    require_main_window(&window)?;
     let win_visible = app
         .get_webview_window("main")
         .and_then(|w| w.is_visible().ok())
@@ -4418,7 +5023,7 @@ fn get_app_update_status(
         g.is_snoozed = snap.is_snoozed;
         g.should_auto_prompt = snap.should_auto_prompt;
     }
-    snap
+    Ok(snap)
 }
 
 #[tauri::command]
@@ -4439,7 +5044,7 @@ fn mark_whats_new_seen(app: AppHandle, state: State<'_, AppState>, version: Stri
     if let Ok(mut g) = state.app_update_state.lock() {
         g.whats_new_version = None;
         g.whats_new_deferred = false;
-        let _ = app.emit("rf-app-update-changed", g.clone());
+        let _ = app.emit_to("main", "rf-app-update-changed", g.clone());
     }
 }
 
@@ -4453,7 +5058,7 @@ fn dismiss_rollback_notice(app: AppHandle, state: State<'_, AppState>) {
         if g.status == "rolled_back" {
             g.status = "idle".to_string();
         }
-        let _ = app.emit("rf-app-update-changed", g.clone());
+        let _ = app.emit_to("main", "rf-app-update-changed", g.clone());
     }
 }
 
@@ -4483,7 +5088,7 @@ async fn check_app_update(app: AppHandle) -> Result<app_updater::AppUpdateStatus
                     apply_persisted_snooze_fields(&st, &mut updated, true, true);
                     *g = updated.clone();
                 }
-                let _ = app_bg.emit("rf-app-update-changed", updated.clone());
+                let _ = app_bg.emit_to("main", "rf-app-update-changed", updated.clone());
                 Ok(updated)
             }
             Err(e) => {
@@ -4503,7 +5108,7 @@ async fn check_app_update(app: AppHandle) -> Result<app_updater::AppUpdateStatus
                     *g = snap.clone();
                 }
                 let _ = st.store.append_error_log("app_updater", &e.message);
-                let _ = app_bg.emit("rf-app-update-changed", snap);
+                let _ = app_bg.emit_to("main", "rf-app-update-changed", snap);
                 Err(e)
             }
         }
@@ -4563,7 +5168,7 @@ async fn download_and_verify_app_update(
                     total_bytes: g.artifact_size_bytes,
                     percent: 0.0,
                 });
-                let _ = app_bg.emit("rf-app-update-changed", g.clone());
+                let _ = app_bg.emit_to("main", "rf-app-update-changed", g.clone());
             }
         }
 
@@ -4594,7 +5199,7 @@ async fn download_and_verify_app_update(
                         total_bytes: total,
                         percent: pct,
                     });
-                    let _ = app_prog.emit("rf-app-update-changed", g.clone());
+                    let _ = app_prog.emit_to("main", "rf-app-update-changed", g.clone());
                 }
             }
         };
@@ -4604,7 +5209,7 @@ async fn download_and_verify_app_update(
         let stage_cb = move |stage_name: &str| {
             if let Ok(mut g) = state_stage.lock() {
                 g.update_stage = Some(stage_name.to_string());
-                let _ = app_stage.emit("rf-app-update-changed", g.clone());
+                let _ = app_stage.emit_to("main", "rf-app-update-changed", g.clone());
             }
         };
 
@@ -4630,7 +5235,7 @@ async fn download_and_verify_app_update(
                 if let Ok(mut g) = st.app_update_state.lock() {
                     *g = ok_st.clone();
                 }
-                let _ = app_bg.emit("rf-app-update-changed", ok_st.clone());
+                let _ = app_bg.emit_to("main", "rf-app-update-changed", ok_st.clone());
                 Ok(ok_st)
             }
             Err(e) => {
@@ -4656,7 +5261,7 @@ async fn download_and_verify_app_update(
                 if let Ok(mut g) = st.app_update_state.lock() {
                     *g = snap.clone();
                 }
-                let _ = app_bg.emit("rf-app-update-changed", snap);
+                let _ = app_bg.emit_to("main", "rf-app-update-changed", snap);
                 Err(e)
             }
         }
@@ -4687,7 +5292,7 @@ fn cancel_app_update_download(app: AppHandle, state: State<'_, AppState>) {
             g.staged_path = None;
             g.progress = None;
             g.active_work_deferred = false;
-            let _ = app.emit("rf-app-update-changed", g.clone());
+            let _ = app.emit_to("main", "rf-app-update-changed", g.clone());
         }
     }
 }
@@ -4709,7 +5314,7 @@ fn defer_app_update(app: AppHandle, state: State<'_, AppState>) -> app_updater::
     } else {
         app_updater::get_app_update_status()
     };
-    let _ = app.emit("rf-app-update-changed", updated.clone());
+    let _ = app.emit_to("main", "rf-app-update-changed", updated.clone());
     updated
 }
 
@@ -4731,7 +5336,7 @@ fn apply_staged_app_update(
         } else {
             app_updater::get_app_update_status()
         };
-        let _ = app.emit("rf-app-update-changed", updated.clone());
+        let _ = app.emit_to("main", "rf-app-update-changed", updated.clone());
         return Ok(updated);
     }
 
@@ -4878,8 +5483,14 @@ fn apply_staged_app_update(
             .arg(lang_arg)
             .arg("--theme")
             .arg(theme_arg)
-            .current_dir(&run_dir)
-            .spawn()
+            .current_dir(&run_dir);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        cmd.spawn()
             .map_err(|e| AppError::process(format!("Failed to launch rf_updater.exe: {e}")))?;
     } else if selected_kind == "portable" {
         let helper = if exe_dir.join("rf_updater.exe").is_file() {
@@ -4896,8 +5507,8 @@ fn apply_staged_app_update(
         let staged_helper_copy = run_dir.join("rf_updater.exe");
         fs::copy(&helper, &staged_helper_copy)
             .map_err(|e| AppError::io(format!("Copy staged updater helper failed: {e}")))?;
-        std::process::Command::new(&staged_helper_copy)
-            .arg("--zip")
+        let mut pcmd = std::process::Command::new(&staged_helper_copy);
+        pcmd.arg("--zip")
             .arg(&staged_path)
             .arg("--target")
             .arg(&exe_dir)
@@ -4905,8 +5516,14 @@ fn apply_staged_app_update(
             .arg(my_pid.to_string())
             .arg("--relaunch")
             .arg(&current_exe)
-            .current_dir(&run_dir)
-            .spawn()
+            .current_dir(&run_dir);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            pcmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        pcmd.spawn()
             .map_err(|e| AppError::process(format!("Failed to launch portable updater: {e}")))?;
     } else {
         // /D=<dir> MUST be the final argument per NSIS spec; /RF_RELAUNCH triggers post-install relaunch.
@@ -4926,7 +5543,7 @@ fn apply_staged_app_update(
     if let Ok(mut g) = state.app_update_state.lock() {
         *g = applied.clone();
     }
-    let _ = app.emit("rf-app-update-changed", applied.clone());
+    let _ = app.emit_to("main", "rf-app-update-changed", applied.clone());
 
     let app_exit = app.clone();
     thread::spawn(move || {
@@ -4959,7 +5576,7 @@ fn dispatch_inbound_cli_args(app: &AppHandle, args: &[String], restore_window: b
                         _ => "download",
                     };
                     tray::restore_main_window(app);
-                    let _ = app.emit("rf-navigate-view", view);
+                    let _ = app.emit_to("main", "rf-navigate-view", view);
                 }
                 i += 2;
                 continue;
@@ -5007,7 +5624,7 @@ fn dispatch_inbound_cli_args(app: &AppHandle, args: &[String], restore_window: b
                     if let Ok(mut pending) = st.pending_handoffs.lock() {
                         pending.push(evt.clone());
                     }
-                    let _ = app.emit("rf-inbound-handoff", evt);
+                    let _ = app.emit_to("main", "rf-inbound-handoff", evt);
                 }
                 Err(e) => {
                     let _ = st.store.append_error_log("protocol", &e.message);
@@ -5034,7 +5651,7 @@ fn dispatch_inbound_cli_args(app: &AppHandle, args: &[String], restore_window: b
                         if let Ok(mut pending) = st.pending_handoffs.lock() {
                             pending.push(evt.clone());
                         }
-                        let _ = app.emit("rf-inbound-handoff", evt);
+                        let _ = app.emit_to("main", "rf-inbound-handoff", evt);
                     }
                     Err(e) => {
                         let _ = st.store.append_error_log("batch_handoff", &e.message);
@@ -5278,7 +5895,7 @@ fn submit_intake(
         if let Ok(mut pending) = state.pending_handoffs.lock() {
             pending.push(evt.clone());
         }
-        let _ = app.emit("rf-inbound-handoff", evt);
+        let _ = app.emit_to("main", "rf-inbound-handoff", evt);
         return Ok(intake::IntakeReceipt {
             status: "opened_preview".to_string(),
             task_id: None,
@@ -5365,7 +5982,11 @@ struct PairingStatePayload {
 }
 
 #[tauri::command]
-fn get_pairing_state(state: State<'_, AppState>) -> Result<PairingStatePayload, AppError> {
+fn get_pairing_state(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<PairingStatePayload, AppError> {
+    require_main_window(&window)?;
     let guard = state
         .bridge
         .lock()
@@ -5398,7 +6019,7 @@ fn approve_pairing_challenge(
             .ok_or_else(|| AppError::internal("Local bridge is not running."))?;
         srv.approve_challenge(&challenge_id)?
     };
-    let _ = app.emit("rf-pairing-updated", info.clone());
+    let _ = app.emit_to("main", "rf-pairing-updated", info.clone());
     Ok(info)
 }
 
@@ -5410,7 +6031,7 @@ fn deny_pairing_challenge(challenge_id: String, app: AppHandle, state: State<'_,
         .ok()
         .and_then(|g| g.as_ref().map(|s| s.deny_challenge(&challenge_id)))
         .unwrap_or(false);
-    let _ = app.emit("rf-pairing-updated", serde_json::json!({ "denied": ok }));
+    let _ = app.emit_to("main", "rf-pairing-updated", serde_json::json!({ "denied": ok }));
     ok
 }
 
@@ -5422,7 +6043,7 @@ fn revoke_paired_client(client_id: String, app: AppHandle, state: State<'_, AppS
         .ok()
         .and_then(|g| g.as_ref().map(|s| s.revoke_client(&client_id)))
         .unwrap_or(false);
-    let _ = app.emit("rf-pairing-updated", serde_json::json!({ "revoked": ok }));
+    let _ = app.emit_to("main", "rf-pairing-updated", serde_json::json!({ "revoked": ok }));
     ok
 }
 
@@ -5434,7 +6055,7 @@ fn revoke_all_paired_clients(app: AppHandle, state: State<'_, AppState>) -> usiz
         .ok()
         .and_then(|g| g.as_ref().map(|s| s.revoke_all_clients()))
         .unwrap_or(0);
-    let _ = app.emit("rf-pairing-updated", serde_json::json!({ "revoked_all": n }));
+    let _ = app.emit_to("main", "rf-pairing-updated", serde_json::json!({ "revoked_all": n }));
     n
 }
 
@@ -5701,7 +6322,7 @@ fn flush_notifications_now(
         .ok()
         .and_then(|mut g| g.flush_if_ready(now_ms(), true, lang, privacy));
     if let Some(ref n) = notice {
-        let _ = app.emit("rf-notification", n.clone());
+        let _ = app.emit_to("main", "rf-notification", n.clone());
     }
     notice
 }
@@ -5727,7 +6348,7 @@ fn dismiss_community_prompt(app: AppHandle, state: State<'_, AppState>) -> Resul
         community::active_repo_url(),
         community::effective_prompt_threshold(),
     );
-    let _ = app.emit("rf-about-updated", about.clone());
+    let _ = app.emit_to("main", "rf-about-updated", about.clone());
     Ok(about)
 }
 
@@ -5736,10 +6357,301 @@ fn open_external_url(url: String) -> Result<(), AppError> {
     community::open_allowlisted_external_url(&url)
 }
 
+fn open_downloads_folder_internal(store: &AppStore) -> Result<(), AppError> {
+    let settings = store.load_settings()?;
+    let dir = Path::new(&settings.default_dir);
+    if !dir.is_dir() {
+        return Err(AppError::not_found(
+            "Downloads folder is missing or its drive is disconnected.",
+        ));
+    }
+    open_file_os(dir)
+}
+
 #[tauri::command]
 fn open_downloads_folder(state: State<'_, AppState>) -> Result<(), AppError> {
-    let settings = state.store.load_settings()?;
-    open_file_os(Path::new(&settings.default_dir))
+    open_downloads_folder_internal(&state.store)
+}
+
+#[tauri::command]
+fn get_tray_popover_snapshot(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<tray::TrayPopoverSnapshot, AppError> {
+    require_tray_popover_window(&window)?;
+    Ok(build_current_tray_popover_snapshot(&state))
+}
+
+#[tauri::command]
+fn tray_popover_resize(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    width_dip: f64,
+    height_dip: f64,
+) -> Result<(), AppError> {
+    require_tray_popover_window(&window)?;
+    if !width_dip.is_finite() || !height_dip.is_finite() {
+        return Err(AppError::invalid_input("Invalid popover dimensions."));
+    }
+    let w = width_dip.clamp(280.0, 420.0);
+    let h = height_dip.clamp(160.0, 720.0);
+    if let Ok(mut g) = state.tray_popover_size_dip.lock() {
+        *g = (w, h);
+    }
+    if let Some(anchor) = state.tray_popover_anchor.lock().ok().and_then(|g| *g) {
+        place_tray_popover_window(&app, &window, anchor, (w, h));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn tray_popover_hide(window: tauri::WebviewWindow) -> Result<(), AppError> {
+    require_tray_popover_window(&window)?;
+    let _ = window.hide();
+    Ok(())
+}
+
+#[tauri::command]
+fn take_pending_main_action(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<Option<String>, AppError> {
+    require_main_window(&window)?;
+    Ok(state
+        .pending_main_action
+        .lock()
+        .ok()
+        .and_then(|mut g| g.take()))
+}
+
+#[tauri::command]
+fn tray_popover_action(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    action: tray::TrayPopoverAction,
+) -> Result<(), AppError> {
+    require_tray_popover_window(&window)?;
+    let _ = window.hide();
+    match action {
+        tray::TrayPopoverAction::OpenApp => {
+            tray::restore_main_window(&app);
+            state.in_tray.store(false, Ordering::Release);
+            state.emit_tray_status(&app);
+        }
+        tray::TrayPopoverAction::PasteAndPreview => {
+            if let Ok(mut g) = state.pending_main_action.lock() {
+                *g = Some("paste_and_preview".to_string());
+            }
+            tray::restore_main_window(&app);
+            state.in_tray.store(false, Ordering::Release);
+            state.emit_tray_status(&app);
+            let _ = app.emit_to("main", "rf-main-action", "paste_and_preview");
+        }
+        tray::TrayPopoverAction::CheckForUpdates => {
+            if let Ok(mut g) = state.pending_main_action.lock() {
+                *g = Some("check_for_updates".to_string());
+            }
+            tray::restore_main_window(&app);
+            state.in_tray.store(false, Ordering::Release);
+            state.emit_tray_status(&app);
+            let _ = app.emit_to("main", "rf-main-action", "check_for_updates");
+        }
+        tray::TrayPopoverAction::PauseAll => {
+            let app_c = app.clone();
+            thread::spawn(move || {
+                let st = app_c.state::<AppState>();
+                let has_running = st
+                    .queue
+                    .lock()
+                    .map(|q| {
+                        let sum = q.summary();
+                        sum.active + sum.queued > 0
+                    })
+                    .unwrap_or(false);
+                if !has_running {
+                    return;
+                }
+                let ctx = SchedulerCtx::from_state(&app_c, &st);
+                st.terminate_all_jobs();
+                if let Ok(mut q) = st.queue.lock() {
+                    let ids: Vec<u64> = q
+                        .tasks()
+                        .iter()
+                        .filter(|t| !t.is_parent && t.status.is_queued_or_active())
+                        .map(|t| t.task_id)
+                        .collect();
+                    for id in ids {
+                        q.update_task(id, |t| {
+                            t.status = TaskStatus::Paused;
+                            t.speed_bps = None;
+                            t.eta_secs = None;
+                            t.updated_at_ms = now_ms();
+                        });
+                    }
+                }
+                ctx.persist_queue();
+                ctx.emit_queue();
+            });
+        }
+        tray::TrayPopoverAction::ResumeAll => {
+            let app_c = app.clone();
+            thread::spawn(move || {
+                let st = app_c.state::<AppState>();
+                let ctx = SchedulerCtx::from_state(&app_c, &st);
+                let mut resumed = 0usize;
+                if let Ok(mut q) = st.queue.lock() {
+                    let pending_c: HashSet<u64> =
+                        q.pending_conflicts().iter().map(|c| c.task_id).collect();
+                    let ids: Vec<u64> = q
+                        .tasks()
+                        .iter()
+                        .filter(|t| {
+                            !t.is_parent
+                                && t.status == TaskStatus::Paused
+                                && !pending_c.contains(&t.task_id)
+                        })
+                        .map(|t| t.task_id)
+                        .collect();
+                    for id in ids {
+                        resumed += 1;
+                        q.update_task(id, |t| {
+                            t.status = TaskStatus::Queued;
+                            t.error_detail = None;
+                            t.updated_at_ms = now_ms();
+                        });
+                    }
+                }
+                if resumed > 0 {
+                    ctx.persist_queue();
+                    ctx.emit_queue();
+                    ctx.pump();
+                }
+            });
+        }
+        tray::TrayPopoverAction::ToggleTask { task_id } => {
+            let app_c = app.clone();
+            thread::spawn(move || {
+                let st = app_c.state::<AppState>();
+                let decision = st.queue.lock().ok().and_then(|q| {
+                    let task = q.get(task_id)?;
+                    if task.is_parent {
+                        return None;
+                    }
+                    let has_conflict = q
+                        .pending_conflicts()
+                        .iter()
+                        .any(|c| c.task_id == task_id);
+                    if task.status.is_queued_or_active() {
+                        Some("pause")
+                    } else if task.status == TaskStatus::Paused && !has_conflict {
+                        Some("resume")
+                    } else {
+                        None
+                    }
+                });
+                let Some(kind) = decision else {
+                    return;
+                };
+                let ctx = SchedulerCtx::from_state(&app_c, &st);
+                if kind == "resume" {
+                    if let Ok(mut q) = st.queue.lock() {
+                        let still_ok = q
+                            .get(task_id)
+                            .map(|t| t.status == TaskStatus::Paused)
+                            .unwrap_or(false)
+                            && !q.pending_conflicts().iter().any(|c| c.task_id == task_id);
+                        if !still_ok {
+                            return;
+                        }
+                        q.update_task(task_id, |t| {
+                            t.status = TaskStatus::Queued;
+                            t.error_detail = None;
+                            t.updated_at_ms = now_ms();
+                        });
+                    }
+                    ctx.persist_queue();
+                    ctx.emit_queue();
+                    ctx.pump();
+                } else {
+                    let ctrl_opt = st.controls.lock().ok().and_then(|m| m.get(&task_id).cloned());
+                    if let Some(ctrl) = ctrl_opt {
+                        ctrl.pause_requested.store(true, Ordering::Release);
+                        let _ = ctrl.terminate_job();
+                    }
+                    if let Ok(mut q) = st.queue.lock() {
+                        let still_active = q
+                            .get(task_id)
+                            .map(|t| t.status.is_queued_or_active())
+                            .unwrap_or(false);
+                        if !still_active {
+                            return;
+                        }
+                        q.update_task(task_id, |t| {
+                            t.status = TaskStatus::Paused;
+                            t.speed_bps = None;
+                            t.eta_secs = None;
+                            t.updated_at_ms = now_ms();
+                        });
+                    }
+                    ctx.persist_queue();
+                    ctx.emit_queue();
+                }
+            });
+        }
+        tray::TrayPopoverAction::OpenDownloadsFolder => {
+            if let Err(e) = open_downloads_folder_internal(&state.store) {
+                surface_tray_action_error(
+                    &app,
+                    &state,
+                    "downloads_folder_missing",
+                    "تعذر فتح مجلد التنزيلات. تأكد من وجود المجلد أو اتصال القرص.",
+                    &format!("Could not open downloads folder: {}", e.message),
+                );
+            }
+        }
+        tray::TrayPopoverAction::CheckChannelsNow => {
+            let app_c = app.clone();
+            thread::spawn(move || {
+                let st = app_c.state::<AppState>();
+                match check_all_subscriptions_internal(&app_c, &st) {
+                    Ok((results, failures)) => {
+                        if !failures.is_empty() {
+                            surface_tray_action_error(
+                                &app_c,
+                                &st,
+                                "channels_partial",
+                                &format!("تعذر فحص {} قناة. حاول مرة أخرى لاحقا.", failures.len()),
+                                &format!(
+                                    "Could not check {} channel(s) ({} succeeded).",
+                                    failures.len(),
+                                    results.len()
+                                ),
+                            );
+                        }
+                    }
+                    Err(e) if e.code != "channels_check_busy" => {
+                        surface_tray_action_error(
+                            &app_c,
+                            &st,
+                            "channels_error",
+                            "تعذر فحص القنوات الآن.",
+                            &format!("Could not check channels: {}", e.message),
+                        );
+                    }
+                    Err(_) => {}
+                }
+            });
+        }
+        tray::TrayPopoverAction::FullExit => {
+            let app_c = app.clone();
+            thread::spawn(move || {
+                perform_clean_shutdown(&app_c, true);
+            });
+        }
+    }
+    Ok(())
 }
 
 /// Find the bundled browser extension folder (installed layout first, then a dev checkout).
@@ -5863,6 +6775,14 @@ pub fn run() {
         last_extension_contact_ms: Arc::new(AtomicU64::new(0)),
         last_extension_browser: Arc::new(Mutex::new(None)),
         legacy_extension_detected: Arc::new(AtomicBool::new(false)),
+        tray_popover_anchor: Arc::new(Mutex::new(None)),
+        tray_popover_size_dip: Arc::new(Mutex::new((
+            tray::TRAY_POPOVER_WIDTH_DIP,
+            tray::TRAY_POPOVER_DEFAULT_HEIGHT_DIP,
+        ))),
+        tray_popover_last_shown_ms: Arc::new(AtomicU64::new(0)),
+        pending_main_action: Arc::new(Mutex::new(None)),
+        channels_check_in_flight: Arc::new(AtomicBool::new(false)),
     };
 
     let startup_args = cli_args;
@@ -5919,7 +6839,19 @@ pub fn run() {
                 });
             }
 
-            let _ = tray::setup_system_tray(&handle, initial_lang, handle_tray_menu_action);
+            let _ = tray::setup_system_tray(
+                &handle,
+                initial_lang,
+                |app_h| {
+                    let st = app_h.state::<AppState>();
+                    tray::restore_main_window(app_h);
+                    st.in_tray.store(false, Ordering::Release);
+                    st.emit_tray_status(app_h);
+                },
+                |app_h, pos| {
+                    ensure_and_toggle_tray_popover(app_h, pos);
+                },
+            );
             let _ = taskbar::install_taskbar_rebind_listener(main_hwnd_isize(&handle));
             handle.state::<AppState>().queue_saver.start(handle.clone());
 
@@ -6001,7 +6933,7 @@ pub fn run() {
                         g.update_stage = Some("rolled_back".to_string());
                         g.rollback_restored_version = Some(rb.restored_version.clone());
                         g.last_message = Some(rb.detail);
-                        let _ = handle.emit("rf-app-update-changed", g.clone());
+                        let _ = handle.emit_to("main", "rf-app-update-changed", g.clone());
                     }
                 } else {
                     let last_seen = initial_settings
@@ -6025,7 +6957,7 @@ pub fn run() {
                             if let Ok(mut g) = st_hc.app_update_state.lock() {
                                 g.whats_new_version = Some(app_updater::APP_VERSION.to_string());
                                 g.whats_new_deferred = false;
-                                let _ = handle.emit("rf-app-update-changed", g.clone());
+                                let _ = handle.emit_to("main", "rf-app-update-changed", g.clone());
                             }
                         }
                         app_updater::WhatsNewDecision::DeferUntilShown => {
@@ -6137,7 +7069,7 @@ pub fn run() {
                         if !clipboard::is_fullscreen_or_busy() {
                             notifications::show_windows_toast(&notice);
                         }
-                        let _ = handle_bg.emit("rf-notification", notice);
+                        let _ = handle_bg.emit_to("main", "rf-notification", notice);
                     }
                     let woke = st.scheduler.check_wall_clock_drift();
                     if tick_count >= 2 || woke {
@@ -6188,7 +7120,7 @@ pub fn run() {
                                             *g = upd.clone();
                                         }
                                     }
-                                    let _ = handle_bg.emit("rf-app-update-changed", upd);
+                                    let _ = handle_bg.emit_to("main", "rf-app-update-changed", upd);
                                     next_update_check_tick = tick_count.saturating_add(
                                         app_updater::compute_backoff_secs(0) / 2,
                                     );
@@ -6358,6 +7290,11 @@ pub fn run() {
             flush_notifications_now,
             get_about_info,
             dismiss_community_prompt,
+            get_tray_popover_snapshot,
+            tray_popover_resize,
+            tray_popover_hide,
+            tray_popover_action,
+            take_pending_main_action,
             open_external_url,
             open_downloads_folder,
             get_extension_folder_path,

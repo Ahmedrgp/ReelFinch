@@ -449,3 +449,91 @@ export function IconSend({ size = 16, ...props }: IconProps) {
     </svg>
   );
 }
+
+/** Crisp winged folded-finch mark for small sizes (16px-32px, matches design/finch-mark-small.svg). */
+export function FinchMarkSmall({ size = 32, ...rest }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 100 100"
+      fill="none"
+      aria-hidden="true"
+      focusable="false"
+      {...rest}
+    >
+      <polygon points="4,76 34,40 44,60 10,80" fill="#DC5610" />
+      <polygon points="4,76 10,80 30,69 34,54" fill="#B03806" />
+      <polygon points="29,61 59,59 28,96 25,90" fill="#DC5610" />
+      <polygon points="28,96 59,59 47,76" fill="#B03806" />
+      <polygon points="39,26 74,29 59,65 23,67 31,40" fill="#FF812D" />
+      <polygon points="74,29 78,46 59,65" fill="#DC5610" />
+      <polygon points="74,29 56,47 59,65" fill="#F46C18" />
+      <polygon points="39,26 62,16 74,29 54,32" fill="#FF9644" />
+      <polygon points="48,10 71,8 84,15 62,19 39,26" fill="#FF9644" />
+      <polygon points="62,19 84,15 96,25 75,28 74,29" fill="#FF812D" />
+      <polygon points="75,28 96,25 78,22" fill="#B03806" />
+      <polygon points="25,65 58,58 68,34 40,46" fill="#9E2F04" />
+      <polygon points="26,63 40,37 66,35 48,50" fill="#FFB26B" />
+      <polygon points="34,47 40,37 66,35 48,46" fill="#FFE1C2" />
+    </svg>
+  );
+}
+
+export function IconFilm({ size = 19, ...props }: IconProps) {
+  return (
+    <svg {...baseProps(size, props)}>
+      <rect x="3" y="4.5" width="18" height="15" rx="2.2" />
+      <path d="M7.5 4.5v15M16.5 4.5v15M3 9.5h4.5M3 14.5h4.5M16.5 9.5H21M16.5 14.5H21" />
+    </svg>
+  );
+}
+
+export function IconPauseCircle({ size = 20, ...props }: IconProps) {
+  return (
+    <svg {...baseProps(size, props)}>
+      <circle cx="12" cy="12" r="9.2" />
+      <path d="M10 8.8v6.4M14 8.8v6.4" />
+    </svg>
+  );
+}
+
+export function IconPlayCircle({ size = 20, ...props }: IconProps) {
+  return (
+    <svg {...baseProps(size, props)}>
+      <circle cx="12" cy="12" r="9.2" />
+      <polygon points="10.2,8.8 15.8,12 10.2,15.2" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+export function IconWindow({ size = 19, ...props }: IconProps) {
+  return (
+    <svg {...baseProps(size, props)}>
+      <rect x="3.5" y="4.5" width="17" height="15" rx="2.4" />
+      <path d="M3.5 9.2h17" />
+      <circle cx="6.6" cy="6.9" r="0.7" fill="currentColor" stroke="none" />
+      <circle cx="9.4" cy="6.9" r="0.7" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+export function IconBroadcast({ size = 19, ...props }: IconProps) {
+  return (
+    <svg {...baseProps(size, props)}>
+      <circle cx="12" cy="11" r="1.5" fill="currentColor" stroke="none" />
+      <path d="M9.5 20.5 12 12.5l2.5 8M10.4 17.5h3.2" />
+      <path d="M8.6 13.8a4.5 4.5 0 0 1 0-5.6M15.4 8.2a4.5 4.5 0 0 1 0 5.6" />
+      <path d="M6 16.2a8 8 0 0 1 0-10.4M18 5.8a8 8 0 0 1 0 10.4" />
+    </svg>
+  );
+}
+
+export function IconClipboardSimple({ size = 19, ...props }: IconProps) {
+  return (
+    <svg {...baseProps(size, props)}>
+      <rect x="5" y="5" width="14" height="16" rx="2.5" />
+      <rect x="9" y="2.8" width="6" height="4.2" rx="1.2" />
+    </svg>
+  );
+}

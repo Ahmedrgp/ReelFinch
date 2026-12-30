@@ -16,6 +16,16 @@ interface ExtensionGuideProps {
   onError: (msg: string) => void;
 }
 
+interface LaunchFeedback {
+  url: string;
+  browserName: string;
+  clipboardOk: boolean;
+  browserOpened: boolean;
+  explorerOpened: boolean;
+  explorerError: string | null;
+  browserError: string | null;
+}
+
 export function ExtensionGuide({
   s,
   rtl,
@@ -24,10 +34,11 @@ export function ExtensionGuide({
   onError,
 }: ExtensionGuideProps) {
   const [browsers, setBrowsers] = useState<DetectedBrowserInfo[]>([]);
-  const [selectedBrowserId, setSelectedBrowserId] = useState<string>("chrome");
+  const [activeBrowserId, setActiveBrowserId] = useState<string>("");
   const [extFolderPath, setExtFolderPath] = useState<string>("");
   const [copiedWhich, setCopiedWhich] = useState<"url" | "folder" | null>(null);
-  const [openedNote, setOpenedNote] = useState<string | null>(null);
+  const [launchingId, setLaunchingId] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<LaunchFeedback | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -35,8 +46,8 @@ export function ExtensionGuide({
       .then((list) => {
         if (!active) return;
         setBrowsers(list);
-        if (list.length > 0 && !list.some((b) => b.id === selectedBrowserId)) {
-          setSelectedBrowserId(list[0].id);
+        if (list.length > 0) {
+          setActiveBrowserId((prev) => (list.some((b) => b.id === prev) ? prev : list[0].id));
         }
       })
       .catch(() => {});
@@ -50,8 +61,9 @@ export function ExtensionGuide({
     };
   }, []);
 
-  const selectedBrowser =
-    browsers.find((b) => b.id === selectedBrowserId) ?? browsers[0] ?? null;
+  const activeBrowser =
+    browsers.find((b) => b.id === activeBrowserId) ?? browsers[0] ?? null;
+  const currentExtUrl = feedback?.url ?? activeBrowser?.extensions_url ?? "chrome://extensions";
 
   const markCopied = (which: "url" | "folder", label: string) => {
     setCopiedWhich(which);
@@ -61,31 +73,65 @@ export function ExtensionGuide({
     }, 2000);
   };
 
-  const handleOpenBrowserExtensions = async () => {
-    const targetUrl = selectedBrowser?.extensions_url ?? "chrome://extensions";
+  // Single-click flow: copy extensions URL synchronously inside the user gesture,
+  // then independently open File Explorer highlighting browser_extension and focus/launch the browser.
+  const handleBrowserOneClick = (browser: DetectedBrowserInfo) => {
+    const exactUrl = browser.extensions_url;
+    setActiveBrowserId(browser.id);
+    setLaunchingId(browser.id);
+
+    const clipPromise: Promise<boolean> = navigator.clipboard?.writeText
+      ? navigator.clipboard
+          .writeText(exactUrl)
+          .then(() => true)
+          .catch(() => false)
+      : Promise.resolve(false);
+
+    const launchPromise = invoke<OpenBrowserExtResult>("open_browser_extensions_page", {
+      browserId: browser.id,
+    });
+
+    void Promise.all([clipPromise, launchPromise.catch((err) => ({ err }))]).then(
+      ([clipboardOk, launchRes]) => {
+        setLaunchingId(null);
+        if (clipboardOk) {
+          markCopied("url", s.extUrlCopied);
+        }
+        if ("err" in launchRes) {
+          setFeedback({
+            url: exactUrl,
+            browserName: browser.name,
+            clipboardOk,
+            browserOpened: false,
+            explorerOpened: false,
+            browserError: "browser_launch_failed",
+            explorerError: "explorer_launch_failed",
+          });
+          return;
+        }
+        if (launchRes.folder_path) {
+          setExtFolderPath(launchRes.folder_path);
+        }
+        setFeedback({
+          url: launchRes.url || exactUrl,
+          browserName: launchRes.browser_name || browser.name,
+          clipboardOk,
+          browserOpened: launchRes.browser_opened,
+          explorerOpened: launchRes.explorer_opened,
+          browserError: launchRes.browser_error,
+          explorerError: launchRes.explorer_error,
+        });
+      }
+    );
+  };
+
+  const handleCopyExactUrl = async (urlToCopy: string) => {
     try {
-      await navigator.clipboard.writeText(targetUrl);
+      await navigator.clipboard.writeText(urlToCopy);
       markCopied("url", s.extUrlCopied);
+      setFeedback((prev) => (prev ? { ...prev, clipboardOk: true } : prev));
     } catch {
-      // Clipboard may fail in restricted contexts; still attempt browser launch.
-    }
-    if (!selectedBrowser) {
-      setOpenedNote(s.extOpenFallbackHint.replace("{url}", targetUrl));
-      return;
-    }
-    try {
-      const res = await invoke<OpenBrowserExtResult>("open_browser_extensions_page", {
-        browserId: selectedBrowser.id,
-      });
-      setOpenedNote(
-        res.opened
-          ? s.extOpenedBrowserHint
-              .replace("{browser}", res.browser_name)
-              .replace("{url}", res.url)
-          : s.extOpenFallbackHint.replace("{url}", res.url),
-      );
-    } catch {
-      setOpenedNote(s.extOpenFallbackHint.replace("{url}", targetUrl));
+      onError(s.copyFailed);
     }
   };
 
@@ -117,6 +163,68 @@ export function ExtensionGuide({
     ? s.extConnectedBrowser.replace("{browser}", connectedBrowser)
     : s.extConnectedGeneric;
 
+  const renderFeedback = () => {
+    if (!feedback) return null;
+    const allOk = feedback.clipboardOk && feedback.browserOpened && feedback.explorerOpened;
+    if (allOk) {
+      return (
+        <p className="settings-hint" id="ext-open-browser-note" role="status" style={{ margin: 0 }}>
+          {s.extSetupAllReadyHint
+            .replace("{browser}", feedback.browserName)
+            .replace("{url}", feedback.url)}
+        </p>
+      );
+    }
+
+    const parts: string[] = [];
+    if (feedback.clipboardOk) {
+      parts.push(s.extSetupCopiedPart.replace("{url}", feedback.url));
+    } else {
+      parts.push(s.extSetupClipboardFailedPart);
+    }
+    if (feedback.explorerOpened) {
+      parts.push(s.extSetupExplorerOkPart);
+    } else {
+      parts.push(s.extSetupExplorerFailedPart);
+    }
+    if (feedback.browserOpened) {
+      parts.push(s.extSetupBrowserOkPart.replace("{browser}", feedback.browserName));
+    } else {
+      parts.push(s.extSetupBrowserFailedPart.replace("{browser}", feedback.browserName));
+    }
+
+    return (
+      <div className="stack-xs" id="ext-open-browser-note" role="alert">
+        <p className="settings-hint" style={{ margin: 0 }}>
+          {parts.join(" ")}
+        </p>
+        {!feedback.clipboardOk && (
+          <div className="actions-row">
+            <input
+              type="text"
+              readOnly
+              dir="ltr"
+              className="mono"
+              value={feedback.url}
+              aria-label={s.btnCopyExtUrl}
+              onFocus={(e) => e.currentTarget.select()}
+              style={{ maxWidth: 240, minHeight: 44 }}
+            />
+            <button
+              type="button"
+              id="btn-retry-copy-ext-url"
+              className="btn"
+              onClick={() => void handleCopyExactUrl(feedback.url)}
+            >
+              <IconCopy size={15} />
+              <span>{s.btnCopyExtUrl}</span>
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  };
+
   const stepsContent = (
     <ol className="rf-ext-steps" id="extension-guide-steps" dir={rtl ? "rtl" : "ltr"}>
       <li className="rf-ext-step">
@@ -124,50 +232,54 @@ export function ExtensionGuide({
         <div className="rf-ext-step-body">
           <div className="rf-ext-step-title">{s.extGuideStep1Title}</div>
           <p className="settings-hint" style={{ margin: 0 }}>{s.extGuideStep1Body}</p>
-          {browsers.length > 0 && (
-            <div className="rf-browser-chips" role="radiogroup" aria-label={s.extPickBrowserLabel}>
-              {browsers.map((b) => {
-                const active = b.id === (selectedBrowser?.id ?? "");
+          {browsers.length > 0 ? (
+            <div className="rf-browser-chips" role="group" aria-label={s.extPickBrowserLabel}>
+              {browsers.map((b, idx) => {
+                const isPrimary = idx === 0;
+                const busy = launchingId === b.id;
                 return (
                   <button
                     key={b.id}
                     type="button"
-                    role="radio"
-                    aria-checked={active}
                     id={`btn-ext-browser-${b.id}`}
-                    className={`rf-browser-chip ${active ? "active" : ""}`}
-                    onClick={() => {
-                      setSelectedBrowserId(b.id);
-                      setOpenedNote(null);
-                    }}
+                    className={isPrimary ? "btn btn-cta" : "btn"}
+                    disabled={launchingId !== null}
+                    onClick={() => handleBrowserOneClick(b)}
                   >
-                    <IconGlobe size={15} />
-                    <span>{b.name}</span>
+                    {copiedWhich === "url" && activeBrowserId === b.id ? (
+                      <IconCheck size={15} />
+                    ) : (
+                      <IconGlobe size={15} />
+                    )}
+                    <span>{busy ? b.name : b.name}</span>
                   </button>
                 );
               })}
             </div>
+          ) : (
+            <div className="actions-row">
+              <input
+                type="text"
+                readOnly
+                dir="ltr"
+                className="mono"
+                value="chrome://extensions"
+                aria-label={s.btnCopyExtUrl}
+                onFocus={(e) => e.currentTarget.select()}
+                style={{ maxWidth: 230, minHeight: 44 }}
+              />
+              <button
+                type="button"
+                id="btn-copy-ext-url-fallback"
+                className="btn btn-cta"
+                onClick={() => void handleCopyExactUrl("chrome://extensions")}
+              >
+                {copiedWhich === "url" ? <IconCheck size={15} /> : <IconCopy size={15} />}
+                <span>{s.btnCopyExtUrl}</span>
+              </button>
+            </div>
           )}
-          <div className="actions-row">
-            <button
-              type="button"
-              id="btn-open-browser-ext-page"
-              className="btn btn-cta"
-              onClick={() => void handleOpenBrowserExtensions()}
-            >
-              {copiedWhich === "url" ? <IconCheck size={15} /> : <IconGlobe size={15} />}
-              <span>
-                {selectedBrowser
-                  ? s.extOpenExtensionsBtn.replace("{browser}", selectedBrowser.name)
-                  : s.btnCopyExtUrl}
-              </span>
-            </button>
-          </div>
-          {openedNote && (
-            <p className="settings-hint" id="ext-open-browser-note" role="status" style={{ margin: 0 }}>
-              {openedNote}
-            </p>
-          )}
+          {renderFeedback()}
         </div>
       </li>
 
@@ -175,14 +287,23 @@ export function ExtensionGuide({
         <span className="rf-ext-step-num mono num" aria-hidden="true">2</span>
         <div className="rf-ext-step-body">
           <div className="rf-ext-step-title">{s.extGuideStep2Title}</div>
-          <p className="settings-hint" style={{ margin: 0 }}>{s.extGuideStep2Body}</p>
-          <div className="rf-devmode-diagram" aria-hidden="true">
-            <span className="rf-devmode-label">{s.extDevModeLabel}</span>
-            <svg viewBox="0 0 44 24" width="44" height="24" role="presentation" style={{ flexShrink: 0 }}>
-              <rect x="0" y="0" width="44" height="24" rx="12" fill="#FF812D" />
-              <circle cx={rtl ? 12 : 32} cy="12" r="9" fill="#151515" />
-            </svg>
-          </div>
+          <p className="settings-hint" style={{ margin: 0 }}>
+            {rtl ? (
+              <>
+                في المتصفح، اضغط على <bdi dir="ltr" className="mono">Ctrl+L</bdi> ثم{" "}
+                <bdi dir="ltr" className="mono">Ctrl+V</bdi> ثم{" "}
+                <bdi dir="ltr" className="mono">Enter</bdi> لفتح{" "}
+                <bdi dir="ltr" className="mono">{currentExtUrl}</bdi>. فعّل وضع المطوّر.
+              </>
+            ) : (
+              <>
+                In the browser, press <bdi dir="ltr" className="mono">Ctrl+L</bdi>,{" "}
+                <bdi dir="ltr" className="mono">Ctrl+V</bdi>, then{" "}
+                <bdi dir="ltr" className="mono">Enter</bdi> to open{" "}
+                <bdi dir="ltr" className="mono">{currentExtUrl}</bdi>. Turn on Developer mode.
+              </>
+            )}
+          </p>
         </div>
       </li>
 
@@ -190,17 +311,18 @@ export function ExtensionGuide({
         <span className="rf-ext-step-num mono num" aria-hidden="true">3</span>
         <div className="rf-ext-step-body">
           <div className="rf-ext-step-title">{s.extGuideStep3Title}</div>
-          <p className="settings-hint" style={{ margin: 0 }}>{s.extGuideStep3Body}</p>
+          <p className="settings-hint" style={{ margin: 0 }}>
+            {rtl ? (
+              <>
+                اسحب مجلد <bdi dir="ltr" className="mono">browser_extension</bdi> من مستكشف الملفات. إذا تعذّر السحب، اختر «تحميل إضافة غير مضغوطة» (<bdi dir="ltr">Load unpacked</bdi>) وحدّد المجلد.
+              </>
+            ) : (
+              <>
+                Drag <bdi dir="ltr" className="mono">browser_extension</bdi> from File Explorer. If dragging is unavailable, choose Load unpacked and select the folder.
+              </>
+            )}
+          </p>
           <div className="actions-row">
-            <button
-              type="button"
-              id="btn-copy-ext-folder"
-              className="btn"
-              onClick={() => void handleCopyFolderPath()}
-            >
-              {copiedWhich === "folder" ? <IconCheck size={15} /> : <IconCopy size={15} />}
-              <span>{copiedWhich === "folder" ? s.extFolderCopied : s.btnCopyExtFolder}</span>
-            </button>
             <button
               type="button"
               id="btn-open-ext-folder"
@@ -209,6 +331,15 @@ export function ExtensionGuide({
             >
               <IconFolder size={15} />
               <span>{s.btnOpenExtFolder}</span>
+            </button>
+            <button
+              type="button"
+              id="btn-copy-ext-folder"
+              className="btn"
+              onClick={() => void handleCopyFolderPath()}
+            >
+              {copiedWhich === "folder" ? <IconCheck size={15} /> : <IconCopy size={15} />}
+              <span>{copiedWhich === "folder" ? s.extFolderCopied : s.btnCopyExtFolder}</span>
             </button>
           </div>
         </div>
@@ -219,10 +350,9 @@ export function ExtensionGuide({
   if (extStatus?.connected) {
     return (
       <div className="stack-sm" id="extension-guide-connected">
-        <div className="notice ok" role="status">
-          <IconCheck />
-          <span>{connectedLabel}</span>
-        </div>
+        <p className="settings-hint" role="status" style={{ margin: 0, color: "var(--ok)", fontWeight: 600 }}>
+          {connectedLabel}
+        </p>
         <details className="disclosure" id="extension-guide-reopen">
           <summary>{s.extShowGuideAgain}</summary>
           <div style={{ marginTop: 10 }}>{stepsContent}</div>
