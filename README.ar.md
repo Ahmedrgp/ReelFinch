@@ -52,16 +52,16 @@
       <sub>تظهر الجودات الشائعة (1080p و 720p و 480p و MP3) أولا مع الحجم التقريبي، وزر <code>...</code> يعرض الباقي.</sub>
     </td>
     <td width="50%" valign="top">
-      <img src="docs/assets/queue-en-dark.png" alt="طابور التنزيل وفيه فيديو محفوظ وتنزيلان يظهر لكل منهما النسبة والسرعة والوقت المتبقي" width="100%" /><br />
-      <strong>الطابور</strong><br />
-      <sub>النسبة والسرعة والوقت المتبقي لكل تنزيل. ولا تظهر علامة الحفظ على الملف إلا بعد أن يقرأه <code>ffprobe</code>.</sub>
+      <img src="docs/assets/hero-download-en-light.png" alt="شاشة التنزيل على المظهر الفاتح" width="100%" /><br />
+      <strong>4 مظاهر</strong><br />
+      <sub>رمادي داكن، وأسود كامل، وعاجي، وأبيض. وشريط العنوان في Windows 11 يأخذ لون المظهر نفسه.</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/assets/hero-download-en-light.png" alt="شاشة التنزيل على المظهر الفاتح" width="100%" /><br />
-      <strong>4 مظاهر</strong><br />
-      <sub>رمادي داكن، وأسود كامل، وعاجي، وأبيض. وشريط العنوان في Windows 11 يأخذ لون المظهر نفسه.</sub>
+      <img src="docs/assets/queue-en-dark.png" alt="طابور التنزيل وفيه فيديو محفوظ وتنزيلان يظهر لكل منهما النسبة والسرعة والوقت المتبقي" width="100%" /><br />
+      <strong>الطابور</strong><br />
+      <sub>النسبة والسرعة والوقت المتبقي لكل تنزيل. ولا تظهر علامة الحفظ على الملف إلا بعد أن يقرأه <code>ffprobe</code>.</sub>
     </td>
     <td width="50%" valign="top">
       <img src="docs/assets/update-dialog-dark.png" alt="نافذة تحديث ReelFinch 1.1.1 بحجم 7.23 ميجابايت والتغييرات المختصرة" width="100%" /><br />
@@ -104,13 +104,13 @@
 
 <table>
   <tr>
-    <td width="64%" valign="middle" align="center">
+    <td width="60%" valign="middle" align="center">
       <img src="docs/assets/extension-youtube-dark.png" alt="صفحة فيديو على YouTube فيها زر ReelFinch ولوحته الجديدة: عنوان الفيديو وأزرار MP4 و MP3 وخيارات الجودة وزر اختيار المجلد" width="100%" /><br />
-      <sub>لوحة YouTube الجديدة بعنوان الفيديو وأزرار الجودة ونطاق القائمة وزر اختيار المجلد.</sub>
+      <sub>لوحة YouTube بأزرار الجودة وزر اختيار المجلد.</sub>
     </td>
-    <td width="36%" valign="middle" align="center">
+    <td width="40%" valign="middle" align="center">
       <img src="docs/assets/extension-popup-dark.png" alt="نافذة إضافة ReelFinch وفيها معاينة الفيديو وأزرار الصيغة والجودة والمجلد والتنزيلات الجارية" width="100%" /><br />
-      <sub>نافذة الإضافة بمعاينة الفيديو ومتابعة التنزيلات الجارية وزر فتح ReelFinch.</sub>
+      <sub>نافذة الإضافة بمعاينة الفيديو والطابور.</sub>
     </td>
   </tr>
 </table>

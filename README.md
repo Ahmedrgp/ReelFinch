@@ -26,12 +26,19 @@
   <a href="https://t.me/ApkBlitz">Telegram</a>
 </p>
 
+<div align="center">
 <details>
-<summary><strong>العربية: عرض الصفحة كاملة بالعربية هنا بدون مغادرة المستودع</strong></summary>
+<summary>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/lang-switch-ar-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/lang-switch-ar-light.svg" />
+    <img src="docs/assets/lang-switch-ar-dark.svg" alt="العربية: عرض الصفحة بالعربية هنا" height="38" />
+  </picture>
+</summary>
 
 <br />
 
-<div dir="rtl">
+<div dir="rtl" align="right">
 
 <p align="center">
   <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.1/ReelFinch_1.1.1_x64-setup.exe">
@@ -55,17 +62,22 @@
 
 <p>برنامج <strong>ReelFinch</strong> مجاني ومفتوح المصدر لنظام Windows 10/11، ينزّل الفيديوهات والصوتيات وقوائم التشغيل والقنوات من YouTube والمواقع التي يدعمها <a href="https://github.com/yt-dlp/yt-dlp">yt-dlp</a>. يفحص كل ملف مكتمل بأداة <code>ffprobe</code> قبل نقله إلى مجلدك، ولا يحتاج إلى حساب ولا يتتبع استخدامك.</p>
 
+<p align="center">
+  <img src="docs/assets/home-idle-ar-dark.png" alt="الشاشة الرئيسية في ReelFinch بالعربية متمركزة حول خانة لصق الرابط" width="100%" /><br />
+  <sub>ألصق رابط الفيديو فتظهر المعاينة والجودات تلقائيا. بدون حساب وبدون تتبع.</sub>
+</p>
+
 <table>
   <tr>
-    <td width="50%" valign="top">
-      <img src="docs/assets/home-idle-ar-dark.png" alt="الشاشة الرئيسية في ReelFinch بالعربية متمركزة حول خانة لصق الرابط" width="100%" /><br />
-      <strong>الشاشة الرئيسية بالعربية</strong><br />
-      <sub>ألصق الرابط فتظهر المعاينة والجودات تلقائيا.</sub>
-    </td>
     <td width="50%" valign="top">
       <img src="docs/assets/download-ar-dark.png" alt="شاشة التنزيل في ReelFinch بالعربية مع معاينة الفيديو والأحجام التقريبية" width="100%" /><br />
       <strong>معاينة الفيديو والأحجام التقريبية</strong><br />
       <sub>الجودات الشائعة (<span dir="ltr">1080p</span> و <span dir="ltr">720p</span> و <span dir="ltr">480p</span> و <span dir="ltr">MP3</span>) تظهر أولا مع الحجم، والواجهة كلها تنعكس من اليمين إلى اليسار.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/assets/queue-en-dark.png" alt="طابور التنزيل وفيه فيديو محفوظ وتنزيلان يظهر لكل منهما النسبة والسرعة والوقت المتبقي" width="100%" /><br />
+      <strong>الطابور ومتابعة التحميل</strong><br />
+      <sub>النسبة والسرعة والوقت المتبقي لكل تنزيل، ولا يظهر الملف كمحفوظ إلا بعد فحصه بأداة <code>ffprobe</code>.</sub>
     </td>
   </tr>
 </table>
@@ -130,6 +142,7 @@
 <hr />
 
 </details>
+</div>
 
 <br />
 
@@ -158,13 +171,6 @@ ReelFinch is a free, open-source Windows app for downloading videos, audio, play
       <sub>Popular formats (1080p, 720p, 480p, MP3) appear first with estimated sizes; click <code>...</code> for the rest.</sub>
     </td>
     <td width="50%" valign="top">
-      <img src="docs/assets/queue-en-dark.png" alt="ReelFinch queue showing one saved video and two active downloads with percent, speed, and time left" width="100%" /><br />
-      <strong>Queue &amp; live progress</strong><br />
-      <sub>Percent, speed, and ETA per item. Files show Saved only after <code>ffprobe</code> checks them.</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-download-en-light.png" />
         <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-download-en-dark.png" />
@@ -172,6 +178,13 @@ ReelFinch is a free, open-source Windows app for downloading videos, audio, play
       </picture><br />
       <strong>4 themes + native title bar</strong><br />
       <sub>Graphite, true black (OLED), ivory, and white. The Windows 11 title bar matches your theme.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/assets/queue-en-dark.png" alt="ReelFinch queue showing one saved video and two active downloads with percent, speed, and time left" width="100%" /><br />
+      <strong>Queue &amp; live progress</strong><br />
+      <sub>Percent, speed, and ETA per item. Files show Saved only after <code>ffprobe</code> checks them.</sub>
     </td>
     <td width="50%" valign="top">
       <img src="docs/assets/update-dialog-dark.png" alt="ReelFinch v1.1.1 update dialog showing 7.23 MB download size, short release notes, Update now, and Remind me later" width="100%" /><br />
@@ -201,13 +214,13 @@ ReelFinch is a free, open-source Windows app for downloading videos, audio, play
 
 <table>
   <tr>
-    <td width="64%" valign="middle" align="center">
+    <td width="60%" valign="middle" align="center">
       <img src="docs/assets/extension-youtube-dark.png" alt="YouTube watch page showing the ReelFinch button and inline panel with format toggle, playlist scope, quality pills, and folder picker" width="100%" /><br />
-      <sub>YouTube in-page panel with MP4/MP3 toggle, playlist scope, quality pills, and folder picker.</sub>
+      <sub>YouTube panel with quality pills and folder picker.</sub>
     </td>
-    <td width="36%" valign="middle" align="center">
+    <td width="40%" valign="middle" align="center">
       <img src="docs/assets/extension-popup-dark.png" alt="ReelFinch browser toolbar popup showing video thumbnail, quality pills, folder picker, and active download progress" width="100%" /><br />
-      <sub>Toolbar popup with video preview, live active downloads, and a shortcut to the queue.</sub>
+      <sub>Toolbar popup with preview and live queue.</sub>
     </td>
   </tr>
 </table>
