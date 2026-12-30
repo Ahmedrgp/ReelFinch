@@ -17,22 +17,22 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.1/ReelFinch_1.1.1_x64-portable.zip">Portable ZIP (107 MB)</a>
+  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.1/ReelFinch_1.1.1_x64-portable.zip">Portable&nbsp;ZIP&nbsp;(107&nbsp;MB)</a>
   &nbsp;&middot;&nbsp;
-  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.1/ReelFinch_1.1.1_x64-offline-setup.exe">Offline Setup (370 MB)</a>
+  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.1/ReelFinch_1.1.1_x64-offline-setup.exe">Offline&nbsp;Setup&nbsp;(370&nbsp;MB)</a>
   &nbsp;&middot;&nbsp;
-  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/tag/v1.1.1">All releases &amp; SHA-256</a>
+  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/tag/v1.1.1">Releases&nbsp;&amp;&nbsp;SHA-256</a>
   &nbsp;&middot;&nbsp;
   <a href="https://t.me/ApkBlitz">Telegram</a>
 </p>
 
 <div align="center">
-<details>
+<details dir="rtl">
 <summary>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/lang-switch-ar-dark.svg" />
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/lang-switch-ar-light.svg" />
-    <img src="docs/assets/lang-switch-ar-dark.svg" alt="العربية: عرض الصفحة بالعربية هنا" height="38" />
+    <img src="docs/assets/lang-switch-ar-dark.svg" alt="العربية: عرض الصفحة بالعربية هنا" height="34" align="middle" />
   </picture>
 </summary>
 
@@ -51,11 +51,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.1/ReelFinch_1.1.1_x64-portable.zip">النسخة المحمولة ZIP (<span dir="ltr">107 MB</span>)</a>
+  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.1/ReelFinch_1.1.1_x64-portable.zip">النسخة&nbsp;المحمولة&nbsp;(<span dir="ltr">107&nbsp;MB</span>)</a>
   &nbsp;&middot;&nbsp;
-  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.1/ReelFinch_1.1.1_x64-offline-setup.exe">مثبت بدون إنترنت (<span dir="ltr">370 MB</span>)</a>
+  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.1/ReelFinch_1.1.1_x64-offline-setup.exe">مثبت&nbsp;بدون&nbsp;إنترنت&nbsp;(<span dir="ltr">370&nbsp;MB</span>)</a>
   &nbsp;&middot;&nbsp;
-  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/tag/v1.1.1">كل الملفات وبصمة <span dir="ltr">SHA-256</span></a>
+  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/tag/v1.1.1">كل&nbsp;الملفات&nbsp;و<span dir="ltr">SHA-256</span></a>
   &nbsp;&middot;&nbsp;
   <a href="https://t.me/ApkBlitz">تليجرام</a>
 </p>
