@@ -1493,6 +1493,30 @@ fn sync_window_theme(dark: bool, variant: Option<String>, app: AppHandle) -> boo
     apply_main_window_theme(&app, dark, variant.as_deref() == Some("pure"))
 }
 
+#[tauri::command]
+fn reveal_main_window(app: AppHandle, state: State<'_, AppState>) {
+    if state.in_tray.load(Ordering::Acquire) {
+        return;
+    }
+    if let Some(win) = app.get_webview_window("main") {
+        let already_visible = win.is_visible().unwrap_or(false);
+        if !already_visible {
+            let _ = win.show();
+            let _ = win.set_focus();
+        }
+    }
+}
+
+/// Exact native WebView2 background color matching `src/index.css` `--canvas` for each theme variant.
+fn window_bg_for_theme(dark: bool, pure_variant: bool) -> (tauri::window::Color, &'static str) {
+    match (dark, pure_variant) {
+        (true, false) => (tauri::window::Color(0x15, 0x15, 0x15, 0xFF), "#151515"),
+        (true, true) => (tauri::window::Color(0x00, 0x00, 0x00, 0xFF), "#000000"),
+        (false, false) => (tauri::window::Color(0xFF, 0xF6, 0xEB, 0xFF), "#FFF6EB"),
+        (false, true) => (tauri::window::Color(0xFF, 0xFF, 0xFF, 0xFF), "#FFFFFF"),
+    }
+}
+
 /// Resolve saved settings to the `(dark, pure_variant)` pair used by the native titlebar.
 fn resolve_titlebar_theme(settings: &AppSettings) -> (bool, bool) {
     let dark = theme::resolve_theme_state(&settings.theme_mode).resolved_dark;
@@ -1507,6 +1531,8 @@ fn resolve_titlebar_theme(settings: &AppSettings) -> (bool, bool) {
 #[cfg(windows)]
 fn apply_main_window_theme(app: &AppHandle, dark: bool, pure_variant: bool) -> bool {
     if let Some(win) = app.get_webview_window("main") {
+        let (bg, _) = window_bg_for_theme(dark, pure_variant);
+        let _ = win.set_background_color(Some(bg));
         if let Ok(hwnd) = win.hwnd() {
             return theme::apply_window_titlebar_theme(hwnd.0 as isize, dark, pure_variant);
         }
@@ -4529,6 +4555,7 @@ async fn download_and_verify_app_update(
             if let Ok(mut g) = st.app_update_state.lock() {
                 g.status = "downloading".to_string();
                 g.update_stage = Some("downloading".to_string());
+                g.should_auto_prompt = false;
                 g.error_code = None;
                 g.last_message = None;
                 g.progress = Some(app_updater::AppUpdateProgress {
@@ -4655,6 +4682,7 @@ fn cancel_app_update_download(app: AppHandle, state: State<'_, AppState>) {
     if let Ok(mut g) = state.app_update_state.lock() {
         if g.status == "downloading" || g.status == "verified_staged" {
             g.status = "available".to_string();
+            g.should_auto_prompt = false;
             g.update_stage = None;
             g.staged_path = None;
             g.progress = None;
@@ -5843,10 +5871,28 @@ pub fn run() {
         .manage(state)
         .setup(move |app| {
             let handle = app.handle().clone();
-            // Built here instead of from the config so WebView2 allows the Paste button to read the
-            // clipboard without a browser permission prompt.
+            // Build main window hidden with exact saved-theme background & pre-paint script so
+            // WebView2 never flashes white on launch, and allow clipboard access for Paste.
+            let (initial_bg, initial_bg_hex) =
+                window_bg_for_theme(initial_theme_dark, initial_theme_pure);
+            let init_theme_str = if initial_theme_dark { "dark" } else { "light" };
+            let init_variant_str = if initial_theme_pure { "pure" } else { "default" };
+            let init_lang_str = match initial_lang {
+                Language::En => "en",
+                Language::Ar => "ar",
+            };
+            let init_dir_str = match initial_lang {
+                Language::En => "ltr",
+                Language::Ar => "rtl",
+            };
+            let init_theme_script = format!(
+                "(function(){{var r=document.documentElement;if(!r)return;r.dataset.theme='{init_theme_str}';r.dataset.variant='{init_variant_str}';r.lang='{init_lang_str}';r.dir='{init_dir_str}';r.style.backgroundColor='{initial_bg_hex}';r.style.colorScheme='{init_theme_str}';var s=document.createElement('style');s.id='rf-boot-bg';s.textContent='html,body{{background-color:{initial_bg_hex}!important;}}';(document.head||r).appendChild(s);}})();"
+            );
             for window in &app.config().app.windows {
                 tauri::WebviewWindowBuilder::from_config(app, window)?
+                    .visible(false)
+                    .background_color(initial_bg)
+                    .initialization_script(&init_theme_script)
                     .enable_clipboard_access()
                     .build()?;
             }
@@ -5856,6 +5902,21 @@ pub fn run() {
                 if let Some(win) = handle.get_webview_window("main") {
                     let _ = win.hide();
                 }
+            } else {
+                // Safety fallback: reveal window if frontend hasn't already called reveal_main_window.
+                let reveal_handle = handle.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(650));
+                    let st = reveal_handle.state::<AppState>();
+                    if !st.in_tray.load(Ordering::Acquire) {
+                        if let Some(win) = reveal_handle.get_webview_window("main") {
+                            if !win.is_visible().unwrap_or(false) {
+                                let _ = win.show();
+                                let _ = win.set_focus();
+                            }
+                        }
+                    }
+                });
             }
 
             let _ = tray::setup_system_tray(&handle, initial_lang, handle_tray_menu_action);
@@ -6173,6 +6234,7 @@ pub fn run() {
             update_settings,
             get_theme_state,
             sync_window_theme,
+            reveal_main_window,
             probe_media_url,
             cancel_media_probe,
             search_youtube,

@@ -429,10 +429,9 @@ export function AutomationView({
               </div>
             </div>
 
-            <div className="notice notice-compact">
-              <IconAutomation size={15} />
-              <span>{s.channelBaselineHint}</span>
-            </div>
+            <p className="settings-hint" style={{ margin: 0 }}>
+              {s.channelBaselineHint}
+            </p>
 
             <div className="actions-row" style={{ justifyContent: "space-between" }}>
               <button

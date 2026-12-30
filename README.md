@@ -2,32 +2,32 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-banner-dark.svg" />
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-banner-light.svg" />
-    <img src="docs/assets/hero-banner-dark.svg" alt="ReelFinch v1.1.1: YouTube and media downloader for Windows 10/11" width="100%" />
+    <img src="docs/assets/hero-banner-dark.svg" alt="ReelFinch v1.1.2: YouTube and media downloader for Windows 10/11" width="100%" />
   </picture>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.1/ReelFinch_1.1.1_x64-setup.exe">
+  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.2/ReelFinch_1.1.2_x64-setup.exe">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="docs/assets/cta-download-dark.svg" />
       <source media="(prefers-color-scheme: light)" srcset="docs/assets/cta-download-light.svg" />
-      <img src="docs/assets/cta-download-dark.svg" alt="Download ReelFinch for Windows 10/11 (v1.1.1, 86 MB)" width="460" />
+      <img src="docs/assets/cta-download-dark.svg" alt="Download ReelFinch for Windows 10/11 (v1.1.2, 86 MB)" width="460" />
     </picture>
   </a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.1/ReelFinch_1.1.1_x64-portable.zip">Portable&nbsp;ZIP&nbsp;(107&nbsp;MB)</a>
+  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.2/ReelFinch_1.1.2_x64-portable.zip">Portable&nbsp;ZIP&nbsp;(107&nbsp;MB)</a>
   &nbsp;&middot;&nbsp;
-  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.1/ReelFinch_1.1.1_x64-offline-setup.exe">Offline&nbsp;Setup&nbsp;(370&nbsp;MB)</a>
+  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.2/ReelFinch_1.1.2_x64-offline-setup.exe">Offline&nbsp;Setup&nbsp;(370&nbsp;MB)</a>
   &nbsp;&middot;&nbsp;
-  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/tag/v1.1.1">Releases&nbsp;&amp;&nbsp;SHA-256</a>
+  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/tag/v1.1.2">Releases&nbsp;&amp;&nbsp;SHA-256</a>
   &nbsp;&middot;&nbsp;
   <a href="https://t.me/ApkBlitz">Telegram</a>
 </p>
 
 <div align="center">
-<details dir="rtl">
+<details>
 <summary>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/lang-switch-ar-dark.svg" />
@@ -40,56 +40,36 @@
 
 <div dir="rtl" align="right">
 
-<p align="center">
-  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.1/ReelFinch_1.1.1_x64-setup.exe">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/cta-download-ar-dark.svg" />
-      <source media="(prefers-color-scheme: light)" srcset="docs/assets/cta-download-ar-light.svg" />
-      <img src="docs/assets/cta-download-ar-dark.svg" alt="تنزيل ReelFinch لنظام Windows الإصدار 1.1.1 بحجم 86 ميجابايت" width="460" />
-    </picture>
-  </a>
-</p>
+<p>برنامج <strong>ReelFinch</strong> مجاني ومفتوح المصدر لنظام Windows 10/11، ينزّل الفيديوهات والصوتيات وقوائم التشغيل والقنوات من YouTube والمواقع التي يدعمها <a href="https://github.com/yt-dlp/yt-dlp">yt-dlp</a>. يعمل محليا على جهازك بدون حساب وبدون تتبع.</p>
 
 <p align="center">
-  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.1/ReelFinch_1.1.1_x64-portable.zip">النسخة&nbsp;المحمولة&nbsp;(<span dir="ltr">107&nbsp;MB</span>)</a>
-  &nbsp;&middot;&nbsp;
-  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.1/ReelFinch_1.1.1_x64-offline-setup.exe">مثبت&nbsp;بدون&nbsp;إنترنت&nbsp;(<span dir="ltr">370&nbsp;MB</span>)</a>
-  &nbsp;&middot;&nbsp;
-  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/tag/v1.1.1">كل&nbsp;الملفات&nbsp;و<span dir="ltr">SHA-256</span></a>
-  &nbsp;&middot;&nbsp;
-  <a href="https://t.me/ApkBlitz">تليجرام</a>
-</p>
-
-<p>برنامج <strong>ReelFinch</strong> مجاني ومفتوح المصدر لنظام Windows 10/11، ينزّل الفيديوهات والصوتيات وقوائم التشغيل والقنوات من YouTube والمواقع التي يدعمها <a href="https://github.com/yt-dlp/yt-dlp">yt-dlp</a>. يفحص كل ملف مكتمل بأداة <code>ffprobe</code> قبل نقله إلى مجلدك، ولا يحتاج إلى حساب ولا يتتبع استخدامك.</p>
-
-<p align="center">
-  <img src="docs/assets/home-idle-ar-dark.png" alt="الشاشة الرئيسية في ReelFinch بالعربية متمركزة حول خانة لصق الرابط" width="100%" /><br />
-  <sub>ألصق رابط الفيديو فتظهر المعاينة والجودات تلقائيا. بدون حساب وبدون تتبع.</sub>
+  <img src="docs/assets/home-idle-ar-dark.png" alt="الشاشة الرئيسية في ReelFinch بالعربية" width="100%" /><br />
+  <sub>ألصق رابط فيديو أو قائمة تشغيل لاختيار الجودة والبدء.</sub>
 </p>
 
 <table>
   <tr>
     <td width="50%" valign="top">
       <img src="docs/assets/download-ar-dark.png" alt="شاشة التنزيل في ReelFinch بالعربية مع معاينة الفيديو والأحجام التقريبية" width="100%" /><br />
-      <strong>معاينة الفيديو والأحجام التقريبية</strong><br />
-      <sub>الجودات الشائعة (<span dir="ltr">1080p</span> و <span dir="ltr">720p</span> و <span dir="ltr">480p</span> و <span dir="ltr">MP3</span>) تظهر أولا مع الحجم، والواجهة كلها تنعكس من اليمين إلى اليسار.</sub>
+      <strong>معاينة الفيديو والأحجام</strong><br />
+      <sub>عرض تفاصيل الفيديو والجودات المتاحة مع الحجم التقريبي لكل خيار، بواجهة عربية كاملة من اليمين إلى اليسار.</sub>
     </td>
     <td width="50%" valign="top">
       <img src="docs/assets/queue-en-dark.png" alt="طابور التنزيل وفيه فيديو محفوظ وتنزيلان يظهر لكل منهما النسبة والسرعة والوقت المتبقي" width="100%" /><br />
       <strong>الطابور ومتابعة التحميل</strong><br />
-      <sub>النسبة والسرعة والوقت المتبقي لكل تنزيل، ولا يظهر الملف كمحفوظ إلا بعد فحصه بأداة <code>ffprobe</code>.</sub>
+      <sub>عرض النسبة والسرعة والوقت المتبقي لكل تنزيل مع إمكانية الإيقاف والاستئناف.</sub>
     </td>
   </tr>
 </table>
 
 <p align="center">
   <img src="docs/assets/settings-ar-oled.png" alt="إعدادات ReelFinch بالعربية على خلفية سوداء كاملة مع خطوات إضافة المتصفح" width="100%" /><br />
-  <sub>الإعدادات في 4 أقسام على المظهر الأسود الكامل (OLED)، مع خطوات تركيب إضافة المتصفح داخل البرنامج.</sub>
+  <sub>إعدادات منظمة للتحميل والمظهر والمتصفح والشبكة، مع 4 مظاهر داكنة وفاتحة.</sub>
 </p>
 
 <p align="center">
   <img src="docs/assets/installer-dark-bilingual.png" alt="نافذة تثبيت ReelFinch بالإنجليزية والعربية" width="100%" /><br />
-  <sub>نافذة التثبيت باللغتين العربية والإنجليزية، وتطابق لغة Windows على جهازك تلقائيا.</sub>
+  <sub>مثبّت Windows باللغتين العربية والإنجليزية.</sub>
 </p>
 
 <h3>ماذا يفعل البرنامج</h3>
@@ -103,31 +83,31 @@
   </thead>
   <tbody>
     <tr>
-      <td><strong>معاينة تلقائية</strong></td>
-      <td>ألصق الرابط فتظهر تفاصيل الفيديو والأحجام التقريبية للجودات الشائعة (<span dir="ltr">1080p</span> و <span dir="ltr">720p</span> و <span dir="ltr">480p</span> و <span dir="ltr">MP3</span>)، واضغط <code>...</code> لباقي الجودات.</td>
+      <td><strong>الفيديو والصوت</strong></td>
+      <td>تنزيل بصيغة MP4 أو MP3 مع عرض الجودات المتاحة والأحجام التقريبية قبل التنزيل، ودعم قوائم التشغيل الكاملة أو أجزاء منها.</td>
     </tr>
     <tr>
-      <td><strong>طابور ثابت</strong></td>
-      <td>ينزل الملف في مجلد مؤقت ثم يُفحص بأداة <code>ffprobe</code> قبل نقله لمجلدك، ويبقى الطابور محفوظا لو أُغلق البرنامج فجأة.</td>
+      <td><strong>الطابور</strong></td>
+      <td>إدارة عدة تنزيلات معا مع الإيقاف والاستئناف وحفظ حالة الطابور عند إغلاق البرنامج.</td>
     </tr>
     <tr>
       <td><strong>القص والترجمة</strong></td>
-      <td>قص بالوقت، واختيار فصول ومسار صوت، وحفظ الترجمة داخل الفيديو أو كملف <code dir="ltr">.srt</code>، مع خيار SponsorBlock لتخطي المقاطع الإعلانية.</td>
+      <td>قص الفيديو بالوقت، واختيار الفصول ومسار الصوت، وحفظ الترجمة داخل الفيديو أو كملف <code dir="ltr">.srt</code>، مع دعم SponsorBlock.</td>
     </tr>
     <tr>
       <td><strong>القنوات والجدولة</strong></td>
-      <td>تابع أي قناة لتنزيل الفيديوهات الجديدة فقط، وجدول التنزيل مرة واحدة أو يوميا أو أسبوعيا.</td>
+      <td>متابعة القنوات لتنزيل الفيديوهات الجديدة، وجدولة التنزيلات مرة واحدة أو يوميا أو أسبوعيا.</td>
     </tr>
     <tr>
-      <td><strong>تحديثات صغيرة</strong></td>
-      <td>بعد أول تثبيت يكون التحديث ملفا واحدا بحجم <span dir="ltr">~7 MB</span> يُفحص توقيعه قبل الاستبدال، ويعود للإصدار السابق تلقائيا لو حدث عطل عند التشغيل.</td>
+      <td><strong>التحديثات والخصوصية</strong></td>
+      <td>تحديثات مباشرة داخل التطبيق، بدون حساب وبدون تتبع، مع تشفير بيانات البروكسي عبر Windows DPAPI.</td>
     </tr>
   </tbody>
 </table>
 
 <h3>إضافة المتصفح (Chrome و Edge و Brave)</h3>
 
-<p>تضيف الإضافة زر ReelFinch تحت فيديوهات YouTube ونافذة في شريط المتصفح تطابق مظهر البرنامج ولغته، وتعرض تقدم التنزيلات الجارية مباشرة. لتركيبها في 3 خطوات:</p>
+<p>تضيف الإضافة زر ReelFinch تحت فيديوهات YouTube ونافذة في شريط المتصفح لاختيار الصيغة والجودة والمجلد ومتابعة التنزيلات الجارية. لتركيبها في 3 خطوات:</p>
 
 <ol>
   <li>افتح صفحة الإضافات في متصفحك (<code dir="ltr">chrome://extensions</code> أو <code dir="ltr">edge://extensions</code> أو <code dir="ltr">brave://extensions</code>).</li>
@@ -135,7 +115,7 @@
   <li>اضغط <strong><span dir="ltr">Load unpacked</span></strong> واختر مجلد <code dir="ltr">browser_extension</code> داخل مجلد ReelFinch.</li>
 </ol>
 
-<p>يمكنك أيضا فتح صفحة الإضافات ونسخ مسار المجلد مباشرة من <strong>الإعدادات</strong> ثم <strong>النظام والمتصفح</strong> داخل البرنامج.</p>
+<p>الخطوات نفسها متاحة داخل البرنامج من <strong>الإعدادات</strong> ثم <strong>النظام والمتصفح</strong>.</p>
 
 </div>
 
@@ -146,15 +126,15 @@
 
 <br />
 
-ReelFinch is a free, open-source Windows app for downloading videos, audio, playlists, and channels from YouTube and other sites supported by [yt-dlp](https://github.com/yt-dlp/yt-dlp). Every finished file is checked with `ffprobe` before moving into your folder, so broken downloads never show up as saved.
+ReelFinch is a free, open-source Windows app for downloading videos, audio, playlists, and channels from YouTube and other sites supported by [yt-dlp](https://github.com/yt-dlp/yt-dlp). Everything runs locally on your PC with no account and no tracking.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/home-idle-en-dark.png" />
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/home-idle-en-light.png" />
-    <img src="docs/assets/home-idle-en-dark.png" alt="ReelFinch home screen centered on the paste bar" width="100%" />
+    <img src="docs/assets/home-idle-en-dark.png" alt="ReelFinch home screen" width="100%" />
   </picture><br />
-  <sub>Paste a link and formats load automatically. No account and no tracking.</sub>
+  <sub>Paste a video or playlist link to choose a format and download.</sub>
 </p>
 
 ## Inside ReelFinch
@@ -165,10 +145,10 @@ ReelFinch is a free, open-source Windows app for downloading videos, audio, play
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-download-en-dark.png" />
         <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-download-en-light.png" />
-        <img src="docs/assets/hero-download-en-dark.png" alt="ReelFinch download screen with video preview, popular quality pills, and estimated file sizes" width="100%" />
+        <img src="docs/assets/hero-download-en-dark.png" alt="ReelFinch download screen with video preview, quality options, and estimated file sizes" width="100%" />
       </picture><br />
       <strong>Video preview &amp; quality sizes</strong><br />
-      <sub>Popular formats (1080p, 720p, 480p, MP3) appear first with estimated sizes; click <code>...</code> for the rest.</sub>
+      <sub>See video details, formats, and estimated file sizes before downloading.</sub>
     </td>
     <td width="50%" valign="top">
       <picture>
@@ -176,64 +156,64 @@ ReelFinch is a free, open-source Windows app for downloading videos, audio, play
         <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-download-en-dark.png" />
         <img src="docs/assets/hero-download-en-light.png" alt="ReelFinch in the ivory light theme" width="100%" />
       </picture><br />
-      <strong>4 themes + native title bar</strong><br />
-      <sub>Graphite, true black (OLED), ivory, and white. The Windows 11 title bar matches your theme.</sub>
+      <strong>4 themes</strong><br />
+      <sub>Graphite, true black (OLED), ivory, and white, in English and Arabic RTL.</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/assets/queue-en-dark.png" alt="ReelFinch queue showing one saved video and two active downloads with percent, speed, and time left" width="100%" /><br />
+      <img src="docs/assets/queue-en-dark.png" alt="ReelFinch queue showing saved and active downloads with percent, speed, and time left" width="100%" /><br />
       <strong>Queue &amp; live progress</strong><br />
-      <sub>Percent, speed, and ETA per item. Files show Saved only after <code>ffprobe</code> checks them.</sub>
+      <sub>Track percent, speed, and time left for every download, with pause and resume.</sub>
     </td>
     <td width="50%" valign="top">
-      <img src="docs/assets/update-dialog-dark.png" alt="ReelFinch v1.1.1 update dialog showing 7.23 MB download size, short release notes, Update now, and Remind me later" width="100%" /><br />
-      <strong>~7 MB in-app updates</strong><br />
-      <sub>Shows the exact download size and short notes first. Remind me later hides the prompt for 7 days.</sub>
+      <img src="docs/assets/update-dialog-dark.png" alt="ReelFinch in-app update window with release notes, Update now, and Remind me later" width="100%" /><br />
+      <strong>In-app updates</strong><br />
+      <sub>Review release notes and download updates in the background inside the app.</sub>
     </td>
   </tr>
 </table>
 
 <p align="center">
-  <img src="docs/assets/installer-dark-bilingual.png" alt="ReelFinch dark Windows setup in English and Arabic side by side" width="100%" /><br />
-  <sub>Dark Windows installer in English and Arabic, matching your system language automatically.</sub>
+  <img src="docs/assets/installer-dark-bilingual.png" alt="ReelFinch Windows setup in English and Arabic side by side" width="100%" /><br />
+  <sub>Windows installer in English and Arabic.</sub>
 </p>
 
 ## What It Does
 
 | Area | Details |
 | --- | --- |
-| **Auto preview & sizes** | Paste a link and video details load automatically in about 4 to 5 seconds. Popular qualities (`1080p`, `720p`, `480p`, `MP3`) show first with estimated file sizes; click `...` for all formats. |
-| **Reliable queue** | Files download to a temp folder, get checked with `ffprobe`, then move into place. The queue survives restarts or crashes. |
+| **Video & audio** | Save as MP4 or MP3 with available qualities and estimated file sizes shown before download, plus single-video or playlist selection. |
+| **Download queue** | Manage concurrent downloads with pause, resume, retry, and automatic queue recovery across restarts. |
 | **Trim, chapters & tracks** | Cut by start and end time, pick chapters or audio tracks, save subtitles embedded or as `.srt`, and mark or skip SponsorBlock segments. |
-| **Channels & schedules** | Follow a channel to grab only new uploads, and schedule jobs once, daily, or weekly (missed runs catch up when the PC wakes). |
-| **Windows integration** | Taskbar progress bar, system tray menu, grouped notifications, global paste shortcut, and drag-and-drop `.txt` link lists. |
-| **Privacy & small updates** | No account and no tracking. Proxy credentials are encrypted with Windows DPAPI and kept out of logs. Updates download one signed ~7 MB `core.zip`. |
+| **Channels & schedules** | Follow channels for new uploads and schedule downloads once, daily, or weekly. |
+| **Windows integration** | Taskbar progress, system tray menu, notifications, global paste shortcut, and `.txt` link list import. |
+| **Privacy & updates** | No account and no tracking. Proxy credentials are encrypted with Windows DPAPI, and signed updates install in-app. |
 
 ## Browser Extension
 
 <table>
   <tr>
     <td width="60%" valign="middle" align="center">
-      <img src="docs/assets/extension-youtube-dark.png" alt="YouTube watch page showing the ReelFinch button and inline panel with format toggle, playlist scope, quality pills, and folder picker" width="100%" /><br />
-      <sub>YouTube panel with quality pills and folder picker.</sub>
+      <img src="docs/assets/extension-youtube-dark.png" alt="YouTube watch page showing the ReelFinch button and inline panel with format toggle, playlist scope, quality options, and folder picker" width="100%" /><br />
+      <sub>YouTube panel with quality options and folder picker.</sub>
     </td>
     <td width="40%" valign="middle" align="center">
-      <img src="docs/assets/extension-popup-dark.png" alt="ReelFinch browser toolbar popup showing video thumbnail, quality pills, folder picker, and active download progress" width="100%" /><br />
+      <img src="docs/assets/extension-popup-dark.png" alt="ReelFinch browser toolbar popup showing video thumbnail, quality options, folder picker, and active download progress" width="100%" /><br />
       <sub>Toolbar popup with preview and live queue.</sub>
     </td>
   </tr>
 </table>
 
-The companion extension works in **Chrome**, **Edge**, and **Brave** and matches your ReelFinch theme and language. Pick MP4 or MP3, choose a quality pill and folder, and track active downloads straight from the toolbar popup.
+The companion extension works in **Chrome**, **Edge**, and **Brave**. Pick MP4 or MP3, choose a quality and folder, and track active downloads straight from the toolbar popup.
 
-Because it is not listed on the Chrome Web Store, setup never installs it automatically. Install it in 3 steps:
+Because it is not listed on the Chrome Web Store, install it in 3 steps:
 
 1. Open your browser's extensions page (`chrome://extensions`, `edge://extensions`, or `brave://extensions`).
 2. Turn on **Developer mode**.
 3. Click **Load unpacked** and select the `browser_extension` folder inside your ReelFinch folder.
 
-You can also open the extensions page and copy the folder path from **Settings > System and Browser** inside the app. No pairing code is needed, and the portable build asks before connecting to your browsers.
+You can also open the extensions page and copy the folder path from **Settings > System and Browser** inside the app.
 
 ---
 
@@ -244,17 +224,17 @@ You can also open the extensions page and copy the folder path from **Settings >
 
 | Package | Size | Best for | WebView2 |
 | --- | --- | --- | --- |
-| [**`ReelFinch_1.1.1_x64-setup.exe`**](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.1/ReelFinch_1.1.1_x64-setup.exe) | ~86 MB | Most Windows 10/11 users | Downloaded from Microsoft only if missing |
-| [**`ReelFinch_1.1.1_x64-portable.zip`**](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.1/ReelFinch_1.1.1_x64-portable.zip) | ~107 MB | USB drives and self-contained folders | Uses the system copy, prompts if missing |
-| [**`ReelFinch_1.1.1_x64-offline-setup.exe`**](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.1/ReelFinch_1.1.1_x64-offline-setup.exe) | ~370 MB | PCs without internet access | Bundled inside the installer |
-| [`SHA256SUMS.txt`](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.1/SHA256SUMS.txt) | 1 KB | Checksum verification | [View full v1.1.1 release](https://github.com/Ahmedrgp/ReelFinch/releases/tag/v1.1.1) |
+| [**`ReelFinch_1.1.2_x64-setup.exe`**](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.2/ReelFinch_1.1.2_x64-setup.exe) | ~86 MB | Most Windows 10/11 users | Downloaded from Microsoft only if missing |
+| [**`ReelFinch_1.1.2_x64-portable.zip`**](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.2/ReelFinch_1.1.2_x64-portable.zip) | ~107 MB | USB drives and self-contained folders | Uses the system copy, prompts if missing |
+| [**`ReelFinch_1.1.2_x64-offline-setup.exe`**](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.2/ReelFinch_1.1.2_x64-offline-setup.exe) | ~370 MB | PCs without internet access | Bundled inside the installer |
+| [`SHA256SUMS.txt`](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.2/SHA256SUMS.txt) | 1 KB | Checksum verification | [View full v1.1.2 release](https://github.com/Ahmedrgp/ReelFinch/releases/tag/v1.1.2) |
 
 - **Portable mode:** keeps settings, queue, and logs inside `data\` next to the executable, saves downloads to `.\downloads`, and writes nothing to `AppData`.
-- **In-app updates:** after initial installation, ReelFinch downloads one `core.zip` (~7.2 MB) and verifies both its Minisign signature and SHA-256 before replacing any binary.
+- **Signed updates:** in-app updates verify both the Minisign signature and SHA-256 hash before replacing any binary.
 - **Windows SmartScreen:** builds are not signed with an Authenticode publisher certificate yet, so Windows may show an unknown publisher prompt. Check your file hash against `SHA256SUMS.txt`:
 
 ```powershell
-Get-FileHash .\ReelFinch_1.1.1_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\ReelFinch_1.1.2_x64-setup.exe -Algorithm SHA256
 ```
 
 </details>
@@ -273,8 +253,9 @@ Get-FileHash .\ReelFinch_1.1.1_x64-setup.exe -Algorithm SHA256
 </p>
 
 - `yt-dlp`, `ffmpeg`, and `qjs` run inside a Windows Job Object, so cancelling a download terminates every child process it spawned.
-- `rf_native_host.exe` responds only to the ReelFinch extension ID. The browser extension never stores a token, a port, or a full folder path.
-- `rf_updater.exe` backs up the previous binaries until the new version reports healthy startup; if the new version crashes within its first 60 seconds, the old files are restored automatically.
+- Completed downloads are validated with `ffprobe` in a temporary directory before moving into the destination folder.
+- `rf_native_host.exe` responds only to the ReelFinch extension ID over Chromium Native Messaging.
+- `rf_updater.exe` backs up the previous binaries until the new version reports healthy startup and rolls back automatically if startup fails within 60 seconds.
 
 </details>
 

@@ -3,7 +3,6 @@ import {
   IconAlert,
   IconChapters,
   IconDownload,
-  IconInfo,
   IconScissors,
   IconSliders,
   IconSubtitles,
@@ -201,10 +200,7 @@ export function MediaTools({
             </button>
           </div>
           {preview?.is_live ? (
-            <div className="notice">
-              <IconInfo />
-              <span>{s.trimLiveDisabled}</span>
-            </div>
+            <p className="settings-hint" style={{ margin: 0 }}>{s.trimLiveDisabled}</p>
           ) : (
             <>
               <div className="timeline-wrap" dir="ltr">
@@ -312,9 +308,8 @@ export function MediaTools({
             )}
           </div>
           {chapters.length === 0 ? (
-            <div className="notice" id="chapters-empty">
-              <IconInfo />
-              <span style={{ flex: 1 }}>{s.chaptersNoneTitle}</span>
+            <div className="settings-row-split" id="chapters-empty">
+              <span className="settings-hint">{s.chaptersNoneTitle}</span>
               <button
                 type="button"
                 id="btn-ch-open-trim"
@@ -424,18 +419,14 @@ export function MediaTools({
             <span>{s.tracksSubsAutoLabel}</span>
           </label>
           {preview && !preview.preferred_audio_available && preview.preferred_audio_fallback_notice && (
-            <div className="notice notice-compact" id="audio-fallback-notice">
-              <IconInfo size={14} />
-              <span>{s.previewAudioFallbackPrefix}</span>
-            </div>
+            <p className="settings-hint" id="audio-fallback-notice" style={{ margin: 0 }}>
+              {s.previewAudioFallbackPrefix}
+            </p>
           )}
           {preview && preview.preferred_subs_missing.length > 0 && (
-            <div className="notice notice-compact" id="subs-missing-notice">
-              <IconInfo size={14} />
-              <span>
-                {s.previewSubsMissingPrefix} <strong className="mono">{preview.preferred_subs_missing.join(", ")}</strong>
-              </span>
-            </div>
+            <p className="settings-hint" id="subs-missing-notice" style={{ margin: 0 }}>
+              {s.previewSubsMissingPrefix} <strong className="mono">{preview.preferred_subs_missing.join(", ")}</strong>
+            </p>
           )}
         </div>
       )}

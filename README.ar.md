@@ -2,26 +2,26 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-banner-dark.svg" />
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-banner-light.svg" />
-    <img src="docs/assets/hero-banner-dark.svg" alt="ReelFinch v1.1.1: برنامج تنزيل من YouTube ومواقع الفيديو على Windows 10/11" width="100%" />
+    <img src="docs/assets/hero-banner-dark.svg" alt="ReelFinch v1.1.2: برنامج تنزيل من YouTube ومواقع الفيديو على Windows 10/11" width="100%" />
   </picture>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.1/ReelFinch_1.1.1_x64-setup.exe">
+  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.2/ReelFinch_1.1.2_x64-setup.exe">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="docs/assets/cta-download-ar-dark.svg" />
       <source media="(prefers-color-scheme: light)" srcset="docs/assets/cta-download-ar-light.svg" />
-      <img src="docs/assets/cta-download-ar-dark.svg" alt="تنزيل ReelFinch لنظام Windows الإصدار 1.1.1 بحجم 86 ميجابايت" width="460" />
+      <img src="docs/assets/cta-download-ar-dark.svg" alt="تنزيل ReelFinch لنظام Windows الإصدار 1.1.2 بحجم 86 ميجابايت" width="460" />
     </picture>
   </a>
 </p>
 
 <p align="center" dir="rtl">
-  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.1/ReelFinch_1.1.1_x64-portable.zip">النسخة المحمولة ZIP (<span dir="ltr">107 MB</span>)</a>
+  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.2/ReelFinch_1.1.2_x64-portable.zip">النسخة المحمولة ZIP (<span dir="ltr">107 MB</span>)</a>
   &nbsp;&middot;&nbsp;
-  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.1/ReelFinch_1.1.1_x64-offline-setup.exe">مثبت بدون إنترنت (<span dir="ltr">370 MB</span>)</a>
+  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.2/ReelFinch_1.1.2_x64-offline-setup.exe">مثبت بدون إنترنت (<span dir="ltr">370 MB</span>)</a>
   &nbsp;&middot;&nbsp;
-  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/tag/v1.1.1">كل الملفات وبصمة <span dir="ltr">SHA-256</span></a>
+  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/tag/v1.1.2">كل الملفات وبصمة <span dir="ltr">SHA-256</span></a>
   &nbsp;&middot;&nbsp;
   <a href="https://t.me/ApkBlitz">تليجرام</a>
   &nbsp;&middot;&nbsp;
@@ -30,12 +30,12 @@
 
 <div dir="rtl">
 
-برنامج ReelFinch مجاني ومفتوح المصدر لنظام Windows 10/11، ينزّل الفيديوهات والصوتيات وقوائم التشغيل والقنوات من YouTube والمواقع الأخرى التي يدعمها [yt-dlp](https://github.com/yt-dlp/yt-dlp). بعد كل تنزيل يفحص الملف بأداة `ffprobe` ثم ينقله إلى مجلدك، فلا يظهر لك ملف تالف على أنه مكتمل.
+برنامج ReelFinch مجاني ومفتوح المصدر لنظام Windows 10/11، ينزّل الفيديوهات والصوتيات وقوائم التشغيل والقنوات من YouTube والمواقع الأخرى التي يدعمها [yt-dlp](https://github.com/yt-dlp/yt-dlp). يعمل محليا على جهازك بدون حساب وبدون تتبع.
 
 </div>
 
 <p align="center">
-  <img src="docs/assets/home-idle-ar-dark.png" alt="الشاشة الرئيسية في ReelFinch بالعربية متمركزة حول خانة لصق الرابط" width="100%" />
+  <img src="docs/assets/home-idle-ar-dark.png" alt="الشاشة الرئيسية في ReelFinch بالعربية" width="100%" />
 </p>
 
 <div dir="rtl">
@@ -47,26 +47,26 @@
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/assets/download-ar-dark.png" alt="شاشة التنزيل في ReelFinch بالعربية: معاينة الفيديو والجودات الشائعة مع الحجم التقريبي ومجلد الحفظ" width="100%" /><br />
-      <strong>معاينة الفيديو والأحجام التقريبية</strong><br />
-      <sub>تظهر الجودات الشائعة (1080p و 720p و 480p و MP3) أولا مع الحجم التقريبي، وزر <code>...</code> يعرض الباقي.</sub>
+      <img src="docs/assets/download-ar-dark.png" alt="شاشة التنزيل في ReelFinch بالعربية: معاينة الفيديو والجودات المتاحة مع الحجم التقريبي ومجلد الحفظ" width="100%" /><br />
+      <strong>معاينة الفيديو والأحجام</strong><br />
+      <sub>عرض تفاصيل الفيديو والجودات المتاحة مع الحجم التقريبي لكل خيار، بواجهة عربية كاملة من اليمين إلى اليسار.</sub>
     </td>
     <td width="50%" valign="top">
       <img src="docs/assets/hero-download-en-light.png" alt="شاشة التنزيل على المظهر الفاتح" width="100%" /><br />
       <strong>4 مظاهر</strong><br />
-      <sub>رمادي داكن، وأسود كامل، وعاجي، وأبيض. وشريط العنوان في Windows 11 يأخذ لون المظهر نفسه.</sub>
+      <sub>رمادي داكن، وأسود كامل، وعاجي، وأبيض.</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
       <img src="docs/assets/queue-en-dark.png" alt="طابور التنزيل وفيه فيديو محفوظ وتنزيلان يظهر لكل منهما النسبة والسرعة والوقت المتبقي" width="100%" /><br />
       <strong>الطابور</strong><br />
-      <sub>النسبة والسرعة والوقت المتبقي لكل تنزيل. ولا تظهر علامة الحفظ على الملف إلا بعد أن يقرأه <code>ffprobe</code>.</sub>
+      <sub>النسبة والسرعة والوقت المتبقي لكل تنزيل مع إمكانية الإيقاف والاستئناف.</sub>
     </td>
     <td width="50%" valign="top">
-      <img src="docs/assets/update-dialog-dark.png" alt="نافذة تحديث ReelFinch 1.1.1 بحجم 7.23 ميجابايت والتغييرات المختصرة" width="100%" /><br />
-      <strong>تحديثات بحجم 7 ميجابايت تقريبا</strong><br />
-      <sub>ترى الحجم والتغييرات قبل التنزيل، ويمكنك تأجيل الرسالة 7 أيام.</sub>
+      <img src="docs/assets/update-dialog-dark.png" alt="نافذة تحديث ReelFinch 1.1.2 والتغييرات" width="100%" /><br />
+      <strong>تحديثات داخل التطبيق</strong><br />
+      <sub>معاينة التغييرات وتنزيل التحديثات في الخلفية مباشرة من داخل التطبيق.</sub>
     </td>
   </tr>
 </table>
@@ -74,13 +74,13 @@
 </div>
 
 <p align="center" dir="rtl">
-  <img src="docs/assets/settings-ar-oled.png" alt="إعدادات ReelFinch بالعربية على خلفية سوداء كاملة: الأقسام الأربعة وخطوات إضافة المتصفح الثلاث" width="100%" /><br />
-  <sub>الإعدادات في 4 أقسام على المظهر الأسود الكامل (OLED)، والمفاتيح تُحفظ فور تغييرها. وعلى اليسار خطوات تركيب إضافة المتصفح.</sub>
+  <img src="docs/assets/settings-ar-oled.png" alt="إعدادات ReelFinch بالعربية على خلفية سوداء كاملة" width="100%" /><br />
+  <sub>إعدادات منظمة للتنزيل والمظهر والمتصفح والشبكة، مع خطوات تركيب إضافة المتصفح.</sub>
 </p>
 
 <p align="center" dir="rtl">
   <img src="docs/assets/installer-dark-bilingual.png" alt="نافذة تثبيت ReelFinch بالإنجليزية والعربية" width="100%" /><br />
-  <sub>نافذة التثبيت بالعربية والإنجليزية، وتختار لغة Windows عندك تلقائيا.</sub>
+  <sub>مثبّت Windows باللغتين العربية والإنجليزية.</sub>
 </p>
 
 <div dir="rtl">
@@ -89,12 +89,12 @@
 
 | القسم | التفاصيل |
 | --- | --- |
-| **معاينة تلقائية** | ألصق رابط YouTube وتظهر التفاصيل تلقائيا خلال 4 إلى 5 ثوان تقريبا. تظهر الجودات الشائعة (`1080p` و `720p` و `480p` و `MP3`) أولا مع الحجم التقريبي، واضغط `...` لباقي الصيغ. |
-| **طابور ثابت** | ينزل الملف في مجلد مؤقت، ثم يُفحص بأداة `ffprobe`، ثم يُنقل إلى مكانه. ويبقى الطابور محفوظا لو أُغلق البرنامج فجأة. |
-| **القص والاختيار** | قص بالوقت، واختيار فصول ومسار الصوت، وحفظ الترجمة داخل الفيديو أو في ملف <code dir="ltr">.srt</code>، مع SponsorBlock لتعليم المقاطع الإعلانية أو حذفها. |
-| **القنوات والجدولة** | تابع قناة لينزل الجديد منها فقط، وجدول التنزيل مرة واحدة أو يوميا أو أسبوعيا. |
-| **التكامل مع Windows** | تقدم التنزيل على شريط المهام، وقائمة بجوار الساعة، وإشعارات مجمعة، واختصار لصق عام، ودعم ملفات <code dir="ltr">.txt</code>. |
-| **الخصوصية والتحديثات** | بدون حساب وبدون تتبع. البروكسي مشفر عبر Windows DPAPI، والتحديثات بملف <code dir="ltr">core.zip</code> (~7 MB) موقع رقميا. |
+| **الفيديو والصوت** | تنزيل بصيغة MP4 أو MP3 مع عرض الجودات المتاحة والأحجام التقريبية قبل التنزيل، ودعم قوائم التشغيل الكاملة أو أجزاء منها. |
+| **الطابور** | إدارة عدة تنزيلات معا مع الإيقاف والاستئناف وحفظ حالة الطابور عند إغلاق البرنامج. |
+| **القص والترجمة** | قص بالوقت، واختيار فصول ومسار الصوت، وحفظ الترجمة داخل الفيديو أو في ملف <code dir="ltr">.srt</code>، مع دعم SponsorBlock. |
+| **القنوات والجدولة** | متابعة القنوات لتنزيل الفيديوهات الجديدة، وجدولة التنزيلات مرة واحدة أو يوميا أو أسبوعيا. |
+| **التكامل مع Windows** | تقدم التنزيل على شريط المهام، وقائمة بجوار الساعة، وإشعارات، واختصار لصق عام، ودعم ملفات <code dir="ltr">.txt</code>. |
+| **الخصوصية والتحديثات** | بدون حساب وبدون تتبع. البروكسي مشفر عبر Windows DPAPI، وتحديثات موقعة داخل التطبيق. |
 
 <a id="browser-extension"></a>
 
@@ -105,7 +105,7 @@
 <table>
   <tr>
     <td width="60%" valign="middle" align="center">
-      <img src="docs/assets/extension-youtube-dark.png" alt="صفحة فيديو على YouTube فيها زر ReelFinch ولوحته الجديدة: عنوان الفيديو وأزرار MP4 و MP3 وخيارات الجودة وزر اختيار المجلد" width="100%" /><br />
+      <img src="docs/assets/extension-youtube-dark.png" alt="صفحة فيديو على YouTube فيها زر ReelFinch ولوحته: عنوان الفيديو وأزرار MP4 و MP3 وخيارات الجودة وزر اختيار المجلد" width="100%" /><br />
       <sub>لوحة YouTube بأزرار الجودة وزر اختيار المجلد.</sub>
     </td>
     <td width="40%" valign="middle" align="center">
@@ -117,7 +117,7 @@
 
 <div dir="rtl">
 
-تضيف الإضافة زر ReelFinch تحت فيديوهات YouTube ونافذة في شريط المتصفح تطابق مظهر البرنامج ولغته. اختر MP4 أو MP3، وحدد الجودة والمجلد، ثم اضغط **تنزيل**. وتعمل على Chrome و Edge و Brave.
+تضيف الإضافة زر ReelFinch تحت فيديوهات YouTube ونافذة في شريط المتصفح لاختيار MP4 أو MP3 والجودة والمجلد ومتابعة التنزيلات الجارية. وتعمل على Chrome و Edge و Brave.
 
 لتركيب الإضافة في 3 خطوات:
 
@@ -125,7 +125,7 @@
 2. فعّل **وضع المطور** (Developer mode).
 3. اضغط **Load unpacked** واختر مجلد `browser_extension` من مجلد ReelFinch.
 
-الخطوات نفسها داخل البرنامج في **الإعدادات** ثم **النظام والمتصفح**، مع أزرار تفتح الصفحة وتنسخ مسار المجلد.
+الخطوات نفسها داخل البرنامج في **الإعدادات** ثم **النظام والمتصفح**.
 
 <details>
 <summary><strong>كل ملفات التنزيل والنسخة المحمولة وتحذير SmartScreen</strong></summary>
@@ -134,12 +134,12 @@
 
 | الملف | الحجم | لمن | WebView2 |
 | --- | --- | --- | --- |
-| [**`ReelFinch_1.1.1_x64-setup.exe`**](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.1/ReelFinch_1.1.1_x64-setup.exe) | <span dir="ltr">~86 MB</span> | لمعظم الناس. ابدأ به. | يُنزَّل من Microsoft فقط إذا لم يكن على جهازك |
-| [**`ReelFinch_1.1.1_x64-portable.zip`**](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.1/ReelFinch_1.1.1_x64-portable.zip) | <span dir="ltr">~107 MB</span> | للفلاشة أو لمجلد تنقله معك | يستخدم الموجود على الجهاز، وينبهك إذا كان ناقصا |
-| [**`ReelFinch_1.1.1_x64-offline-setup.exe`**](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.1/ReelFinch_1.1.1_x64-offline-setup.exe) | <span dir="ltr">~370 MB</span> | للأجهزة التي بلا إنترنت | موجود داخل الملف |
+| [**`ReelFinch_1.1.2_x64-setup.exe`**](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.2/ReelFinch_1.1.2_x64-setup.exe) | <span dir="ltr">~86 MB</span> | لمعظم الناس. ابدأ به. | يُنزَّل من Microsoft فقط إذا لم يكن على جهازك |
+| [**`ReelFinch_1.1.2_x64-portable.zip`**](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.2/ReelFinch_1.1.2_x64-portable.zip) | <span dir="ltr">~107 MB</span> | للفلاشة أو لمجلد تنقله معك | يستخدم الموجود على الجهاز، وينبهك إذا كان ناقصا |
+| [**`ReelFinch_1.1.2_x64-offline-setup.exe`**](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.2/ReelFinch_1.1.2_x64-offline-setup.exe) | <span dir="ltr">~370 MB</span> | للأجهزة التي بلا إنترنت | موجود داخل الملف |
 
 - **النسخة المحمولة:** تحفظ الإعدادات والطابور والسجلات في مجلد `data` بجوار البرنامج والتنزيلات في `downloads`، ولا تكتب شيئا في AppData.
-- **تحذير SmartScreen:** الملفات ليس عليها توقيع ناشر Authenticode حتى الآن، لذلك قد يظهر تحذير "ناشر غير معروف". قارن بصمة الملف مع [`SHA256SUMS.txt`](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.1/SHA256SUMS.txt).
+- **تحذير SmartScreen:** الملفات ليس عليها توقيع ناشر Authenticode حتى الآن، لذلك قد يظهر تحذير "ناشر غير معروف". قارن بصمة الملف مع [`SHA256SUMS.txt`](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.2/SHA256SUMS.txt).
 
 </details>
 
@@ -157,8 +157,9 @@
 </p>
 
 - تعمل `yt-dlp` و `ffmpeg` و `qjs` داخل Windows Job Object، فإلغاء التنزيل يغلق كل عملية بدأت معه.
-- لا يرد `rf_native_host.exe` إلا على إضافة ReelFinch نفسها، ولا تحفظ الإضافة أي مفتاح أو منفذ أو مسار كامل.
-- يحتفظ المحدّث بالملفات القديمة حتى يؤكد الإصدار الجديد أنه اشتغل، ويرجع للإصدار السابق تلقائيا إذا تعطل خلال أول 60 ثانية.
+- يُفحص كل ملف مكتمل بأداة `ffprobe` داخل مجلد مؤقت قبل نقله إلى مجلد الحفظ.
+- لا يرد `rf_native_host.exe` إلا على إضافة ReelFinch عبر Chromium Native Messaging.
+- يحتفظ المحدّث بالملفات القديمة حتى يؤكد الإصدار الجديد أنه اشتغل، ويرجع للإصدار السابق إذا تعطل خلال أول 60 ثانية.
 
 </details>
 

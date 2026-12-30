@@ -205,9 +205,10 @@ test("RF26 openAppViaNative, activeTasks sanitization, theme/quality sync, and Y
 
 test("manifest has fixed public key, nativeMessaging only, zero 127.0.0.1/token/protocol/banned copy", () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "manifest.json"), "utf8"));
+  const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "package.json"), "utf8"));
   assert.ok(manifest.permissions.includes("nativeMessaging"));
   assert.ok(manifest.permissions.includes("alarms"));
-  assert.equal(manifest.version, "1.1.1");
+  assert.equal(manifest.version, pkg.version);
   assert.equal(manifest.host_permissions, undefined);
   assert.ok(typeof manifest.key === "string" && manifest.key.length > 200);
 

@@ -226,11 +226,11 @@ html[lang="en"] body {
 .sidebar {
   background: var(--sidebar-bg);
   border-inline-end: 1px solid var(--border);
-  padding: var(--sp-5) var(--sp-3);
+  padding: 10px var(--sp-3);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: var(--sp-4);
+  gap: 8px;
   height: 100vh;
   overflow-y: auto;
   overflow-x: hidden;
@@ -238,12 +238,16 @@ html[lang="en"] body {
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
 
+.sidebar > .stack {
+  gap: 10px;
+}
+
 .brand {
   display: flex;
   align-items: center;
   gap: var(--sp-3);
   padding-inline: var(--sp-2);
-  padding-block-end: var(--sp-4);
+  padding-block-end: 8px;
   border-block-end: 1px solid var(--border);
 }
 
@@ -355,8 +359,8 @@ html[lang="en"] body {
 .sidebar-footer {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-2);
-  padding-block-start: var(--sp-3);
+  gap: 6px;
+  padding-block-start: 8px;
   border-block-start: 1px solid var(--border);
 }
 
@@ -425,8 +429,8 @@ html[lang="en"] body {
 
 .seg-theme .seg-btn {
   flex-direction: column;
-  min-height: 48px;
-  padding: var(--sp-1) 2px;
+  min-height: 44px;
+  padding: 2px;
   gap: 2px;
 }
 
@@ -2639,6 +2643,65 @@ textarea,
   .pre-summary {
     grid-template-columns: 1fr;
   }
+}
+
+/* Compact sidebar chip while an app update downloads in the background */
+.rf-bg-update-chip {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  text-align: start;
+  transition: border-color 150ms ease, background 150ms ease;
+}
+
+.rf-bg-update-chip:hover {
+  border-color: rgba(255, 129, 45, 0.55);
+  background: var(--accent-soft);
+}
+
+.rf-bg-update-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.rf-bg-update-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rf-bg-update-label {
+  color: var(--text-secondary);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rf-bg-update-track {
+  width: 100%;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--frame-mid);
+  overflow: hidden;
+}
+
+.rf-bg-update-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  transition: width 180ms ease-out;
 }
 
 /* Reduced-motion counterparts (OS prefers-reduced-motion AND in-app toggle) */

@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="244" viewBox="0 0 1200 244" role="img" aria-labelledby="rf-title rf-desc">
-  <title id="rf-title">ReelFinch v1.1.1</title>
+  <title id="rf-title">ReelFinch v1.1.2</title>
   <desc id="rf-desc">YouTube and media downloader for Windows 10/11. Free and open source under GPL-3.0, in English and Arabic, with no account and no tracking.</desc>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
@@ -56,8 +56,8 @@
 
   <!-- Version pill -->
   <g>
-    <rect x="390.8" y="72" width="68.9" height="32" rx="16" fill="#FF812D" fill-opacity="0.14" stroke="#FF812D" stroke-opacity="0.58" stroke-width="1.2" />
-    <path transform="translate(405.7, 93.8)" fill="#FFA15C" d="M3.7 0 0.2 -8.9H2.2L4.9 -1.6H4.2L6.8 -8.9H8.9L5.4 0ZM12 0V-10.6H9.6V-12.3H13.9V0ZM17.5 0V-2.1H19.4V0ZM23.7 0V-10.6H21.3V-12.3H25.6V0ZM29.2 0V-2.1H31.1V0ZM35.4 0V-10.6H33V-12.3H37.3V0Z" />
+    <rect x="390.8" y="72" width="72.8" height="32" rx="16" fill="#FF812D" fill-opacity="0.14" stroke="#FF812D" stroke-opacity="0.58" stroke-width="1.2" />
+    <path transform="translate(405.7, 93.8)" fill="#FFA15C" d="M3.7 0 0.2 -8.9H2.2L4.9 -1.6H4.2L6.8 -8.9H8.9L5.4 0ZM12 0V-10.6H9.6V-12.3H13.9V0ZM17.5 0V-2.1H19.4V0ZM23.7 0V-10.6H21.3V-12.3H25.6V0ZM29.2 0V-2.1H31.1V0ZM33.8 0V-1.4L37.2 -5Q38.1 -6 38.7 -6.7Q39.3 -7.4 39.5 -7.9Q39.8 -8.3 39.8 -8.9Q39.8 -9.8 39.2 -10.3Q38.7 -10.8 37.8 -10.8Q37 -10.8 36.3 -10.3Q35.7 -9.7 35.4 -8.8L33.7 -9.3Q33.9 -10.3 34.5 -11Q35.1 -11.7 36 -12.1Q36.8 -12.5 37.8 -12.5Q39 -12.5 39.9 -12.1Q40.7 -11.6 41.2 -10.8Q41.7 -10.1 41.7 -9Q41.7 -8.4 41.5 -7.7Q41.2 -7.1 40.7 -6.4Q40.2 -5.7 39.3 -4.8L36.4 -1.7H42V0Z" />
   </g>
 
   <!-- Subtitle -->

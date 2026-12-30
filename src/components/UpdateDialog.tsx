@@ -24,6 +24,7 @@ interface Props {
   onUpdateNow: () => void;
   onConfirmMetered: () => void;
   onRemindLater: () => void;
+  onContinueInBackground: () => void;
   onCancelProgress: () => void;
   onRestartNow: () => void;
   onWaitDownloads: () => void;
@@ -43,6 +44,7 @@ export function UpdateDialog({
   onUpdateNow,
   onConfirmMetered,
   onRemindLater,
+  onContinueInBackground,
   onCancelProgress,
   onRestartNow,
   onWaitDownloads,
@@ -113,10 +115,9 @@ export function UpdateDialog({
               {renderWithSizeBdi(s.appUpdaterDialogBody)}
             </p>
             {status.fallback_reason && (
-              <div className="notice" id="rf-update-fallback-note">
-                <IconAlert size={15} />
-                <span>{s.appUpdaterFallbackNotice}</span>
-              </div>
+              <p className="settings-hint" id="rf-update-fallback-note" style={{ margin: 0 }}>
+                {s.appUpdaterFallbackNotice}
+              </p>
             )}
             {noteLines.length > 0 && (
               <ul className="rf-whats-new-list" aria-label={s.appUpdaterNotesLabel}>
@@ -204,6 +205,15 @@ export function UpdateDialog({
             <div className="rf-dialog-actions">
               <button
                 type="button"
+                id="btn-update-dialog-bg"
+                className="btn rf-btn-touch"
+                disabled={!canCancel}
+                onClick={onContinueInBackground}
+              >
+                <span>{s.appUpdaterDialogBackgroundBtn}</span>
+              </button>
+              <button
+                type="button"
                 id="btn-update-dialog-cancel"
                 className="btn rf-btn-touch"
                 disabled={!canCancel}
@@ -219,13 +229,10 @@ export function UpdateDialog({
         {mode === "waiting_for_downloads" && (
           <>
             <p id="rf-update-waiting-body">{s.appUpdaterDialogWaiting}</p>
-            <div className="notice" role="status">
-              <IconClock size={15} />
-              <span>
-                {s.appUpdaterDialogRestartPauseNote}{" "}
-                <strong className="mono num">({activeDownloadsCount})</strong>
-              </span>
-            </div>
+            <p className="settings-hint" role="status" style={{ margin: 0 }}>
+              {s.appUpdaterDialogRestartPauseNote}{" "}
+              <strong className="mono num">({activeDownloadsCount})</strong>
+            </p>
             <div className="rf-dialog-actions">
               <button
                 type="button"

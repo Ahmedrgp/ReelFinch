@@ -381,6 +381,8 @@ export default function App() {
   const [updateDialogMode, setUpdateDialogMode] = useState<UpdateDialogViewMode>("available");
   const [whatsNewPayload, setWhatsNewPayload] = useState<WhatsNewPayload | null>(null);
   const [whatsNewOpen, setWhatsNewOpen] = useState(false);
+  const dismissedWhatsNewVerRef = useRef<string | null>(null);
+  const autoPromptedUpdateVerRef = useRef<string | null>(null);
   const [queueSaveError, setQueueSaveError] = useState<string | null>(null);
   const [retryingQueueSave, setRetryingQueueSave] = useState(false);
 
@@ -448,6 +450,9 @@ export default function App() {
     document.documentElement.dataset.theme = resolvedThemeAttr;
     document.documentElement.dataset.variant = resolvedVariantAttr;
     document.documentElement.dataset.reducedMotion = reducedMotion ? "true" : "false";
+    document.documentElement.style.removeProperty("background-color");
+    document.documentElement.style.removeProperty("color-scheme");
+    document.getElementById("rf-boot-bg")?.remove();
     void invoke("sync_window_theme", { dark: resolvedDark, variant: resolvedVariantAttr }).catch(() => {});
   }, [resolvedThemeAttr, resolvedVariantAttr, reducedMotion, resolvedDark]);
 
@@ -577,10 +582,20 @@ export default function App() {
         setWinIntegration(winInt);
         setBridgeStatus(brStat);
         setRuntimeMode(rtMode);
-        setAppUpdate(appUpd);
+        setAppUpdate(
+          appUpd.whats_new_version && appUpd.whats_new_version === dismissedWhatsNewVerRef.current
+            ? { ...appUpd, whats_new_version: null, whats_new_deferred: false }
+            : appUpd
+        );
         setQueueSaveError(qSaveErr);
         if (about) setAboutInfo(about);
         if (pwrCd && pwrCd.active) setPowerCountdown(pwrCd);
+        // Reveal the hidden native window right after the themed frame paints (zero white flash).
+        window.requestAnimationFrame(() => {
+          window.requestAnimationFrame(() => {
+            void invoke("reveal_main_window").catch(() => {});
+          });
+        });
         if (handoffs.length > 0) {
           const last = handoffs[handoffs.length - 1];
           if (last.kind === "batch_file" && last.urls.length > 0) {
@@ -600,6 +615,7 @@ export default function App() {
         await refreshLibrary("", "all");
       } catch (err) {
         if (mounted) pushToast("err", extractError(err));
+        void invoke("reveal_main_window").catch(() => {});
       }
       try {
         const [eng, engUpd] = await Promise.all([
@@ -612,6 +628,7 @@ export default function App() {
         }
       } catch (err) {
         if (mounted) pushToast("err", extractError(err));
+        void invoke("reveal_main_window").catch(() => {});
       }
     })();
 
@@ -630,7 +647,12 @@ export default function App() {
       setEngineUpdate(ev.payload);
     }).then((fn) => unsubs.push(fn));
     void listen<AppUpdateStatus>("rf-app-update-changed", (ev) => {
-      setAppUpdate(ev.payload);
+      const next = ev.payload;
+      if (next.whats_new_version && next.whats_new_version === dismissedWhatsNewVerRef.current) {
+        setAppUpdate({ ...next, whats_new_version: null, whats_new_deferred: false });
+      } else {
+        setAppUpdate(next);
+      }
     }).then((fn) => unsubs.push(fn));
     void listen<{ ok: boolean; detail: string | null }>("rf-queue-save-error", (ev) => {
       setQueueSaveError(ev.payload.ok ? null : (ev.payload.detail ?? "Queue save failed"));
@@ -865,7 +887,14 @@ export default function App() {
 
   const handleCloseWhatsNew = useCallback(() => {
     const ver = whatsNewPayload?.version ?? appUpdate?.whats_new_version ?? "";
+    if (ver) {
+      dismissedWhatsNewVerRef.current = ver;
+    }
     setWhatsNewOpen(false);
+    setWhatsNewPayload(null);
+    setAppUpdate((prev) =>
+      prev ? { ...prev, whats_new_version: null, whats_new_deferred: false } : prev
+    );
     if (ver) {
       void invoke("mark_whats_new_seen", { version: ver }).catch(() => {});
     }
@@ -925,12 +954,15 @@ export default function App() {
     }
     if (
       appUpdate.whats_new_version &&
+      appUpdate.whats_new_version !== dismissedWhatsNewVerRef.current &&
       !appUpdate.whats_new_deferred &&
+      !whatsNewOpen &&
       !otherModalOpen &&
       !updateDialogOpen
     ) {
       void invoke<WhatsNewPayload>("get_whats_new_notes")
         .then((payload) => {
+          if (dismissedWhatsNewVerRef.current === payload.version) return;
           setWhatsNewPayload(payload);
           setWhatsNewOpen(true);
         })
@@ -940,15 +972,21 @@ export default function App() {
     if (
       appUpdate.should_auto_prompt &&
       appUpdate.update_available &&
+      appUpdate.status === "available" &&
       !appUpdate.is_snoozed &&
+      !appUpdateBusy &&
       !otherModalOpen &&
       !whatsNewOpen &&
       !updateDialogOpen
     ) {
-      setUpdateDialogMode("available");
-      setUpdateDialogOpen(true);
+      const targetVer = appUpdate.latest_version ?? "__unknown__";
+      if (autoPromptedUpdateVerRef.current !== targetVer) {
+        autoPromptedUpdateVerRef.current = targetVer;
+        setUpdateDialogMode("available");
+        setUpdateDialogOpen(true);
+      }
     }
-  }, [appUpdate, otherModalOpen, updateDialogOpen, whatsNewOpen]);
+  }, [appUpdate, appUpdateBusy, otherModalOpen, updateDialogOpen, whatsNewOpen]);
 
   useEffect(() => {
     if (hasModal) {
@@ -975,7 +1013,12 @@ export default function App() {
             } else if (updateDialogMode === "rolled_back" || updateDialogMode === "error") {
               setUpdateDialogOpen(false);
               void invoke("dismiss_rollback_notice").catch(() => {});
-            } else if (updateDialogMode === "waiting_for_downloads") {
+            } else if (
+              updateDialogMode === "waiting_for_downloads" ||
+              (updateDialogMode === "progress" &&
+                appUpdate?.update_stage !== "restarting" &&
+                appUpdate?.status !== "applying")
+            ) {
               setUpdateDialogOpen(false);
             }
             return;
@@ -1836,6 +1879,32 @@ export default function App() {
         </div>
 
         <div className="sidebar-footer">
+          {!updateDialogOpen &&
+            appUpdate &&
+            (appUpdate.status === "downloading" ||
+              appUpdate.status === "verifying" ||
+              appUpdate.status === "staging") && (
+              <button
+                type="button"
+                id="btn-bg-update-chip"
+                className="rf-bg-update-chip"
+                onClick={() => {
+                  setUpdateDialogMode("progress");
+                  setUpdateDialogOpen(true);
+                }}
+              >
+                <div className="rf-bg-update-row">
+                  <span className="rf-bg-update-label">{s.appUpdaterBgChipLabel}</span>
+                  <span className="mono num">{Math.round(appUpdate.progress?.percent ?? 0)}%</span>
+                </div>
+                <div className="rf-bg-update-track">
+                  <div
+                    className="rf-bg-update-fill"
+                    style={{ width: `${Math.min(100, Math.max(4, appUpdate.progress?.percent ?? 0))}%` }}
+                  />
+                </div>
+              </button>
+            )}
           <div className="seg-control seg-theme" role="group" aria-label={s.themeLabel}>
             <div
               className="seg-pill"
@@ -2078,12 +2147,9 @@ export default function App() {
                   )}
                 </div>
                 {isBatchInput && (
-                  <div className="notice notice-compact" id="batch-detected">
-                    <IconInfo size={14} />
-                    <span>
-                      {s.batchDetectedLabel}: <strong className="num">{parsedUrls.length}</strong>
-                    </span>
-                  </div>
+                  <p className="settings-hint" id="batch-detected" style={{ margin: 0 }}>
+                    {s.batchDetectedLabel}: <strong className="num">{parsedUrls.length}</strong>
+                  </p>
                 )}
               </div>
 
@@ -3609,9 +3675,24 @@ export default function App() {
                       )}
 
                       {appUpdateMessage && !appUpdate?.just_updated_to && !appUpdate?.rollback_restored_version && (
-                        <div id="app-update-message" className={`notice ${appUpdate?.status === "error" ? "err" : ""}`}>
-                          {appUpdate?.status === "error" ? <IconAlert /> : <IconInfo />}
-                          <span>
+                        appUpdate?.status === "error" ? (
+                          <div id="app-update-message" className="notice err" role="alert">
+                            <IconAlert />
+                            <span>
+                              {withVersions(
+                                appUpdateMessage,
+                                { current: appUpdate?.current_version, latest: appUpdate?.latest_version },
+                                s.unitUnknown
+                              )}
+                              {appUpdate.last_message && (
+                                <bdi dir="ltr" className="mono selectable" style={{ display: "block", fontSize: 12, color: "var(--text-secondary)" }}>
+                                  {appUpdate.last_message}
+                                </bdi>
+                              )}
+                            </span>
+                          </div>
+                        ) : (
+                          <p id="app-update-message" className="settings-hint" style={{ margin: 0 }}>
                             {withVersions(
                               appUpdateMessage,
                               { current: appUpdate?.current_version, latest: appUpdate?.latest_version },
@@ -3619,13 +3700,8 @@ export default function App() {
                             )}
                             {appUpdate?.is_snoozed ? ` ${s.appUpdaterSnoozedLine}` : ""}
                             {appUpdate?.metered_connection ? ` ${s.appUpdaterMeteredLine}` : ""}
-                            {appUpdate?.status === "error" && appUpdate.last_message && (
-                              <bdi dir="ltr" className="mono selectable" style={{ display: "block", fontSize: 12, color: "var(--text-secondary)" }}>
-                                {appUpdate.last_message}
-                              </bdi>
-                            )}
-                          </span>
-                        </div>
+                          </p>
+                        )
                       )}
 
                       {(appUpdate?.notes_ar || appUpdate?.notes_en || appUpdate?.notes) && (
@@ -3660,10 +3736,9 @@ export default function App() {
                       )}
 
                       {appUpdate?.status === "verified_staged" && (sum.active > 0 || appUpdate.active_work_deferred) && (
-                        <div className="notice" id="app-update-active-deferral" role="status">
-                          <IconClock size={15} />
-                          <span>{s.appUpdaterActiveDeferral}</span>
-                        </div>
+                        <p className="settings-hint" id="app-update-active-deferral" role="status" style={{ margin: 0 }}>
+                          {s.appUpdaterActiveDeferral}
+                        </p>
                       )}
 
                       <div className="actions-row" style={{ flexWrap: "wrap" }}>
@@ -4228,6 +4303,7 @@ export default function App() {
           }}
           onConfirmMetered={() => void handleStartUpdateDownload(true)}
           onRemindLater={handleSnoozeUpdate}
+          onContinueInBackground={() => setUpdateDialogOpen(false)}
           onCancelProgress={() => {
             void invoke("cancel_app_update_download").catch(() => {});
             setUpdateDialogOpen(false);
