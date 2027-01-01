@@ -2589,6 +2589,15 @@ textarea,
     min-height: 44px;
   }
 
+  /* Languages have no icons of their own, so their short names stay visible. */
+  .seg-lang .seg-label-text {
+    display: inline;
+  }
+
+  .seg-lang .seg-btn svg {
+    display: none;
+  }
+
   .seg-control.seg-wide {
     grid-auto-flow: column;
     grid-template-columns: none;
