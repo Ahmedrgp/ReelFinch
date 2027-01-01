@@ -556,6 +556,7 @@ export interface LocaleStrings {
   extSetupBrowserFailedPart: string;
   trayActionFailed: string;
   trayLoadFailed: string;
+  traySizeFailed: string;
   trayRetry: string;
 }
 
@@ -1114,6 +1115,7 @@ const AR: LocaleStrings = {
   extSetupBrowserFailedPart: "تعذّر فتح {browser} تلقائيا؛ افتحه يدويا.",
   trayActionFailed: "تعذر تنفيذ الإجراء. أعد المحاولة أو افتح البرنامج.",
   trayLoadFailed: "تعذر تحميل القائمة.",
+  traySizeFailed: "تعذر ضبط حجم القائمة. مرر لرؤية بقية الخيارات، أو أعد المحاولة.",
   trayRetry: "إعادة المحاولة",
 };
 
@@ -1672,6 +1674,7 @@ const EN: LocaleStrings = {
   extSetupBrowserFailedPart: "Could not open {browser} automatically; open it manually.",
   trayActionFailed: "Action failed. Retry or open the app.",
   trayLoadFailed: "Could not load menu.",
+  traySizeFailed: "Could not resize the menu. Scroll to see the other options, or try again.",
   trayRetry: "Retry",
 };
 

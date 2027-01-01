@@ -10,9 +10,10 @@ use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use subtle::ConstantTimeEq;
@@ -27,6 +28,7 @@ pub const PROBE_CACHE_TTL_SECS: u64 = 300;
 const MAX_CONCURRENT_PROBES: usize = 2;
 const MAX_PROBE_WAITERS: usize = 8;
 const MAX_PROBE_ADMISSION: usize = 10;
+const MAX_LIVE_RESOLVERS: usize = 10;
 const MAX_PROBE_QUALITIES: usize = 64;
 const PROBE_WAIT_TIMEOUT: Duration = Duration::from_secs(11);
 
@@ -57,6 +59,13 @@ impl Drop for AdmissionGuard {
     fn drop(&mut self) {
         self.counter.fetch_sub(1, Ordering::AcqRel);
     }
+}
+
+/// A system DNS call cannot be cancelled, so its permit outlives the HTTP request, the cache
+/// generation, and even the bridge that started it. The count is therefore kept per process.
+fn try_acquire_resolver() -> Option<AdmissionGuard> {
+    static LIVE: OnceLock<Arc<AtomicUsize>> = OnceLock::new();
+    AdmissionGuard::try_acquire(LIVE.get_or_init(Default::default), MAX_LIVE_RESOLVERS)
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -227,6 +236,10 @@ pub struct BridgeProbeCoordinator {
     ttl_secs: u64,
     max_entries: usize,
     admission: Arc<AtomicUsize>,
+    /// Extractions whose worker has not returned yet, including cancelled ones.
+    extracting: Arc<AtomicUsize>,
+    #[cfg(test)]
+    fail_spawn: Mutex<Option<&'static str>>,
 }
 
 impl BridgeProbeCoordinator {
@@ -257,7 +270,18 @@ impl BridgeProbeCoordinator {
             ttl_secs,
             max_entries: max_entries.max(1),
             admission: Arc::new(AtomicUsize::new(0)),
+            extracting: Arc::new(AtomicUsize::new(0)),
+            #[cfg(test)]
+            fail_spawn: Mutex::new(None),
         }
+    }
+
+    fn spawn(&self, name: &'static str, work: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
+        #[cfg(test)]
+        if *self.fail_spawn.lock().unwrap() == Some(name) {
+            return Err(std::io::Error::other("spawn refused"));
+        }
+        thread::Builder::new().name(name.to_string()).spawn(work).map(drop)
     }
 
     fn try_acquire_admission(&self) -> Option<AdmissionGuard> {
@@ -325,14 +349,17 @@ impl BridgeProbeCoordinator {
         handler: Arc<dyn BridgeHandler>,
         wait_timeout: Duration,
     ) -> Result<BridgeProbeOutcome, AppError> {
-        self.execute_or_join_with_abort(url, scope, handler, wait_timeout, || false)
+        self.execute_or_join_with_abort(url, scope, handler, self.current_generation(), wait_timeout, || false)
     }
 
+    /// `authorized_gen` is the generation the request was authorized in. Work authorized before an
+    /// invalidation never starts or joins an extraction in a later generation.
     pub fn execute_or_join_with_abort<F>(
         self: &Arc<Self>,
         url: &str,
         scope: &str,
         handler: Arc<dyn BridgeHandler>,
+        authorized_gen: u64,
         wait_timeout: Duration,
         abort_check: F,
     ) -> Result<BridgeProbeOutcome, AppError>
@@ -342,7 +369,7 @@ impl BridgeProbeCoordinator {
         let key = build_probe_cache_key(url, scope);
         let now_s = (self.clock_secs)();
 
-        let (job, job_gen, spawned_new) = {
+        let (job, slot) = {
             let mut g = self
                 .inner
                 .lock()
@@ -353,9 +380,13 @@ impl BridgeProbeCoordinator {
             if !handler.on_extension_allowed() {
                 return Err(AppError::new("extension_disabled", "Browser extension access is disabled."));
             }
-            let cur_gen = g.generation;
+            if g.generation != authorized_gen {
+                return Err(AppError::new("cancelled", "Probe invalidated."));
+            }
             if let Some(entry) = g.cache_map.get(&key) {
-                if entry.generation == cur_gen && now_s.saturating_sub(entry.inserted_secs) < self.ttl_secs {
+                if entry.generation == authorized_gen
+                    && now_s.saturating_sub(entry.inserted_secs) < self.ttl_secs
+                {
                     return Ok(entry.outcome.clone());
                 }
                 g.cache_map.remove(&key);
@@ -364,153 +395,169 @@ impl BridgeProbeCoordinator {
             if g.total_waiters >= MAX_PROBE_WAITERS {
                 return Err(AppError::new("probe_busy", "Too many concurrent probes."));
             }
-            if let Some(existing) = g.in_flight.get(&key).cloned() {
-                if existing.generation == cur_gen {
-                    existing.subscribers.fetch_add(1, Ordering::AcqRel);
-                    g.total_waiters += 1;
-                    (existing, cur_gen, false)
-                } else {
-                    g.in_flight.remove(&key);
-                    if g.in_flight.len() >= MAX_CONCURRENT_PROBES {
-                        return Err(AppError::new("probe_busy", "Probe worker busy."));
-                    }
-                    let created = Arc::new(InFlightProbe {
-                        generation: cur_gen,
-                        controller: Arc::new(ProbeController::new()),
-                        subscribers: AtomicUsize::new(1),
-                        done: Mutex::new(None),
-                        cvar: Condvar::new(),
-                    });
-                    g.in_flight.insert(key.clone(), Arc::clone(&created));
-                    g.total_waiters += 1;
-                    (created, cur_gen, true)
-                }
+            let existing = g
+                .in_flight
+                .get(&key)
+                .filter(|job| job.generation == authorized_gen)
+                .cloned();
+            let joined = if let Some(job) = existing {
+                job.subscribers.fetch_add(1, Ordering::AcqRel);
+                (job, None)
             } else {
-                if g.in_flight.len() >= MAX_CONCURRENT_PROBES {
+                let Some(slot) = AdmissionGuard::try_acquire(&self.extracting, MAX_CONCURRENT_PROBES)
+                else {
                     return Err(AppError::new("probe_busy", "Probe worker busy."));
-                }
-                let created = Arc::new(InFlightProbe {
-                    generation: cur_gen,
+                };
+                let job = Arc::new(InFlightProbe {
+                    generation: authorized_gen,
                     controller: Arc::new(ProbeController::new()),
                     subscribers: AtomicUsize::new(1),
                     done: Mutex::new(None),
                     cvar: Condvar::new(),
                 });
-                g.in_flight.insert(key.clone(), Arc::clone(&created));
-                g.total_waiters += 1;
-                (created, cur_gen, true)
-            }
+                g.in_flight.insert(key.clone(), Arc::clone(&job));
+                (job, Some(slot))
+            };
+            g.total_waiters += 1;
+            joined
         };
 
-        if spawned_new {
+        if let Some(slot) = slot {
             let coord_c = Arc::clone(self);
             let job_c = Arc::clone(&job);
             let key_c = key.clone();
             let url_c = url.to_string();
             let scope_c = scope.to_string();
             let handler_c = Arc::clone(&handler);
-            let _ = thread::Builder::new()
-                .name("rf-bridge-probe".to_string())
-                .spawn(move || {
-                    let raw_res = handler_c.on_probe(&url_c, &scope_c, &job_c.controller);
-                    let sanitized = raw_res.and_then(sanitize_probe_outcome);
-                    let allowed_after = handler_c.on_extension_allowed();
-                    let final_res = {
-                        if let Ok(mut g) = coord_c.inner.lock() {
-                            if let Some(cur) = g.in_flight.get(&key_c) {
-                                if Arc::ptr_eq(cur, &job_c) {
-                                    g.in_flight.remove(&key_c);
-                                }
-                            }
-                            let gen_matches = !g.shutting_down && g.generation == job_gen;
-                            if gen_matches && allowed_after {
-                                if let Ok(ref ok_out) = sanitized {
-                                    if !ok_out.is_live {
-                                        let ts = (coord_c.clock_secs)();
-                                        if g.cache_map.contains_key(&key_c) {
-                                            g.cache_order.retain(|k| k != &key_c);
-                                        }
-                                        g.cache_map.insert(
-                                            key_c.clone(),
-                                            CachedProbeEntry {
-                                                outcome: ok_out.clone(),
-                                                inserted_secs: ts,
-                                                generation: job_gen,
-                                            },
-                                        );
-                                        g.cache_order.push_back(key_c.clone());
-                                        while g.cache_order.len() > coord_c.max_entries {
-                                            if let Some(evict) = g.cache_order.pop_front() {
-                                                g.cache_map.remove(&evict);
-                                            }
-                                        }
-                                    }
-                                }
-                                sanitized
-                            } else if !allowed_after {
-                                Err(AppError::new("extension_disabled", "Browser extension access is disabled."))
-                            } else {
-                                Err(AppError::new("cancelled", "Probe invalidated."))
-                            }
-                        } else {
-                            Err(AppError::new("probe_unavailable", "Probe state unavailable."))
-                        }
-                    };
-                    if let Ok(mut d) = job_c.done.lock() {
-                        if d.is_none() {
-                            *d = Some(final_res);
-                            job_c.cvar.notify_all();
-                        }
-                    }
+            let spawned = self.spawn("rf-bridge-probe", move || {
+                let (result, allowed) = catch_unwind(AssertUnwindSafe(|| {
+                    let raw = handler_c.on_probe(&url_c, &scope_c, &job_c.controller);
+                    (raw.and_then(sanitize_probe_outcome), handler_c.on_extension_allowed())
+                }))
+                .unwrap_or_else(|_| {
+                    (Err(AppError::new("probe_unavailable", "Probe worker failed.")), true)
                 });
-        }
-
-        let deadline = Instant::now() + wait_timeout;
-        let result = {
-            let mut guard = job
-                .done
-                .lock()
-                .map_err(|_| AppError::new("probe_unavailable", "Probe lock failed."))?;
-            loop {
-                if let Some(ref res) = *guard {
-                    break res.clone();
-                }
-                if abort_check() {
-                    break Err(AppError::new("cancelled", "Client disconnected."));
-                }
-                let rem = deadline.saturating_duration_since(Instant::now());
-                if rem.is_zero() {
-                    break Err(AppError::new("probe_timeout", "Media probe timed out."));
-                }
-                let step = rem.min(Duration::from_millis(80));
-                let (next_g, _) = job
-                    .cvar
-                    .wait_timeout(guard, step)
-                    .map_err(|_| AppError::new("probe_unavailable", "Probe wait failed."))?;
-                guard = next_g;
-            }
-        };
-
-        let remaining_subs = job.subscribers.fetch_sub(1, Ordering::AcqRel).saturating_sub(1);
-        let gen_still_valid = if let Ok(mut g) = self.inner.lock() {
-            g.total_waiters = g.total_waiters.saturating_sub(1);
-            !g.shutting_down && g.generation == job_gen
-        } else {
-            false
-        };
-        if remaining_subs == 0 {
-            let finished = job.done.lock().ok().map(|d| d.is_some()).unwrap_or(true);
-            if !finished {
-                job.controller.cancel_active();
+                drop(slot);
+                coord_c.complete(&key_c, &job_c, result, allowed);
+            });
+            if spawned.is_err() {
+                let failed = AppError::new("probe_unavailable", "Probe worker unavailable.");
+                self.complete(&key, &job, Err(failed), true);
             }
         }
-        if !gen_still_valid {
-            return Err(AppError::new("cancelled", "Probe invalidated."));
-        }
+
+        let result = Self::wait_for_result(&job, wait_timeout, abort_check);
+        self.leave(&key, &job)?;
         if !handler.on_extension_allowed() {
             return Err(AppError::new("extension_disabled", "Browser extension access is disabled."));
         }
         result
+    }
+
+    fn complete(
+        &self,
+        key: &str,
+        job: &Arc<InFlightProbe>,
+        result: Result<BridgeProbeOutcome, AppError>,
+        allowed: bool,
+    ) {
+        let final_res = if let Ok(mut g) = self.inner.lock() {
+            Self::forget_in_flight(&mut g, key, job);
+            if !allowed {
+                Err(AppError::new("extension_disabled", "Browser extension access is disabled."))
+            } else if g.shutting_down || g.generation != job.generation {
+                Err(AppError::new("cancelled", "Probe invalidated."))
+            } else {
+                if let Some(ok_out) = result.as_ref().ok().filter(|out| !out.is_live) {
+                    g.cache_order.retain(|k| k != key);
+                    g.cache_map.insert(
+                        key.to_string(),
+                        CachedProbeEntry {
+                            outcome: ok_out.clone(),
+                            inserted_secs: (self.clock_secs)(),
+                            generation: job.generation,
+                        },
+                    );
+                    g.cache_order.push_back(key.to_string());
+                    while g.cache_order.len() > self.max_entries {
+                        if let Some(evict) = g.cache_order.pop_front() {
+                            g.cache_map.remove(&evict);
+                        }
+                    }
+                }
+                result
+            }
+        } else {
+            Err(AppError::new("probe_unavailable", "Probe state unavailable."))
+        };
+        if let Ok(mut d) = job.done.lock() {
+            if d.is_none() {
+                *d = Some(final_res);
+                job.cvar.notify_all();
+            }
+        }
+    }
+
+    fn forget_in_flight(g: &mut ProbeCoordinatorInner, key: &str, job: &Arc<InFlightProbe>) {
+        if g.in_flight.get(key).is_some_and(|cur| Arc::ptr_eq(cur, job)) {
+            g.in_flight.remove(key);
+        }
+    }
+
+    fn wait_for_result(
+        job: &InFlightProbe,
+        wait_timeout: Duration,
+        abort_check: impl Fn() -> bool,
+    ) -> Result<BridgeProbeOutcome, AppError> {
+        let deadline = Instant::now() + wait_timeout;
+        let mut guard = job
+            .done
+            .lock()
+            .map_err(|_| AppError::new("probe_unavailable", "Probe lock failed."))?;
+        loop {
+            if let Some(ref res) = *guard {
+                return res.clone();
+            }
+            if abort_check() {
+                return Err(AppError::new("cancelled", "Client disconnected."));
+            }
+            let rem = deadline.saturating_duration_since(Instant::now());
+            if rem.is_zero() {
+                return Err(AppError::new("probe_timeout", "Media probe timed out."));
+            }
+            let step = rem.min(Duration::from_millis(80));
+            guard = job
+                .cvar
+                .wait_timeout(guard, step)
+                .map_err(|_| AppError::new("probe_unavailable", "Probe wait failed."))?
+                .0;
+        }
+    }
+
+    /// Stop waiting for `job`. The last caller to leave unfinished work also cancels it and frees
+    /// its key, so the same link can be asked for again. Fails when the work was invalidated.
+    fn leave(&self, key: &str, job: &Arc<InFlightProbe>) -> Result<(), AppError> {
+        let (valid, abandoned) = {
+            let mut g = self
+                .inner
+                .lock()
+                .map_err(|_| AppError::new("probe_unavailable", "Probe state unavailable."))?;
+            g.total_waiters = g.total_waiters.saturating_sub(1);
+            let last = job.subscribers.fetch_sub(1, Ordering::AcqRel) == 1;
+            let abandoned = last && job.done.lock().is_ok_and(|d| d.is_none());
+            if abandoned {
+                Self::forget_in_flight(&mut g, key, job);
+            }
+            (!g.shutting_down && g.generation == job.generation, abandoned)
+        };
+        if abandoned {
+            job.controller.cancel_active();
+        }
+        if valid {
+            Ok(())
+        } else {
+            Err(AppError::new("cancelled", "Probe invalidated."))
+        }
     }
 }
 
@@ -1565,6 +1612,9 @@ fn handle_http_request(
                 }));
                 return false;
             }
+            // Read before the permission check, so turning access off and on again in between is
+            // always noticed.
+            let authorized_gen = probe_coord.current_generation();
             if !handler.on_extension_allowed() {
                 send_json(&mut stream, 403, "Forbidden", cors_origin, &json!({
                     "ok": false,
@@ -1612,7 +1662,10 @@ fn handle_http_request(
                     return false;
                 }
             };
-            let Some(admission_guard) = probe_coord.try_acquire_admission() else {
+            let permits = probe_coord
+                .try_acquire_admission()
+                .and_then(|admission| Some((admission, try_acquire_resolver()?)));
+            let Some((admission_guard, resolver_permit)) = permits else {
                 send_json(&mut stream, 429, "Too Many Requests", cors_origin, &json!({
                     "ok": false,
                     "request_id": payload.request_id,
@@ -1623,24 +1676,31 @@ fn handle_http_request(
             let cors_owned = cors_origin.map(str::to_string);
             let req_id = payload.request_id;
             let scope = payload.scope;
-            let spawn_res = thread::Builder::new()
-                .name("rf-probe-http".to_string())
-                .spawn(move || {
+            let unavailable = json!({
+                "ok": false,
+                "request_id": req_id,
+                "error": "probe_unavailable"
+            });
+            let Ok(mut reply_if_not_started) = stream.try_clone() else {
+                send_json(&mut stream, 422, "Unprocessable Entity", cors_origin, &unavailable);
+                return false;
+            };
+            let spawner = Arc::clone(&probe_coord);
+            let spawn_res = spawner.spawn("rf-probe-http", move || {
                     let _guard = admission_guard;
                     let worker_start = Instant::now();
-                    let dns_gen = probe_coord.current_generation();
                     // Run potentially blocking DNS validation inside the worker thread, NEVER on the accept loop.
                     let dns_res = {
                         let (tx, rx) = std::sync::mpsc::channel();
                         let h_dns = Arc::clone(&handler);
                         let u_dns = syntax_url.clone();
-                        if thread::Builder::new()
-                            .name("rf-probe-dns".to_string())
-                            .spawn(move || {
-                                let _ = tx.send(h_dns.on_validate_probe_url(&u_dns));
-                            })
-                            .is_err()
-                        {
+                        let started = probe_coord.spawn("rf-probe-dns", move || {
+                            let permit = resolver_permit;
+                            let checked = h_dns.on_validate_probe_url(&u_dns);
+                            drop(permit);
+                            let _ = tx.send(checked);
+                        });
+                        if started.is_err() {
                             Err(AppError::new("probe_unavailable", "DNS worker unavailable."))
                         } else {
                             let deadline = worker_start + PROBE_WAIT_TIMEOUT;
@@ -1648,7 +1708,7 @@ fn handle_http_request(
                                 if is_tcp_peer_disconnected(&stream) {
                                     break Err(AppError::new("cancelled", "Client disconnected."));
                                 }
-                                if probe_coord.current_generation() != dns_gen {
+                                if probe_coord.current_generation() != authorized_gen {
                                     break Err(AppError::new("cancelled", "Probe invalidated."));
                                 }
                                 let rem = deadline.saturating_duration_since(Instant::now());
@@ -1685,7 +1745,7 @@ fn handle_http_request(
                             return;
                         }
                     };
-                    if probe_coord.current_generation() != dns_gen {
+                    if probe_coord.current_generation() != authorized_gen {
                         let _ = stream.set_nonblocking(false);
                         let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
                         send_json(
@@ -1711,6 +1771,7 @@ fn handle_http_request(
                             &valid_url,
                             &scope,
                             handler,
+                            authorized_gen,
                             rem_timeout,
                             || is_tcp_peer_disconnected(&stream),
                         )
@@ -1751,6 +1812,7 @@ fn handle_http_request(
                     }
                 });
             if spawn_res.is_err() {
+                send_json(&mut reply_if_not_started, 422, "Unprocessable Entity", cors_origin, &unavailable);
                 return false;
             }
             true
@@ -2651,6 +2713,7 @@ mod tests {
                 "https://www.youtube.com/watch?v=shared00001",
                 "single",
                 h3_c1,
+                1,
                 Duration::from_secs(3),
                 move || abort1_c.load(Ordering::Acquire),
             )
@@ -2686,6 +2749,7 @@ mod tests {
                 "https://www.youtube.com/watch?v=lonecancel1",
                 "single",
                 h4_c,
+                1,
                 Duration::from_secs(3),
                 move || abort_lone_c.load(Ordering::Acquire),
             )
@@ -2797,6 +2861,38 @@ mod tests {
         drop(guards.pop());
         assert!(coord.try_acquire_admission().is_some());
 
+        server.stop();
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn rf30_a_worker_that_cannot_start_answers_and_returns_its_capacity() {
+        let tmp = std::env::temp_dir().join(format!("rf30_spawn_{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let handler = Arc::new(ProbeTestHandler::new(false));
+        let server = LocalBridgeServer::start(tmp.join("bridge.json"), Some(0), handler.clone()).unwrap();
+        let (port, token) = (server.port(), server.token().to_string());
+        let ask = |video: &str| {
+            let body = format!(
+                r#"{{"request_id":"r","scope":"single","url":"https://www.youtube.com/watch?v={video}"}}"#
+            );
+            raw_http(port, &format!(
+                "POST /v1/probe HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-REELFINCH-Token: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            ))
+        };
+        for stage in ["rf-probe-http", "rf-probe-dns", "rf-bridge-probe"] {
+            *server.probe_coord.fail_spawn.lock().unwrap() = Some(stage);
+            // More attempts than any limit, so one lost permit would turn into probe_busy.
+            for i in 0..12 {
+                let (code, body) = ask(&format!("{i:011}"));
+                assert_eq!(code, 422, "{stage}: {body}");
+                assert!(body.contains("probe_unavailable"), "{stage}: {body}");
+            }
+        }
+        *server.probe_coord.fail_spawn.lock().unwrap() = None;
+        let (code, body) = ask("recovered01");
+        assert_eq!(code, 200, "{body}");
         server.stop();
         let _ = std::fs::remove_dir_all(&tmp);
     }

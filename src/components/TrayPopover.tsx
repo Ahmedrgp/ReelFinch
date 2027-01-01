@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -16,9 +16,25 @@ import {
   IconWindow,
 } from "./Icons";
 import { isRtl, LOCALES } from "../i18n";
+import { createTraySizer } from "../traySizer";
 import type { Language, TrayPopoverAction, TrayPopoverSnapshot, TrayPopoverTask } from "../types";
 
 const POPOVER_WIDTH_DIP = 344;
+
+/**
+ * The height that shows everything without scrolling. The sizing notice is left out: it appears
+ * because the window cannot be sized, so counting it would only ask for another refused size.
+ */
+function measureContent(root: HTMLElement | null): number {
+  const scroller = root?.querySelector<HTMLElement>(".rf-tray-scroll");
+  if (!root || !scroller) return 0;
+  const notice = scroller.querySelector<HTMLElement>("#rf-tray-size-error");
+  const noticeHeight = notice
+    ? notice.offsetHeight + (parseFloat(getComputedStyle(scroller).rowGap) || 0)
+    : 0;
+  const clipped = scroller.scrollHeight - scroller.clientHeight;
+  return Math.ceil(root.getBoundingClientRect().height + clipped - noticeHeight);
+}
 
 function taskStateLabel(task: TrayPopoverTask, lang: Language): string {
   const s = LOCALES[lang];
@@ -41,12 +57,16 @@ export function TrayPopover() {
   const [dispatching, setDispatching] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState(false);
+  const [sizeFailed, setSizeFailed] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const sizerRef = useRef<ReturnType<typeof createTraySizer> | null>(null);
+  const langRef = useRef<Language>("ar");
 
   const applyThemeAndLocale = useCallback((next: TrayPopoverSnapshot) => {
     const themeAttr = next.resolved_dark ? "dark" : "light";
     const variantAttr = next.pure_variant ? "pure" : "glass";
     const root = document.documentElement;
+    langRef.current = next.language;
     root.lang = next.language;
     root.dir = isRtl(next.language) ? "rtl" : "ltr";
     root.dataset.theme = themeAttr;
@@ -110,8 +130,8 @@ export function TrayPopover() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        void invoke("tray_popover_hide").catch((err) => {
-          if (active) setActionError(String(err?.message ?? err));
+        void invoke("tray_popover_hide").catch(() => {
+          if (active) setActionError(LOCALES[langRef.current].trayActionFailed);
         });
         return;
       }
@@ -143,32 +163,46 @@ export function TrayPopover() {
     };
   }, [applyThemeAndLocale]);
 
-  useLayoutEffect(() => {
+  const fitWindow = useCallback((restart: boolean) => {
+    const height = measureContent(rootRef.current);
+    const sizer = sizerRef.current;
+    void (restart ? sizer?.restart(height) : sizer?.fit(height));
+  }, []);
+
+  useEffect(() => {
+    const sizer = createTraySizer({
+      resize: (heightDip) =>
+        invoke<boolean>("tray_popover_resize", { widthDip: POPOVER_WIDTH_DIP, heightDip }),
+      onFailed: setSizeFailed,
+      wait: (ms) => new Promise((r) => window.setTimeout(r, ms)),
+    });
+    sizerRef.current = sizer;
+    // Every opening focuses the window, possibly on a monitor with another scale.
+    const onFocus = () => fitWindow(true);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      sizer.stop();
+      sizerRef.current = null;
+    };
+  }, [fitWindow]);
+
+  useEffect(() => {
     const el = rootRef.current;
     if (!el) return;
-    let rafId: number | null = null;
-    const syncSize = () => {
-      if (rafId !== null) window.cancelAnimationFrame(rafId);
-      rafId = window.requestAnimationFrame(() => {
-        const measured = Math.ceil(el.scrollHeight);
-        if (measured > 0) {
-          void invoke("tray_popover_resize", {
-            widthDip: POPOVER_WIDTH_DIP,
-            heightDip: measured,
-          }).catch(() => {
-            // Window may already be closing or hidden; resize sync is best-effort.
-          });
-        }
-      });
+    let rafId = 0;
+    const schedule = () => {
+      window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => fitWindow(false));
     };
-    syncSize();
-    const ro = new ResizeObserver(syncSize);
+    schedule();
+    const ro = new ResizeObserver(schedule);
     ro.observe(el);
     return () => {
-      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      window.cancelAnimationFrame(rafId);
       ro.disconnect();
     };
-  }, [snap]);
+  }, [snap, loadError, actionError, sizeFailed, fitWindow]);
 
   const dispatchAction = useCallback(
     (action: TrayPopoverAction) => {
@@ -223,14 +257,26 @@ export function TrayPopover() {
       <div className="rf-tray-sep" role="separator" />
 
       <div className="rf-tray-scroll">
+        {sizeFailed && (
+          <div className="rf-tray-error" id="rf-tray-size-error" role="alert">
+            <p>{s.traySizeFailed}</p>
+            <button
+              type="button"
+              className="btn"
+              id="tray-btn-retry-size"
+              onClick={() => fitWindow(true)}
+            >
+              {s.trayRetry}
+            </button>
+          </div>
+        )}
         {(loadError || actionError) && (
-          <div className="rf-tray-error" role="alert" style={{ padding: "8px 10px", fontSize: 12, color: "var(--err)" }}>
-            <p style={{ margin: 0 }}>{actionError || s.trayLoadFailed}</p>
+          <div className="rf-tray-error" role="alert">
+            <p>{actionError || s.trayLoadFailed}</p>
             {loadError && (
               <button
                 type="button"
                 className="btn"
-                style={{ marginTop: 6, minHeight: 36 }}
                 onClick={() => void loadSnapshotWithRetry()}
               >
                 {s.trayRetry}

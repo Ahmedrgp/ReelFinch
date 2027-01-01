@@ -109,10 +109,15 @@ impl JobHandle {
         Ok(())
     }
 
-    #[cfg(windows)]
+    /// Process ids in the job, or an empty list when they cannot be read.
     pub fn active_pids(&self) -> Vec<u32> {
+        self.try_active_pids().unwrap_or_default()
+    }
+
+    #[cfg(windows)]
+    pub fn try_active_pids(&self) -> Result<Vec<u32>, AppError> {
         let Some(handle) = self.as_handle() else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
         let header_size = std::mem::size_of::<JOBOBJECT_BASIC_PROCESS_ID_LIST>();
         let cap_pids = 128usize;
@@ -130,7 +135,10 @@ impl JobHandle {
             )
         };
         if ok == 0 {
-            return Vec::new();
+            let err = unsafe { GetLastError() };
+            return Err(AppError::process(format!(
+                "QueryInformationJobObject failed (win32 error {err})"
+            )));
         }
         let header = unsafe { &*(buffer.as_ptr() as *const JOBOBJECT_BASIC_PROCESS_ID_LIST) };
         let count = (header.NumberOfProcessIdsInList as usize).min(cap_pids);
@@ -142,12 +150,28 @@ impl JobHandle {
                 out.push(pid as u32);
             }
         }
-        out
+        Ok(out)
     }
 
     #[cfg(not(windows))]
-    pub fn active_pids(&self) -> Vec<u32> {
-        Vec::new()
+    pub fn try_active_pids(&self) -> Result<Vec<u32>, AppError> {
+        Ok(Vec::new())
+    }
+
+    /// A second handle to the same job that may query it but not end it, so tests can exercise a
+    /// real refusal from Windows.
+    #[cfg(all(test, windows))]
+    pub fn without_terminate_right(&self) -> Self {
+        use windows_sys::Win32::Foundation::DuplicateHandle;
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+        const JOB_OBJECT_QUERY: u32 = 0x0004;
+        let mut dup: HANDLE = std::ptr::null_mut();
+        let ok = unsafe {
+            let me = GetCurrentProcess();
+            DuplicateHandle(me, self.as_handle().unwrap(), me, &mut dup, JOB_OBJECT_QUERY, 0, 0)
+        };
+        assert_ne!(ok, 0);
+        Self { raw: AtomicUsize::new(dup as usize) }
     }
 }
 

@@ -16,6 +16,7 @@ pub mod models;
 pub mod monitor;
 pub mod native_host;
 pub mod notifications;
+pub mod pause;
 pub mod portable;
 pub mod probe;
 pub mod queue;
@@ -66,7 +67,8 @@ use crate::win_integration::{
     SingleInstanceOutcome,
 };
 use crate::ytdlp::{
-    build_ytdlp_args, run_ytdlp_attempt, title_from_progress_filename, StructuredSignal, TaskControl, YtdlpRunOptions,
+    build_ytdlp_args, run_ytdlp_attempt, title_from_progress_filename, AttemptEnd, StructuredSignal,
+    TaskControl, YtdlpRunOptions,
 };
 use chrono::Local;
 use std::collections::{HashMap, HashSet};
@@ -356,31 +358,70 @@ fn emit_tray_popover_snapshot_if_visible(app: &AppHandle, st: &AppState) {
     }
 }
 
+/// Place the popover and remember the content size only once Windows has applied it.
 fn place_tray_popover_window(
     app: &AppHandle,
+    st: &AppState,
     win: &tauri::WebviewWindow,
     click_phys: (i32, i32),
     size_dip: (f64, f64),
-) {
+) -> Result<(), AppError> {
     let monitors = tray::collect_tauri_monitor_metrics(app);
-    if let Some((work_area, scale)) = tray::select_monitor_work_area(click_phys, &monitors) {
-        let placement = tray::compute_tray_popover_placement(click_phys, work_area, scale, size_dip);
-        let _ = win.set_size(tauri::Size::Physical(tauri::PhysicalSize::new(
-            placement.width,
-            placement.height,
-        )));
-        let _ = win.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(
-            placement.x,
-            placement.y,
-        )));
+    tray::place_popover(win, &monitors, click_phys, size_dip).inspect_err(|e| {
+        let _ = st.store.append_error_log("tray_popover", &e.message);
+    })?;
+    if let Ok(mut g) = st.tray_popover_size_dip.lock() {
+        *g = size_dip;
     }
+    Ok(())
+}
+
+fn hide_tray_popover(st: &AppState, win: &tauri::WebviewWindow) -> Result<(), AppError> {
+    win.hide().map_err(|e| {
+        let err = AppError::new("tray_hide_failed", format!("Tray menu did not close: {e}"));
+        let _ = st.store.append_error_log("tray_popover", &err.message);
+        err
+    })
+}
+
+/// Place, show, and focus the popover. A placement problem does not stop it from opening: the
+/// page measures itself as soon as it has focus and shows the problem next to the controls.
+fn show_tray_popover(app: &AppHandle, st: &AppState, win: &tauri::WebviewWindow, click_phys: (i32, i32)) {
+    let size_dip = st
+        .tray_popover_size_dip
+        .lock()
+        .ok()
+        .map(|g| *g)
+        .unwrap_or((tray::TRAY_POPOVER_WIDTH_DIP, tray::TRAY_POPOVER_DEFAULT_HEIGHT_DIP));
+    let _ = place_tray_popover_window(app, st, win, click_phys, size_dip);
+    st.tray_popover_last_shown_ms.store(now_ms(), Ordering::Release);
+    if let Err(e) = win.show() {
+        report_tray_popover_unavailable(app, st, &e.to_string());
+        return;
+    }
+    if let Err(e) = win.set_focus() {
+        let _ = st
+            .store
+            .append_error_log("tray_popover", &format!("Tray menu could not take focus: {e}"));
+    }
+}
+
+fn report_tray_popover_unavailable(app: &AppHandle, st: &AppState, detail: &str) {
+    let _ = st.store.append_error_log("tray_popover", &format!("Tray menu did not open: {detail}"));
+    surface_tray_action_error(
+        app,
+        st,
+        "tray_popover_unavailable",
+        "تعذر فتح القائمة. انقر على أيقونة ReelFinch بالزر الأيسر لفتح البرنامج.",
+        "Could not open the menu. Left-click the ReelFinch icon to open the app.",
+    );
 }
 
 fn ensure_and_toggle_tray_popover(app: &AppHandle, click_phys: (i32, i32)) {
     let st = app.state::<AppState>();
     if let Some(win) = app.get_webview_window(tray::TRAY_POPOVER_LABEL) {
         if win.is_visible().unwrap_or(false) {
-            let _ = win.hide();
+            let _ = hide_tray_popover(&st, &win);
             return;
         }
         if let Ok(mut g) = st.tray_popover_anchor.lock() {
@@ -389,18 +430,8 @@ fn ensure_and_toggle_tray_popover(app: &AppHandle, click_phys: (i32, i32)) {
         let snap = build_current_tray_popover_snapshot(&st);
         let (bg, _) = window_bg_for_theme(snap.resolved_dark, snap.pure_variant);
         let _ = win.set_background_color(Some(bg));
-        let size_dip = st
-            .tray_popover_size_dip
-            .lock()
-            .ok()
-            .map(|g| *g)
-            .unwrap_or((tray::TRAY_POPOVER_WIDTH_DIP, tray::TRAY_POPOVER_DEFAULT_HEIGHT_DIP));
         let _ = app.emit_to(tray::TRAY_POPOVER_LABEL, "rf-tray-popover-snapshot", snap);
-        place_tray_popover_window(app, &win, click_phys, size_dip);
-        st.tray_popover_last_shown_ms
-            .store(now_ms(), Ordering::Release);
-        let _ = win.show();
-        let _ = win.set_focus();
+        show_tray_popover(app, &st, &win, click_phys);
         return;
     }
 
@@ -438,6 +469,9 @@ fn ensure_and_toggle_tray_popover(app: &AppHandle, click_phys: (i32, i32)) {
         .initialization_script(&init_script)
         .build();
 
+    if let Err(e) = &built {
+        report_tray_popover_unavailable(app, &st, &e.to_string());
+    }
     if let Ok(win) = built {
         #[cfg(windows)]
         {
@@ -459,23 +493,28 @@ fn ensure_and_toggle_tray_popover(app: &AppHandle, click_phys: (i32, i32)) {
                 let shown_at = st_ev.tray_popover_last_shown_ms.load(Ordering::Acquire);
                 if now_ms().saturating_sub(shown_at) >= 180 {
                     if let Some(w) = app_ev.get_webview_window(tray::TRAY_POPOVER_LABEL) {
-                        let _ = w.hide();
+                        let _ = hide_tray_popover(&st_ev, &w);
                     }
                 }
             }
         });
-        let size_dip = st
-            .tray_popover_size_dip
-            .lock()
-            .ok()
-            .map(|g| *g)
-            .unwrap_or((tray::TRAY_POPOVER_WIDTH_DIP, tray::TRAY_POPOVER_DEFAULT_HEIGHT_DIP));
-        place_tray_popover_window(app, &win, click_phys, size_dip);
-        st.tray_popover_last_shown_ms
-            .store(now_ms(), Ordering::Release);
-        let _ = win.show();
-        let _ = win.set_focus();
+        show_tray_popover(app, &st, &win, click_phys);
     }
+}
+
+fn show_error_toast(body: &str) {
+    if clipboard::is_fullscreen_or_busy() {
+        return;
+    }
+    notifications::show_windows_toast(&notifications::CompletionNotice {
+        title: "ReelFinch".to_string(),
+        body: body.to_string(),
+        item_count: 1,
+        privacy_masked: false,
+        filepath: None,
+        folder: None,
+        is_grouped: false,
+    });
 }
 
 fn surface_tray_action_error(
@@ -494,18 +533,7 @@ fn surface_tray_action_error(
         Language::Ar => ar_msg.to_string(),
         Language::En => en_msg.to_string(),
     };
-    let toast_notice = notifications::CompletionNotice {
-        title: "ReelFinch".to_string(),
-        body: body.clone(),
-        item_count: 1,
-        privacy_masked: false,
-        filepath: None,
-        folder: None,
-        is_grouped: false,
-    };
-    if !clipboard::is_fullscreen_or_busy() {
-        notifications::show_windows_toast(&toast_notice);
-    }
+    show_error_toast(&body);
     let _ = app.emit_to(
         "main",
         "rf-notification",
@@ -922,22 +950,6 @@ impl AppState {
         )
     }
 
-    pub fn terminate_all_jobs(&self) {
-        let list: Vec<Arc<TaskControl>> = self
-            .controls
-            .lock()
-            .ok()
-            .map(|m| m.values().cloned().collect())
-            .unwrap_or_default();
-        for ctrl in &list {
-            ctrl.pause_requested.store(true, Ordering::Release);
-            let _ = ctrl.terminate_job();
-        }
-        for ctrl in &list {
-            wait_for_zero_pids(ctrl, Duration::from_secs(3));
-        }
-    }
-
     pub fn active_duplicate_keys(&self) -> HashSet<String> {
         self.queue
             .lock()
@@ -1024,19 +1036,22 @@ impl SchedulerCtx {
     }
 
     fn persist_queue(&self) {
+        let _ = self.try_persist_queue();
+    }
+
+    fn try_persist_queue(&self) -> Result<(), AppError> {
         let pair = self
             .queue
             .lock()
             .ok()
             .map(|q| (q.next_task_id(), q.tasks().to_vec()));
         let Some((next_id, snapshot)) = pair else {
-            let _ = self
-                .store
-                .append_error_log("queue_save", "queue lock poisoned during persist_queue");
-            return;
+            let msg = "queue lock poisoned during persist_queue";
+            let _ = self.store.append_error_log("queue_save", msg);
+            return Err(AppError::internal(msg));
         };
         let res = self.store.save_queue(next_id, &snapshot);
-        let _ = handle_queue_save_outcome(
+        handle_queue_save_outcome(
             Some(&self.app),
             &self.store,
             &self.queue,
@@ -1044,12 +1059,77 @@ impl SchedulerCtx {
             next_id,
             &snapshot,
             res,
-        );
+        )
+    }
+
+    /// Pause downloads and wait, for a bounded time, until their processes are really gone.
+    /// Blocks, so call it from a worker thread. Returns the report and whether the queue was saved.
+    fn pause(
+        &self,
+        target: pause::PauseTarget,
+        timeout: Duration,
+    ) -> Result<(pause::PauseReport, bool), AppError> {
+        let report = pause::pause_tasks(&self.queue, &self.controls, target, timeout, || {
+            self.emit_queue()
+        })?;
+        if let Some(reason) = &report.stop_error {
+            let _ = self.store.append_error_log("pause", reason);
+        }
+        self.emit_queue();
+        let saved = report.paused.is_empty() || self.try_persist_queue().is_ok();
+        Ok((report, saved))
+    }
+
+    /// Pause from the main window. The error text is ready to show as it is.
+    fn pause_from_main(&self, target: pause::PauseTarget) -> Result<pause::PauseReport, AppError> {
+        let (report, _) = self.pause(target, pause::PAUSE_CONFIRM_TIMEOUT)?;
+        // The queue view already shows its own notice and retry button when saving fails.
+        let Some(text) = pause::pause_problem_text(self.language(), &report, true) else {
+            return Ok(report);
+        };
+        let main_visible = self
+            .app
+            .get_webview_window("main")
+            .map(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false))
+            .unwrap_or(false);
+        if !main_visible {
+            show_error_toast(&text);
+        }
+        Err(AppError::new("pause_incomplete", text))
+    }
+
+    /// Pause from a surface that is already dismissed, and report any problem through the
+    /// notification route.
+    fn pause_from_tray(&self, st: &AppState, target: pause::PauseTarget) {
+        let problem = match self.pause(target, pause::PAUSE_CONFIRM_TIMEOUT) {
+            Ok((report, saved)) => pause::pause_problem_text(self.language(), &report, saved),
+            Err(e) => {
+                let _ = self.store.append_error_log("pause", &e.message);
+                let all = pause::PauseReport {
+                    still_running: vec![0],
+                    ..Default::default()
+                };
+                pause::pause_problem_text(self.language(), &all, true)
+            }
+        };
+        if let Some(text) = problem {
+            surface_tray_action_error(&self.app, st, "pause_incomplete", &text, &text);
+        }
+    }
+
+    fn language(&self) -> Language {
+        self.store
+            .load_settings()
+            .map(|s| s.language)
+            .unwrap_or(Language::Ar)
     }
 
     /// Synchronously claims available concurrency slots, registers TaskControl BEFORE spawning
     /// worker threads (eliminating start/cancel race windows), and evaluates post-queue completion.
     fn pump(&self) {
+        if self.shutdown_flag.load(Ordering::Acquire) {
+            return;
+        }
         let settings = match self.store.load_persisted_settings() {
             Ok(s) => s,
             Err(e) => {
@@ -1096,9 +1176,15 @@ impl SchedulerCtx {
             self.emit_queue();
             for (task, ctrl) in to_launch {
                 let ctx = self.clone();
-                thread::spawn(move || {
-                    ctx.run_worker(task, ctrl, max_workers);
-                });
+                let task_c = task.clone();
+                let ctrl_c = Arc::clone(&ctrl);
+                let spawned = thread::Builder::new()
+                    .name("rf-download".to_string())
+                    .spawn(move || ctx.run_worker(task_c, ctrl_c, max_workers));
+                if let Err(e) = spawned {
+                    self.release_control(task.task_id, &ctrl);
+                    self.mark_error(&task, &format!("Could not start the download worker: {e}"));
+                }
             }
             return;
         }
@@ -1287,39 +1373,39 @@ impl SchedulerCtx {
 
     fn run_worker(&self, task: TaskRecord, control: Arc<TaskControl>, max_workers: usize) {
         let task_id = task.task_id;
+        let release = WorkerRelease { ctx: self, task: &task, control: &control };
         let started_at = SystemTime::now();
         let dest_path = PathBuf::from(&task.dest_dir);
         let stage_dir = attempt_stage_dir(&dest_path, &task.attempt_id);
 
         let result_final = (|| -> Result<(), ()> {
-            // Check cancel/pause before creating staging dir.
-            if control.cancel_requested.load(Ordering::Acquire)
-                || control.pause_requested.load(Ordering::Acquire)
-            {
+            // Honor a cancel or pause that arrived before any process was started.
+            if let Some(end) = control.conclude_if_stopped() {
+                self.mark_stopped(&task, end);
                 return Ok(());
             }
 
             // Pre-download disk space and FAT32 check.
             if let Err(e) = check_disk_space_and_fat32(&dest_path, 0, 0, 50) {
-                self.mark_error(task_id, &e.message);
+                self.mark_error(&task, &e.message);
                 return Err(());
             }
 
             let tools_snap = self.current_tools();
             let Some(ytdlp_exe) = tools_snap.yt_dlp.clone() else {
-                self.mark_error(task_id, "yt-dlp.exe is missing from tools directory.");
+                self.mark_error(&task, "yt-dlp.exe is missing from tools directory.");
                 return Err(());
             };
 
             if let Err(e) = fs::create_dir_all(&stage_dir) {
-                self.mark_error(task_id, &format!("Cannot create staging directory: {e}"));
+                self.mark_error(&task, &format!("Cannot create staging directory: {e}"));
                 return Err(());
             }
 
             let settings = match self.store.load_persisted_settings() {
                 Ok(s) => s,
                 Err(e) => {
-                    self.mark_error(task_id, &e.message);
+                    self.mark_error(&task, &e.message);
                     return Err(());
                 }
             };
@@ -1413,16 +1499,18 @@ impl SchedulerCtx {
                 self.emit_queue();
             });
 
-            let cancelled = control.cancel_requested.load(Ordering::Acquire);
-            let paused = control.pause_requested.load(Ordering::Acquire);
-            if cancelled {
-                let _ = cleanup_stage_dir(&dest_path, &task.attempt_id);
-                self.mark_status(task_id, TaskStatus::Cancelled, "task_cancelled");
-                return Ok(());
+            if run_res.is_err() {
+                control.reap_job();
             }
-            if paused {
-                self.mark_status(task_id, TaskStatus::Paused, "task_paused");
-                return Ok(());
+            match control.conclude(run_res.as_ref().ok().map(|o| o.exit_code)) {
+                AttemptEnd::Completed => {}
+                end => {
+                    if end == AttemptEnd::Cancelled {
+                        let _ = cleanup_stage_dir(&dest_path, &task.attempt_id);
+                    }
+                    self.mark_stopped(&task, end);
+                    return Ok(());
+                }
             }
 
             let outcome = match run_res {
@@ -1433,7 +1521,7 @@ impl SchedulerCtx {
                         &task.attempt_id,
                         settings.auto_clean_temp,
                     );
-                    self.mark_error(task_id, &e.message);
+                    self.mark_error(&task, &e.message);
                     return Err(());
                 }
             };
@@ -1444,7 +1532,7 @@ impl SchedulerCtx {
                 && outcome.captured_filepath.is_none()
             {
                 let _ = fs::remove_dir_all(&stage_dir);
-                self.mark_status(task_id, TaskStatus::SkippedArchive, "task_skipped_archive");
+                self.mark_status(&task, TaskStatus::SkippedArchive, "task_skipped_archive");
                 return Ok(());
             }
 
@@ -1478,7 +1566,7 @@ impl SchedulerCtx {
                     } else {
                         ver_err.message
                     };
-                    self.mark_error(task_id, &msg);
+                    self.mark_error(&task, &msg);
                     return Err(());
                 }
             };
@@ -1496,7 +1584,7 @@ impl SchedulerCtx {
                         &task.attempt_id,
                         settings.auto_clean_temp,
                     );
-                    self.mark_error(task_id, &sec_err.message);
+                    self.mark_error(&task, &sec_err.message);
                     return Err(());
                 }
             }
@@ -1506,7 +1594,7 @@ impl SchedulerCtx {
                 let _res_guard = match self.reservation_lock.lock() {
                     Ok(g) => g,
                     Err(_) => {
-                        self.mark_error(task_id, "reservation lock poisoned");
+                        self.mark_error(&task, "reservation lock poisoned");
                         return Err(());
                     }
                 };
@@ -1522,7 +1610,7 @@ impl SchedulerCtx {
                             &task.attempt_id,
                             settings.auto_clean_temp,
                         );
-                        self.mark_error(task_id, &e.message);
+                        self.mark_error(&task, &e.message);
                         return Err(());
                     }
                 };
@@ -1547,7 +1635,7 @@ impl SchedulerCtx {
                                     &task.attempt_id,
                                     settings.auto_clean_temp,
                                 );
-                                self.mark_error(task_id, &e.message);
+                                self.mark_error(&task, &e.message);
                                 return Err(());
                             }
                         }
@@ -1628,10 +1716,26 @@ impl SchedulerCtx {
         })();
 
         let _ = result_final;
-        if let Ok(mut map) = self.controls.lock() {
-            map.remove(&task_id);
-        }
+        drop(release);
         self.pump();
+    }
+
+    /// Forget a finished attempt's control and wake anyone waiting for its worker to be gone.
+    fn release_control(&self, task_id: u64, control: &Arc<TaskControl>) {
+        if let Ok(mut map) = self.controls.lock() {
+            if map.get(&task_id).is_some_and(|c| Arc::ptr_eq(c, control)) {
+                map.remove(&task_id);
+            }
+        }
+        control.finish();
+    }
+
+    fn mark_stopped(&self, task: &TaskRecord, end: AttemptEnd) {
+        match end {
+            AttemptEnd::Cancelled => self.mark_status(task, TaskStatus::Cancelled, "task_cancelled"),
+            AttemptEnd::Paused => self.mark_status(task, TaskStatus::Paused, "task_paused"),
+            AttemptEnd::Completed => {}
+        }
     }
 
     fn finalize_verified_history(
@@ -1669,7 +1773,7 @@ impl SchedulerCtx {
             }
             Err(e) => {
                 self.mark_error(
-                    task.task_id,
+                    task,
                     &format!("verified file on disk but failed to persist history: {}", e.message),
                 );
                 return;
@@ -1703,8 +1807,18 @@ impl SchedulerCtx {
         self.emit_queue();
     }
 
-    fn mark_status(&self, task_id: u64, status: TaskStatus, banner_code: &str) {
+    /// Whether the queue entry still belongs to this attempt. A retry starts a new attempt, and a
+    /// late worker must not overwrite it.
+    fn owns_entry(q: &QueueIndex, task: &TaskRecord) -> bool {
+        q.get(task.task_id).is_some_and(|t| t.attempt_id == task.attempt_id)
+    }
+
+    fn mark_status(&self, task: &TaskRecord, status: TaskStatus, banner_code: &str) {
+        let task_id = task.task_id;
         if let Ok(mut q) = self.queue.lock() {
+            if !Self::owns_entry(&q, task) {
+                return;
+            }
             q.update_task(task_id, |t| {
                 t.status = status;
                 if status.is_skipped() {
@@ -1726,12 +1840,16 @@ impl SchedulerCtx {
         self.emit_queue();
     }
 
-    fn mark_error(&self, task_id: u64, message: &str) {
+    fn mark_error(&self, task: &TaskRecord, message: &str) {
+        let task_id = task.task_id;
         let clean = crate::error::sanitize_sensitive_text(message);
         let _ = self
             .store
             .append_error_log(&format!("task:{task_id}"), &clean);
         if let Ok(mut q) = self.queue.lock() {
+            if !Self::owns_entry(&q, task) {
+                return;
+            }
             q.update_task(task_id, |t| {
                 t.status = TaskStatus::Error;
                 t.speed_bps = None;
@@ -1752,6 +1870,24 @@ impl SchedulerCtx {
     }
 }
 
+/// Releases a worker's control on every way out of `run_worker`, including a panic.
+struct WorkerRelease<'a> {
+    ctx: &'a SchedulerCtx,
+    task: &'a TaskRecord,
+    control: &'a Arc<TaskControl>,
+}
+
+impl Drop for WorkerRelease<'_> {
+    fn drop(&mut self) {
+        if thread::panicking() {
+            let _ = self.control.terminate_job();
+            self.ctx
+                .mark_error(self.task, "The download worker stopped unexpectedly.");
+        }
+        self.ctx.release_control(self.task.task_id, self.control);
+    }
+}
+
 fn derive_display_title(url: &str) -> String {
     if let Ok(parsed) = url::Url::parse(url) {
         if let Some(last) = parsed.path_segments().and_then(|s| s.last()) {
@@ -1769,7 +1905,7 @@ fn derive_display_title(url: &str) -> String {
 fn wait_for_zero_pids(control: &TaskControl, timeout: Duration) {
     let start = std::time::Instant::now();
     while start.elapsed() < timeout {
-        if control.active_pids().is_empty() {
+        if matches!(control.active_pids(), Ok(p) if p.is_empty()) {
             return;
         }
         thread::sleep(Duration::from_millis(50));
@@ -2491,96 +2627,26 @@ async fn pause_task(
     state: State<'_, AppState>,
 ) -> Result<TaskRecord, AppError> {
     let ctx = SchedulerCtx::from_state(&app, &state);
-    let updated = tauri::async_runtime::spawn_blocking(move || {
-        let ctrl = ctx
-            .controls
+    tauri::async_runtime::spawn_blocking(move || {
+        ctx.pause_from_main(pause::PauseTarget::Task(task_id))?;
+        ctx.queue
             .lock()
-            .map_err(|_| AppError::internal("controls lock poisoned"))?
-            .get(&task_id)
-            .cloned();
-        if let Some(c) = ctrl {
-            c.pause_requested.store(true, Ordering::Release);
-            let _ = c.terminate_job();
-            wait_for_zero_pids(&c, Duration::from_secs(5));
-        }
-
-        let rec = {
-            let mut q = ctx
-                .queue
-                .lock()
-                .map_err(|_| AppError::internal("queue lock poisoned"))?;
-            let r = q
-                .update_task(task_id, |t| {
-                    if !t.status.is_terminal() {
-                        t.status = TaskStatus::Paused;
-                        t.speed_bps = None;
-                        t.eta_secs = None;
-                        t.updated_at_ms = now_ms();
-                    }
-                })
-                .ok_or_else(|| AppError::not_found(format!("Task {task_id} not found")))?;
-            if r.status == TaskStatus::Paused {
-                let sum = q.summary();
-                q.set_banner(Some(NotificationBanner {
-                    kind: "info".to_string(),
-                    code: "task_paused".to_string(),
-                    detail: String::new(),
-                    summary: Some(sum),
-                }));
-            }
-            r
-        };
-        ctx.queue_saver.schedule();
-        ctx.emit_queue();
-        Ok::<TaskRecord, AppError>(rec)
+            .map_err(|_| AppError::internal("queue lock poisoned"))?
+            .get(task_id)
+            .cloned()
+            .ok_or_else(|| AppError::not_found(format!("Task {task_id} not found")))
     })
     .await
-    .map_err(|e| AppError::internal(format!("pause task failed: {e}")))??;
-    Ok(updated)
+    .map_err(|e| AppError::internal(format!("pause task failed: {e}")))?
 }
 
+/// Pause everything and return how many downloads this request paused.
 #[tauri::command]
 async fn pause_all(app: AppHandle, state: State<'_, AppState>) -> Result<usize, AppError> {
     let ctx = SchedulerCtx::from_state(&app, &state);
     tauri::async_runtime::spawn_blocking(move || {
-        let ctrls: Vec<(u64, Arc<TaskControl>)> = ctx
-            .controls
-            .lock()
-            .map_err(|_| AppError::internal("controls lock poisoned"))?
-            .iter()
-            .map(|(k, v)| (*k, Arc::clone(v)))
-            .collect();
-        for (_, c) in &ctrls {
-            c.pause_requested.store(true, Ordering::Release);
-            let _ = c.terminate_job();
-        }
-        for (_, c) in &ctrls {
-            wait_for_zero_pids(c, Duration::from_secs(5));
-        }
-        let count = {
-            let mut q = ctx
-                .queue
-                .lock()
-                .map_err(|_| AppError::internal("queue lock poisoned"))?;
-            let ids: Vec<u64> = q
-                .tasks()
-                .iter()
-                .filter(|t| !t.is_parent && t.status.is_queued_or_active())
-                .map(|t| t.task_id)
-                .collect();
-            for id in &ids {
-                q.update_task(*id, |t| {
-                    t.status = TaskStatus::Paused;
-                    t.speed_bps = None;
-                    t.eta_secs = None;
-                    t.updated_at_ms = now_ms();
-                });
-            }
-            ids.len()
-        };
-        ctx.persist_queue();
-        ctx.emit_queue();
-        Ok::<usize, AppError>(count)
+        ctx.pause_from_main(pause::PauseTarget::All)
+            .map(|report| report.paused.len())
     })
     .await
     .map_err(|e| AppError::internal(format!("pause_all failed: {e}")))?
@@ -5401,7 +5467,7 @@ fn defer_app_update(app: AppHandle, state: State<'_, AppState>) -> app_updater::
     updated
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn apply_staged_app_update(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -5423,25 +5489,9 @@ fn apply_staged_app_update(
         return Ok(updated);
     }
 
-    if active_count > 0 && force_restart.unwrap_or(false) {
-        state.terminate_all_jobs();
-        if let Ok(mut q) = state.queue.lock() {
-            let active_ids: Vec<u64> = q
-                .tasks()
-                .iter()
-                .filter(|t| !t.is_parent && t.status.is_active())
-                .map(|t| t.task_id)
-                .collect();
-            for tid in active_ids {
-                let _ = q.update_task(tid, |t| {
-                    t.status = TaskStatus::Paused;
-                    t.speed_bps = None;
-                    t.eta_secs = None;
-                    t.updated_at_ms = now_ms();
-                });
-            }
-        }
-        let _ = state.persist_queue_with_notify(&app);
+    if active_count > 0 {
+        // Files are about to be replaced, so do not start while any download is still running.
+        SchedulerCtx::from_state(&app, &state).pause_from_main(pause::PauseTarget::All)?;
     }
 
     let snap = state
@@ -5761,25 +5811,10 @@ fn perform_clean_shutdown(app: &AppHandle, record_full_exit_timestamp: bool) {
 
     st.probe_controller.cancel_active();
     st.search_controller.cancel_active();
-    st.terminate_all_jobs();
-
-    // Normalize any active/queued leaf tasks to paused before persisting cleanly.
-    if let Ok(mut q) = st.queue.lock() {
-        let active_ids: Vec<u64> = q
-            .tasks()
-            .iter()
-            .filter(|t| !t.is_parent && t.status.is_queued_or_active())
-            .map(|t| t.task_id)
-            .collect();
-        for tid in active_ids {
-            q.update_task(tid, |t| {
-                t.status = TaskStatus::Paused;
-                t.speed_bps = None;
-                t.eta_secs = None;
-                t.updated_at_ms = now_ms();
-            });
-        }
-    }
+    // Anything that could not be confirmed keeps its real status. Windows ends it together with the
+    // app, and the next start loads it as paused.
+    let _ = SchedulerCtx::from_state(app, &st)
+        .pause(pause::PauseTarget::All, pause::SHUTDOWN_CONFIRM_TIMEOUT);
     st.queue_saver.shutdown_and_join();
     if let Err(e) = st.persist_queue_with_notify(app) {
         let _ = st
@@ -5818,37 +5853,22 @@ fn handle_tray_menu_action(app: &AppHandle, menu_id: &str) {
         }
         tray::MENU_PAUSE_RESUME => {
             let app_c = app.clone();
+            // Read the intent now: a second press while the first is still stopping means pause too.
+            let has_running = app
+                .state::<AppState>()
+                .queue
+                .lock()
+                .map(|q| {
+                    let sum = q.summary();
+                    sum.active + sum.queued > 0
+                })
+                .unwrap_or(false);
             thread::spawn(move || {
                 let st = app_c.state::<AppState>();
-                let has_running = st
-                    .queue
-                    .lock()
-                    .map(|q| {
-                        let sum = q.summary();
-                        sum.active + sum.queued > 0
-                    })
-                    .unwrap_or(false);
+                let _serial = st.tray_action_lock.lock();
                 let ctx = SchedulerCtx::from_state(&app_c, &st);
                 if has_running {
-                    st.terminate_all_jobs();
-                    if let Ok(mut q) = st.queue.lock() {
-                        let ids: Vec<u64> = q
-                            .tasks()
-                            .iter()
-                            .filter(|t| !t.is_parent && t.status.is_queued_or_active())
-                            .map(|t| t.task_id)
-                            .collect();
-                        for id in ids {
-                            q.update_task(id, |t| {
-                                t.status = TaskStatus::Paused;
-                                t.speed_bps = None;
-                                t.eta_secs = None;
-                                t.updated_at_ms = now_ms();
-                            });
-                        }
-                    }
-                    ctx.persist_queue();
-                    ctx.emit_queue();
+                    ctx.pause_from_tray(&st, pause::PauseTarget::All);
                 } else {
                     if let Ok(mut q) = st.queue.lock() {
                         let pending_c: HashSet<u64> =
@@ -5924,21 +5944,7 @@ fn handle_tray_menu_action(app: &AppHandle, menu_id: &str) {
                         ctx.emit_queue();
                         ctx.pump();
                     } else {
-                        let ctrl_opt = st.controls.lock().ok().and_then(|m| m.get(&tid).cloned());
-                        if let Some(ctrl) = ctrl_opt {
-                            ctrl.pause_requested.store(true, Ordering::Release);
-                            let _ = ctrl.terminate_job();
-                        }
-                        if let Ok(mut q) = st.queue.lock() {
-                            q.update_task(tid, |t| {
-                                t.status = TaskStatus::Paused;
-                                t.speed_bps = None;
-                                t.eta_secs = None;
-                                t.updated_at_ms = now_ms();
-                            });
-                        }
-                        ctx.persist_queue();
-                        ctx.emit_queue();
+                        ctx.pause_from_tray(&st, pause::PauseTarget::Task(tid));
                     }
                 });
             }
@@ -6473,27 +6479,35 @@ fn tray_popover_resize(
     state: State<'_, AppState>,
     width_dip: f64,
     height_dip: f64,
-) -> Result<(), AppError> {
+) -> Result<bool, AppError> {
     require_tray_popover_window(&window)?;
     if !width_dip.is_finite() || !height_dip.is_finite() {
         return Err(AppError::invalid_input("Invalid popover dimensions."));
     }
     let w = width_dip.clamp(280.0, 420.0);
     let h = height_dip.clamp(160.0, 720.0);
-    if let Ok(mut g) = state.tray_popover_size_dip.lock() {
-        *g = (w, h);
+    let size_failed = |detail: String| AppError::new("tray_size_failed", detail);
+    // A closed menu is measured again the next time it opens.
+    if !window.is_visible().map_err(|e| size_failed(e.to_string()))? {
+        return Ok(false);
     }
-    if let Some(anchor) = state.tray_popover_anchor.lock().ok().and_then(|g| *g) {
-        place_tray_popover_window(&app, &window, anchor, (w, h));
-    }
-    Ok(())
+    let anchor = state
+        .tray_popover_anchor
+        .lock()
+        .ok()
+        .and_then(|g| *g)
+        .ok_or_else(|| size_failed("Tray menu position is unknown.".to_string()))?;
+    place_tray_popover_window(&app, &state, &window, anchor, (w, h))?;
+    Ok(true)
 }
 
 #[tauri::command]
-fn tray_popover_hide(window: tauri::WebviewWindow) -> Result<(), AppError> {
+fn tray_popover_hide(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<(), AppError> {
     require_tray_popover_window(&window)?;
-    let _ = window.hide();
-    Ok(())
+    hide_tray_popover(&state, &window)
 }
 
 #[tauri::command]
@@ -6517,7 +6531,7 @@ fn tray_popover_action(
     action: tray::TrayPopoverAction,
 ) -> Result<(), AppError> {
     require_tray_popover_window(&window)?;
-    let _ = window.hide();
+    let _ = hide_tray_popover(&state, &window);
     match action {
         tray::TrayPopoverAction::OpenApp => {
             tray::restore_main_window(&app);
@@ -6565,26 +6579,8 @@ fn tray_popover_action(
                     );
                     return;
                 }
-                let ctx = SchedulerCtx::from_state(&app_c, &st);
-                st.terminate_all_jobs();
-                if let Ok(mut q) = st.queue.lock() {
-                    let ids: Vec<u64> = q
-                        .tasks()
-                        .iter()
-                        .filter(|t| !t.is_parent && t.status.is_queued_or_active())
-                        .map(|t| t.task_id)
-                        .collect();
-                    for id in ids {
-                        q.update_task(id, |t| {
-                            t.status = TaskStatus::Paused;
-                            t.speed_bps = None;
-                            t.eta_secs = None;
-                            t.updated_at_ms = now_ms();
-                        });
-                    }
-                }
-                ctx.persist_queue();
-                ctx.emit_queue();
+                SchedulerCtx::from_state(&app_c, &st)
+                    .pause_from_tray(&st, pause::PauseTarget::All);
             });
         }
         tray::TrayPopoverAction::ResumeAll => {
@@ -6655,44 +6651,8 @@ fn tray_popover_action(
                     emit_tray_popover_snapshot_if_visible(&app_c, &st);
                     return;
                 }
-                let ctrl_opt = st.controls.lock().ok().and_then(|m| m.get(&task_id).cloned());
-                if let Some(ctrl) = ctrl_opt {
-                    ctrl.pause_requested.store(true, Ordering::Release);
-                    let _ = ctrl.terminate_job();
-                }
-                let updated = if let Ok(mut q) = st.queue.lock() {
-                    let still_active = q
-                        .get(task_id)
-                        .map(|t| !t.is_parent && t.status.is_queued_or_active())
-                        .unwrap_or(false);
-                    if still_active {
-                        q.update_task(task_id, |t| {
-                            t.status = TaskStatus::Paused;
-                            t.speed_bps = None;
-                            t.eta_secs = None;
-                            t.updated_at_ms = now_ms();
-                        });
-                        true
-                    } else {
-                        false
-                    }
-                } else {
-                    false
-                };
-                if !updated {
-                    surface_tray_action_error(
-                        &app_c,
-                        &st,
-                        "pause_task_stale",
-                        "تغيرت حالة هذا التنزيل بالفعل.",
-                        "This download is no longer active to pause.",
-                    );
-                    emit_tray_popover_snapshot_if_visible(&app_c, &st);
-                    return;
-                }
-                let ctx = SchedulerCtx::from_state(&app_c, &st);
-                ctx.persist_queue();
-                ctx.emit_queue();
+                SchedulerCtx::from_state(&app_c, &st)
+                    .pause_from_tray(&st, pause::PauseTarget::Task(task_id));
             });
         }
         tray::TrayPopoverAction::ResumeTask { task_id } => {
@@ -7511,7 +7471,8 @@ pub fn run() {
                         st.shutdown_flag.store(true, Ordering::Release);
                         st.probe_controller.cancel_active();
                         st.search_controller.cancel_active();
-                        st.terminate_all_jobs();
+                        let _ = SchedulerCtx::from_state(app_handle, &st)
+                            .pause(pause::PauseTarget::All, pause::SHUTDOWN_CONFIRM_TIMEOUT);
                         st.queue_saver.shutdown_and_join();
                         if let Err(e) = st.persist_queue_with_notify(app_handle) {
                             let _ = st.store.append_error_log(

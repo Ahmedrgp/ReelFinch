@@ -225,6 +225,67 @@ pub fn compute_tray_popover_placement(
     }
 }
 
+/// The window operations placement needs, so a refusal by Windows can be reproduced in tests.
+pub trait PopoverSurface {
+    /// Current physical size, when Windows can tell.
+    fn size(&self) -> Option<(u32, u32)>;
+    fn set_size(&self, width: u32, height: u32) -> Result<(), String>;
+    fn set_position(&self, x: i32, y: i32) -> Result<(), String>;
+}
+
+impl PopoverSurface for tauri::WebviewWindow {
+    fn size(&self) -> Option<(u32, u32)> {
+        self.inner_size().ok().map(|s| (s.width, s.height))
+    }
+    fn set_size(&self, width: u32, height: u32) -> Result<(), String> {
+        tauri::WebviewWindow::set_size(self, tauri::PhysicalSize::new(width, height))
+            .map_err(|e| e.to_string())
+    }
+    fn set_position(&self, x: i32, y: i32) -> Result<(), String> {
+        tauri::WebviewWindow::set_position(self, tauri::PhysicalPosition::new(x, y))
+            .map_err(|e| e.to_string())
+    }
+}
+
+/// Size the popover and place it next to the tray icon. On any failure the window keeps a size
+/// that was really applied, stays inside the work area when it can be moved, and the error is
+/// returned.
+pub fn place_popover(
+    surface: &impl PopoverSurface,
+    monitors: &[MonitorMetrics],
+    click_phys: (i32, i32),
+    content_dip: (f64, f64),
+) -> Result<(), AppError> {
+    let failed = |step: &str, detail: &str| {
+        AppError::new("tray_size_failed", format!("Tray menu {step} failed: {detail}"))
+    };
+    let (work_area, scale) = select_monitor_work_area(click_phys, monitors)
+        .ok_or_else(|| failed("placement", "no monitor available"))?;
+    let before = surface.size();
+    let target = compute_tray_popover_placement(click_phys, work_area, scale, content_dip);
+
+    if let Err(e) = surface.set_size(target.width, target.height) {
+        if let Some((w, h)) = before {
+            let keep = (f64::from(w) / scale, f64::from(h) / scale);
+            let safe = compute_tray_popover_placement(click_phys, work_area, scale, keep);
+            if let Err(pos) = surface.set_position(safe.x, safe.y) {
+                return Err(failed("size and position", &format!("{e}; {pos}")));
+            }
+        }
+        return Err(failed("size", &e));
+    }
+    if let Err(e) = surface.set_position(target.x, target.y) {
+        // The new size belongs to the new position, so go back to the pair that worked.
+        if let Some((w, h)) = before {
+            if let Err(size) = surface.set_size(w, h) {
+                return Err(failed("position and size restore", &format!("{e}; {size}")));
+            }
+        }
+        return Err(failed("position", &e));
+    }
+    Ok(())
+}
+
 /// Query all current monitors from Tauri in signed physical coordinates.
 pub fn collect_tauri_monitor_metrics(app: &AppHandle) -> Vec<MonitorMetrics> {
     let mut out = Vec::new();
@@ -701,5 +762,95 @@ mod tests {
         assert!(!snap2.can_pause_all);
         assert!(!snap2.can_resume_all);
         assert_eq!(snap2.tasks[0].display_title, "Conflict");
+    }
+
+    /// A window that applies what it is told, except for the calls Windows refuses.
+    struct FakeWindow {
+        size: std::cell::Cell<(u32, u32)>,
+        pos: std::cell::Cell<(i32, i32)>,
+        refuse_size: bool,
+        refuse_position: bool,
+    }
+    impl FakeWindow {
+        fn new(refuse_size: bool, refuse_position: bool) -> Self {
+            Self {
+                size: (344, 456).into(),
+                pos: (1400, 500).into(),
+                refuse_size,
+                refuse_position,
+            }
+        }
+    }
+    impl PopoverSurface for FakeWindow {
+        fn size(&self) -> Option<(u32, u32)> {
+            Some(self.size.get())
+        }
+        fn set_size(&self, w: u32, h: u32) -> Result<(), String> {
+            if self.refuse_size {
+                return Err("size refused".into());
+            }
+            self.size.set((w, h));
+            Ok(())
+        }
+        fn set_position(&self, x: i32, y: i32) -> Result<(), String> {
+            if self.refuse_position {
+                return Err("position refused".into());
+            }
+            self.pos.set((x, y));
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn rf30_popover_placement_reports_failures_and_keeps_a_usable_window() {
+        let screen = |l, t, r, b, scale_factor| {
+            let bounds = WorkAreaRect { left: l, top: t, right: r, bottom: b };
+            MonitorMetrics {
+                bounds,
+                work_area: WorkAreaRect { bottom: b - 40, ..bounds },
+                scale_factor,
+            }
+        };
+        // Mixed scales, with the second monitor left of and above the origin.
+        let monitors = [screen(0, 0, 1920, 1080, 1.0), screen(-2560, -200, 0, 1240, 1.5)];
+        let inside = |w: &FakeWindow, m: &MonitorMetrics| {
+            let ((x, y), (width, height)) = (w.pos.get(), w.size.get());
+            x >= m.work_area.left
+                && y >= m.work_area.top
+                && x + width as i32 <= m.work_area.right
+                && y + height as i32 <= m.work_area.bottom
+        };
+
+        for (click, m) in [((1880, 1060), &monitors[0]), ((-60, 1220), &monitors[1])] {
+            let ok = FakeWindow::new(false, false);
+            place_popover(&ok, &monitors, click, (344.0, 666.0)).unwrap();
+            let height = (666.0 * m.scale_factor).ceil() as u32;
+            assert_eq!(ok.size.get().1, height);
+            assert!(inside(&ok, m));
+
+            // Size refused: the old size stays, and the window still moves fully into view.
+            let no_size = FakeWindow::new(true, false);
+            let e = place_popover(&no_size, &monitors, click, (344.0, 666.0)).unwrap_err();
+            assert_eq!(e.code, "tray_size_failed");
+            assert_eq!(no_size.size.get(), (344, 456));
+            assert!(inside(&no_size, m));
+
+            // Position refused after the size changed: back to the pair that worked.
+            let no_pos = FakeWindow::new(false, true);
+            assert!(place_popover(&no_pos, &monitors, click, (344.0, 666.0)).is_err());
+            assert_eq!((no_pos.size.get(), no_pos.pos.get()), ((344, 456), (1400, 500)));
+
+            assert!(place_popover(&FakeWindow::new(true, true), &monitors, click, (344.0, 666.0)).is_err());
+        }
+
+        let lost = FakeWindow::new(false, false);
+        assert!(place_popover(&lost, &[], (10, 10), (344.0, 666.0)).is_err());
+        assert_eq!(lost.size.get(), (344, 456));
+
+        // A monitor shorter than the content: the window is cut to fit and the page scrolls.
+        let short = [screen(0, 0, 800, 340, 1.0)];
+        let w = FakeWindow::new(false, false);
+        place_popover(&w, &short, (700, 330), (344.0, 666.0)).unwrap();
+        assert!(w.size.get().1 <= 300 && inside(&w, &short[0]));
     }
 }

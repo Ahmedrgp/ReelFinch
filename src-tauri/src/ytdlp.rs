@@ -7,8 +7,9 @@ use std::collections::VecDeque;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
+use std::time::Duration;
 
 pub const PREFIX_DL: &str = "RF_DL:";
 pub const PREFIX_PP: &str = "RF_PP:";
@@ -393,10 +394,31 @@ pub fn build_ytdlp_args(opts: &YtdlpRunOptions<'_>) -> Vec<String> {
     args
 }
 
+/// How one worker attempt ended once its processes were gone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AttemptEnd {
+    Completed,
+    Paused,
+    Cancelled,
+}
+
+#[derive(Default)]
+struct ControlState {
+    job: Option<Arc<JobHandle>>,
+    /// Windows accepted a request to end this attempt's processes.
+    stop_accepted: bool,
+    /// The worker has decided how the attempt ended, so a later pause cannot change it.
+    concluded: bool,
+    /// The worker has returned. Nothing can run for this attempt any more.
+    finished: bool,
+}
+
+/// Shared between one worker attempt and the commands that act on it.
 pub struct TaskControl {
     pub cancel_requested: AtomicBool,
     pub pause_requested: AtomicBool,
-    job: Mutex<Option<Arc<JobHandle>>>,
+    state: Mutex<ControlState>,
+    changed: Condvar,
 }
 
 impl Default for TaskControl {
@@ -410,37 +432,134 @@ impl TaskControl {
         Self {
             cancel_requested: AtomicBool::new(false),
             pause_requested: AtomicBool::new(false),
-            job: Mutex::new(None),
+            state: Mutex::new(ControlState::default()),
+            changed: Condvar::new(),
         }
+    }
+
+    /// The state holds plain flags, so it stays usable even if a worker panicked while holding it.
+    fn state(&self) -> MutexGuard<'_, ControlState> {
+        self.state.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     pub fn attach_job(&self, job: Arc<JobHandle>) {
-        if let Ok(mut guard) = self.job.lock() {
-            *guard = Some(job);
-        }
+        self.state().job = Some(job);
     }
 
     pub fn clear_job(&self) {
-        if let Ok(mut guard) = self.job.lock() {
-            *guard = None;
-        }
+        self.state().job = None;
     }
 
     pub fn terminate_job(&self) -> Result<(), AppError> {
-        let maybe_job = self.job.lock().ok().and_then(|g| g.clone());
-        if let Some(job) = maybe_job {
-            job.terminate()?;
-        }
+        let Some(job) = self.state().job.clone() else {
+            return Ok(());
+        };
+        job.terminate()?;
+        self.state().stop_accepted = true;
         Ok(())
     }
 
-    pub fn active_pids(&self) -> Vec<u32> {
-        self.job
-            .lock()
-            .ok()
-            .and_then(|g| g.clone())
-            .map(|j| j.active_pids())
-            .unwrap_or_default()
+    /// Swap the job handle for one Windows refuses to terminate through, or back.
+    #[cfg(all(test, windows))]
+    pub fn refuse_termination(&self, refuse: bool) {
+        static FULL: Mutex<Vec<(usize, Arc<JobHandle>)>> = Mutex::new(Vec::new());
+        let me = self as *const Self as usize;
+        let mut full = FULL.lock().unwrap();
+        let mut st = self.state();
+        if refuse {
+            let job = st.job.take().unwrap();
+            st.job = Some(Arc::new(job.without_terminate_right()));
+            full.push((me, job));
+        } else if let Some(i) = full.iter().position(|(k, _)| *k == me) {
+            st.job = Some(full.swap_remove(i).1);
+        }
+    }
+
+    /// Process ids still inside this attempt's job. An error is not proof that it is empty.
+    pub fn active_pids(&self) -> Result<Vec<u32>, AppError> {
+        let job = self.state().job.clone();
+        job.map_or_else(|| Ok(Vec::new()), |j| j.try_active_pids())
+    }
+
+    /// Ask the worker to pause. Has no effect once the attempt's outcome is already decided.
+    pub fn request_pause(&self) {
+        let st = self.state();
+        if !st.concluded && !st.finished {
+            self.pause_requested.store(true, Ordering::Release);
+        }
+    }
+
+    /// Drop a pause that Windows refused, so the running download carries on normally.
+    /// A pause that was accepted, or that precedes the process, stays and completes when it can.
+    pub fn withdraw_pause(&self) {
+        let st = self.state();
+        if st.job.is_some() && !st.stop_accepted && !st.concluded {
+            self.pause_requested.store(false, Ordering::Release);
+        }
+    }
+
+    /// End an attempt before it starts a process, when a stop was already requested.
+    pub fn conclude_if_stopped(&self) -> Option<AttemptEnd> {
+        let mut st = self.state();
+        let end = self.requested_end(None)?;
+        st.concluded = true;
+        Some(end)
+    }
+
+    /// Decide how the attempt ended. A download that finished on its own (exit code 0) before the
+    /// pause took effect is kept rather than reported as paused.
+    pub fn conclude(&self, exit_code: Option<u32>) -> AttemptEnd {
+        let mut st = self.state();
+        st.concluded = true;
+        self.requested_end(exit_code).unwrap_or_else(|| {
+            self.pause_requested.store(false, Ordering::Release);
+            AttemptEnd::Completed
+        })
+    }
+
+    fn requested_end(&self, exit_code: Option<u32>) -> Option<AttemptEnd> {
+        if self.cancel_requested.load(Ordering::Acquire) {
+            Some(AttemptEnd::Cancelled)
+        } else if self.pause_requested.load(Ordering::Acquire) && exit_code != Some(0) {
+            Some(AttemptEnd::Paused)
+        } else {
+            None
+        }
+    }
+
+    /// Mark the worker as gone and wake everyone waiting for it.
+    pub fn finish(&self) {
+        let mut st = self.state();
+        st.finished = true;
+        st.job = None;
+        self.changed.notify_all();
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.state().finished
+    }
+
+    /// Wait until the worker is gone or `timeout` passes. Returns whether it is gone.
+    pub fn wait_finished(&self, timeout: Duration) -> bool {
+        self.changed
+            .wait_timeout_while(self.state(), timeout, |st| !st.finished)
+            .map(|(st, _)| st.finished)
+            .unwrap_or_else(|p| p.into_inner().0.finished)
+    }
+
+    /// End whatever the attempt left behind. While a pause is pending, hold on until the job is
+    /// confirmed empty: resuming reuses the same partial files, so nothing may still write to them.
+    pub fn reap_job(&self) {
+        loop {
+            let _ = self.terminate_job();
+            let pausing = self.pause_requested.load(Ordering::Acquire)
+                && !self.cancel_requested.load(Ordering::Acquire);
+            if !pausing || matches!(self.active_pids(), Ok(p) if p.is_empty()) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        self.clear_job();
     }
 }
 
@@ -485,7 +604,7 @@ where
     if control.cancel_requested.load(Ordering::Acquire)
         || control.pause_requested.load(Ordering::Acquire)
     {
-        let _ = job.terminate();
+        let _ = control.terminate_job();
     }
 
     let stdout_file = child
@@ -543,9 +662,8 @@ where
     let exit_code = child.wait()?;
     let _ = stderr_thread.join();
 
-    let _ = job.terminate();
+    control.reap_job();
     let residual_pids = job.active_pids();
-    control.clear_job();
 
     let stderr_tail = stderr_ring
         .lock()
