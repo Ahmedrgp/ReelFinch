@@ -2645,6 +2645,21 @@ textarea,
 }
 
 @media (max-width: 600px) {
+  .download-idle-bar .input-row {
+    flex-wrap: wrap;
+  }
+
+  .download-idle-bar .input-row > textarea,
+  .download-idle-bar .input-row > .btn {
+    flex: 1 1 100%;
+  }
+
+  .download-idle-bar .url-input-single::placeholder {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
   .task-card.child-card {
     margin-inline-start: var(--sp-3);
   }
