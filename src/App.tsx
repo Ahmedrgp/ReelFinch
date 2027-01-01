@@ -426,6 +426,7 @@ export default function App() {
   const settingsRef = useRef<AppSettings | null>(null);
   libSearchRef.current = libSearch;
   libFilterRef.current = libFilter;
+  const libraryFiltered = libFilter !== "all" || libSearch.trim() !== "";
   settingsRef.current = settings;
 
   const s = LOCALES[lang];
@@ -3068,8 +3069,8 @@ export default function App() {
               {libraryItems.length === 0 ? (
                 <div className="empty-state">
                   <FinchLibraryEmpty size={140} />
-                  <h3>{s.libraryEmptyTitle}</h3>
-                  <p>{s.libraryEmptyBody}</p>
+                  <h3>{libraryFiltered ? s.libraryNoMatchTitle : s.libraryEmptyTitle}</h3>
+                  <p>{libraryFiltered ? s.libraryNoMatchBody : s.libraryEmptyBody}</p>
                 </div>
               ) : (
                 <div className="stack">

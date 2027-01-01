@@ -93,7 +93,8 @@ export interface LocaleStrings {
   searchEmptyBody: string;
   searchErrorTitle: string;
   searchRateLimitedTitle: string;
-  searchOutageNote: string;
+  searchErrorBody: string;
+  searchRateLimitedBody: string;
   searchRetryBtn: string;
   searchPreviewBtn: string;
   searchQuickAddBtn: string;
@@ -201,6 +202,8 @@ export interface LocaleStrings {
   filterMissing: string;
   libraryEmptyTitle: string;
   libraryEmptyBody: string;
+  libraryNoMatchTitle: string;
+  libraryNoMatchBody: string;
   badgePresent: string;
   badgeMissing: string;
   btnOpenFile: string;
@@ -652,8 +655,9 @@ const AR: LocaleStrings = {
   searchEmptyTitle: "لا توجد نتائج مطابقة",
   searchEmptyBody: "جرب كلمات مفتاحية أخرى أو بدّل بين الفيديوهات والقنوات.",
   searchErrorTitle: "خدمة البحث غير متاحة حاليا",
-  searchRateLimitedTitle: "تم بلوغ حد طلبات البحث (HTTP 429)",
-  searchOutageNote: "المكتبة والطابور والتنزيلات المحلية تعمل بشكل طبيعي تماما.",
+  searchRateLimitedTitle: "طلبات البحث كثيرة حاليا",
+  searchErrorBody: "تحقق من اتصالك بالإنترنت ثم أعد المحاولة.",
+  searchRateLimitedBody: "انتظر بضع دقائق ثم أعد المحاولة.",
   searchRetryBtn: "إعادة المحاولة",
   searchPreviewBtn: "معاينة وتنزيل",
   searchQuickAddBtn: "إضافة سريعة",
@@ -759,8 +763,10 @@ const AR: LocaleStrings = {
   filterVideo: "فيديو",
   filterAudio: "صوت",
   filterMissing: "مفقود",
-  libraryEmptyTitle: "لا توجد ملفات مطابقة",
+  libraryEmptyTitle: "لا توجد ملفات بعد",
   libraryEmptyBody: "ستظهر هنا الملفات التي تم تنزيلها وحفظها.",
+  libraryNoMatchTitle: "لا توجد ملفات مطابقة",
+  libraryNoMatchBody: "جرب كلمة بحث أو تصفية أخرى.",
   badgePresent: "موجود",
   badgeMissing: "مفقود على القرص",
   btnOpenFile: "فتح الملف",
@@ -1211,8 +1217,9 @@ const EN: LocaleStrings = {
   searchEmptyTitle: "No matching results",
   searchEmptyBody: "Try another query or switch between Videos and Channels.",
   searchErrorTitle: "Search is temporarily unavailable",
-  searchRateLimitedTitle: "Search rate limit reached (HTTP 429)",
-  searchOutageNote: "Library, Queue, and local downloads remain 100% operational.",
+  searchRateLimitedTitle: "Too many searches right now",
+  searchErrorBody: "Check your internet connection, then try again.",
+  searchRateLimitedBody: "Wait a few minutes, then try again.",
   searchRetryBtn: "Retry search",
   searchPreviewBtn: "Preview and download",
   searchQuickAddBtn: "Quick add",
@@ -1318,8 +1325,10 @@ const EN: LocaleStrings = {
   filterVideo: "Video",
   filterAudio: "Audio",
   filterMissing: "Missing",
-  libraryEmptyTitle: "No matching files",
+  libraryEmptyTitle: "No files yet",
   libraryEmptyBody: "Downloaded files saved to your folder appear here.",
+  libraryNoMatchTitle: "No matching files",
+  libraryNoMatchBody: "Try another search or filter.",
   badgePresent: "Present",
   badgeMissing: "Missing on disk",
   btnOpenFile: "Open file",

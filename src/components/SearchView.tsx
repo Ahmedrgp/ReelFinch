@@ -18,7 +18,7 @@ export function SearchView({ s, lang, onPreviewResult, onQuickAdd }: Props) {
   const [scope, setScope] = useState<"videos" | "channels">("videos");
   const [loading, setLoading] = useState(false);
   const [results, setResults] = useState<SearchResultItem[] | null>(null);
-  const [errState, setErrState] = useState<{ code: string; message: string } | null>(null);
+  const [errState, setErrState] = useState<{ code: string } | null>(null);
   const reqSeq = useRef(0);
 
   const runSearch = async (overrideScope?: "videos" | "channels") => {
@@ -38,11 +38,10 @@ export function SearchView({ s, lang, onPreviewResult, onQuickAdd }: Props) {
       setResults(resp.items);
     } catch (err) {
       if (reqSeq.current !== mySeq) return;
-      const obj = err && typeof err === "object" ? (err as { code?: string; message?: string }) : {};
+      const obj = err && typeof err === "object" ? (err as { code?: string }) : {};
       const code = obj.code ?? "search_unavailable";
-      const message = obj.message ?? String(err);
       if (code === "search_cancelled") return;
-      setErrState({ code, message });
+      setErrState({ code });
       setResults(null);
     } finally {
       if (reqSeq.current === mySeq) setLoading(false);
@@ -139,8 +138,11 @@ export function SearchView({ s, lang, onPreviewResult, onQuickAdd }: Props) {
                 ? s.searchRateLimitedTitle
                 : s.searchErrorTitle}
             </h3>
-            <p>{errState.message}</p>
-            <p className="settings-hint" style={{ margin: 0 }}>{s.searchOutageNote}</p>
+            <p>
+              {errState.code === "search_rate_limited"
+                ? s.searchRateLimitedBody
+                : s.searchErrorBody}
+            </p>
             <button type="button" id="btn-search-retry" className="btn" onClick={() => void runSearch()}>
               {s.searchRetryBtn}
             </button>
