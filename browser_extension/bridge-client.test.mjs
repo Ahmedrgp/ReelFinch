@@ -405,6 +405,16 @@ test("getNativeStatus, listFolders, openAppViaNative, and auto-reload contracts 
     shouldAutoReloadUnpacked({ updateUrl: "https://store", runningVersion: "1.1.2", diskVersion: "1.1.3", alreadyReloadedVersion: "" }),
     false
   );
+  for (const [alreadyReloadedVersion, expected] of [["", true], ["1.1.3", true], ["1.1.4", false]]) {
+    assert.equal(
+      shouldAutoReloadUnpacked({ updateUrl: undefined, runningVersion: "1.1.3", diskVersion: "1.1.4", alreadyReloadedVersion }),
+      expected
+    );
+  }
+  assert.equal(
+    shouldAutoReloadUnpacked({ updateUrl: undefined, runningVersion: "1.1.4", diskVersion: "1.1.3", alreadyReloadedVersion: "" }),
+    false
+  );
   assert.equal(classifyNativeError("Specified native messaging host not found.").code, "host_missing");
   assert.equal(parseYouTubeTabInfo("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL1234567890abcd").listId, "PL1234567890abcd");
 });

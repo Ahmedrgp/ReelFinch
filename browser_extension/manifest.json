@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ReelFinch Companion",
-  "version": "1.1.3",
+  "version": "1.1.4",
   "description": "Send YouTube videos, Shorts, playlists, and media links directly to ReelFinch on your Windows PC.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0D3ZElUupJxjcfpJ9ENkNHv46ZH9tcYZXixvcQrRD5wafurPxoPSpbVktXYAbuIarP+AWfCTvZShDR37kMr4FcLeuq3+UXuGsGKjfpOjcStlRBaspjFdfyUmulZzN6xOxG+sVRC3YRJ4mLUFiI/AWrbLakUOTsw/BMLTAEVYqQz3sJcWZlN8AJH7x0WwNpuH/zOEPnk6FiSoJQPy5CDHv52ey55MiCq2O/WEQGg4bl1a41WT8Dg1m4t6rBGUC6CnfTYPMH+qHi6JLPWHls2Cjz20wEUOO4EFY4IEZXP3oujkF4UKwp3SLh5XWdlPEO506x/hBoP+8uls1kd2zo/PsQIDAQAB",
   "permissions": [

@@ -1,0 +1,11 @@
+{
+  "version": "1.1.4",
+  "notes_en": [
+    "Pause or resume one download or the whole queue from the system tray.",
+    "Check available qualities in the browser extension before sending a video."
+  ],
+  "notes_ar": [
+    "أوقف تنزيلا واحدا أو الطابور كله مؤقتا ثم استأنفه من أيقونة شريط المهام.",
+    "اعرف الجودات المتاحة في إضافة المتصفح قبل إرسال الفيديو."
+  ]
+}

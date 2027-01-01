@@ -221,7 +221,7 @@ fn rf29_tray_placement_capabilities_and_release_metadata_consistency() {
     .expect("parse tray-popover.json");
     assert_eq!(tray_cap["windows"], json!(["tray-popover"]));
 
-    // 3. Version parity 1.1.3 across all 4 files + release_notes/1.1.3.json
+    // 3. Version parity across the shipped files, and the 1.1.3 notes stay as published
     let pkg: Value =
         serde_json::from_str(&std::fs::read_to_string(root.join("package.json")).expect("pkg"))
             .expect("parse pkg");
@@ -238,9 +238,9 @@ fn rf29_tray_placement_capabilities_and_release_metadata_consistency() {
     )
     .expect("parse 1.1.3.json");
 
-    assert_eq!(pkg["version"], "1.1.3");
-    assert_eq!(tauri_conf["version"], "1.1.3");
-    assert_eq!(ext_man["version"], "1.1.3");
+    for manifest in [&pkg, &tauri_conf, &ext_man] {
+        assert_eq!(manifest["version"], env!("CARGO_PKG_VERSION"));
+    }
     assert_eq!(notes_113["version"], "1.1.3");
     assert_eq!(notes_113["notes_en"].as_array().unwrap().len(), 3);
     assert_eq!(notes_113["notes_ar"].as_array().unwrap().len(), 3);

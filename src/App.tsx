@@ -1312,7 +1312,7 @@ export default function App() {
       .catch((err) => {
         const msg = extractError(err);
         setAppUpdate((prev) => ({
-          current_version: prev?.current_version ?? runtimeMode?.app_version ?? "1.1.3",
+          current_version: prev?.current_version ?? runtimeMode?.app_version ?? __APP_VERSION__,
           package_kind: prev?.package_kind ?? (runtimeMode?.is_portable ? "portable" : "installer"),
           status: "error",
           latest_version: prev?.latest_version ?? null,

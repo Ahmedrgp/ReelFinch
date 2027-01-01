@@ -22,7 +22,7 @@ permissions:
 jobs:
   build-windows-x64:
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 180
 
     steps:
       - name: Checkout repository
@@ -160,7 +160,7 @@ jobs:
           MINISIGN_PUB: ${{ secrets.REELFINCH_MINISIGN_PUBLIC_KEY }}
           MINISIGN_PW: ${{ secrets.REELFINCH_MINISIGN_PASSWORD }}
         run: |
-          cargo build --manifest-path src-tauri/Cargo.toml --features dev-tools --bin rf_verify_update
+          cargo build --locked --manifest-path src-tauri/Cargo.toml --features dev-tools --bin rf_verify_update
           if ($LASTEXITCODE -ne 0) { throw "Failed building rf_verify_update for signing smoke-check ($LASTEXITCODE)" }
 
           $smokeDir = Join-Path $env:RUNNER_TEMP "rf-signing-smoke"
@@ -229,12 +229,24 @@ jobs:
       - name: Run test suite
         shell: pwsh
         run: |
-          pnpm build
-          node --test browser_extension/bridge-client.test.mjs
-          cargo test --manifest-path src-tauri/Cargo.toml
-          cargo check --manifest-path src-tauri/Cargo.toml --features dev-tools --bins
-          cargo build --release --locked --manifest-path src-tauri/Cargo.toml --bin reelfinch --bin rf_updater --bin rf_native_host
-          cargo test --release --locked --manifest-path src-tauri/Cargo.toml --test rf29_pe
+          # A native command that fails does not stop a pwsh step by itself, so check each one.
+          function Invoke-Checked([string]$File, [string[]]$Arguments) {
+            & $File @Arguments
+            if ($LASTEXITCODE -ne 0) { throw "$File $($Arguments -join ' ') failed ($LASTEXITCODE)" }
+          }
+          $manifest = @("--locked", "--manifest-path", "src-tauri/Cargo.toml")
+          Invoke-Checked pnpm @("run", "typecheck")
+          Invoke-Checked pnpm @("run", "build")
+          Invoke-Checked node @("--test")
+          # The helper suites skip their checks when these binaries are missing.
+          Invoke-Checked cargo (@("build") + $manifest + @("--bin", "rf_updater", "--bin", "rf_native_host"))
+          foreach ($features in @("", "test-updater-overrides", "dev-tools", "dev-tools,test-updater-overrides")) {
+            $extra = if ($features) { @("--features", $features) } else { @() }
+            Invoke-Checked cargo (@("test") + $manifest + $extra)
+          }
+          Invoke-Checked cargo (@("check") + $manifest + @("--features", "dev-tools", "--bins"))
+          Invoke-Checked cargo (@("build", "--release") + $manifest + @("--bin", "reelfinch", "--bin", "rf_updater", "--bin", "rf_native_host"))
+          Invoke-Checked cargo (@("test", "--release") + $manifest + @("--test", "rf29_pe"))
 
       - name: Package and sign Windows x64 release
         shell: pwsh

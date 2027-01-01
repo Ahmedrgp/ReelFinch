@@ -2,26 +2,26 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-banner-dark.svg" />
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-banner-light.svg" />
-    <img src="docs/assets/hero-banner-dark.svg" alt="ReelFinch v1.1.3: Video downloader for Windows 10/11" width="100%" />
+    <img src="docs/assets/hero-banner-dark.svg" alt="ReelFinch v1.1.4: Video downloader for Windows 10/11" width="100%" />
   </picture>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.3/ReelFinch_1.1.3_x64-setup.exe">
+  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.4/ReelFinch_1.1.4_x64-setup.exe">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="docs/assets/cta-download-dark.svg" />
       <source media="(prefers-color-scheme: light)" srcset="docs/assets/cta-download-light.svg" />
-      <img src="docs/assets/cta-download-dark.svg" alt="Download ReelFinch for Windows 10/11 (v1.1.3)" width="460" />
+      <img src="docs/assets/cta-download-dark.svg" alt="Download ReelFinch for Windows 10/11 (v1.1.4)" width="460" />
     </picture>
   </a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.3/ReelFinch_1.1.3_x64-portable.zip">Portable&nbsp;ZIP</a>
+  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.4/ReelFinch_1.1.4_x64-portable.zip">Portable&nbsp;ZIP</a>
   &nbsp;&middot;&nbsp;
-  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.3/ReelFinch_1.1.3_x64-offline-setup.exe">Offline&nbsp;Setup</a>
+  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.4/ReelFinch_1.1.4_x64-offline-setup.exe">Offline&nbsp;Setup</a>
   &nbsp;&middot;&nbsp;
-  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/tag/v1.1.3">Releases&nbsp;&amp;&nbsp;SHA-256</a>
+  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/tag/v1.1.4">Releases&nbsp;&amp;&nbsp;SHA-256</a>
   &nbsp;&middot;&nbsp;
   <a href="https://t.me/ApkBlitz">Telegram</a>
 </p>
@@ -165,7 +165,7 @@ ReelFinch is a free, open-source Windows app for downloading videos, audio, play
       <sub>Track percent, speed, and time left for every download, with pause and resume.</sub>
     </td>
     <td width="50%" valign="top">
-      <img src="docs/assets/update-dialog-dark.png" alt="ReelFinch in-app update window with release notes, Update now, and Remind me later" width="100%" /><br />
+      <img src="docs/assets/update-dialog-dark.png" alt="ReelFinch What's New window listing what this version can do" width="100%" /><br />
       <strong>In-app updates</strong><br />
       <sub>Review release notes and download updates in the background inside the app.</sub>
     </td>
@@ -220,17 +220,17 @@ Because it is not listed on the Chrome Web Store, install it in 3 steps from **S
 
 | Package | Best for | WebView2 |
 | --- | --- | --- |
-| [**`ReelFinch_1.1.3_x64-setup.exe`**](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.3/ReelFinch_1.1.3_x64-setup.exe) | Most Windows 10/11 users | Downloaded from Microsoft only if missing |
-| [**`ReelFinch_1.1.3_x64-portable.zip`**](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.3/ReelFinch_1.1.3_x64-portable.zip) | USB drives and self-contained folders | Uses the system copy, prompts if missing |
-| [**`ReelFinch_1.1.3_x64-offline-setup.exe`**](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.3/ReelFinch_1.1.3_x64-offline-setup.exe) | PCs without internet access | Bundled inside the installer |
-| [`SHA256SUMS.txt`](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.3/SHA256SUMS.txt) | Checksum verification | [View full v1.1.3 release](https://github.com/Ahmedrgp/ReelFinch/releases/tag/v1.1.3) |
+| [**`ReelFinch_1.1.4_x64-setup.exe`**](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.4/ReelFinch_1.1.4_x64-setup.exe) | Most Windows 10/11 users | Downloaded from Microsoft only if missing |
+| [**`ReelFinch_1.1.4_x64-portable.zip`**](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.4/ReelFinch_1.1.4_x64-portable.zip) | USB drives and self-contained folders | Uses the system copy, prompts if missing |
+| [**`ReelFinch_1.1.4_x64-offline-setup.exe`**](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.4/ReelFinch_1.1.4_x64-offline-setup.exe) | PCs without internet access | Bundled inside the installer |
+| [`SHA256SUMS.txt`](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.4/SHA256SUMS.txt) | Checksum verification | [View full v1.1.4 release](https://github.com/Ahmedrgp/ReelFinch/releases/tag/v1.1.4) |
 
 - **Portable mode:** keeps settings, queue, and logs inside `data\` next to the executable, saves downloads to `.\downloads`, and writes nothing to `AppData`.
 - **Signed updates:** in-app updates verify both the Minisign signature and SHA-256 hash before replacing any binary.
 - **Windows SmartScreen:** builds are not signed with an Authenticode publisher certificate yet, so Windows may show an unknown publisher prompt. Check your file hash against `SHA256SUMS.txt`:
 
 ```powershell
-Get-FileHash .\ReelFinch_1.1.3_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\ReelFinch_1.1.4_x64-setup.exe -Algorithm SHA256
 ```
 
 </details>

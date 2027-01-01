@@ -2,26 +2,26 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-banner-dark.svg" />
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-banner-light.svg" />
-    <img src="docs/assets/hero-banner-dark.svg" alt="ReelFinch v1.1.3: برنامج تنزيل الفيديوهات على Windows 10/11" width="100%" />
+    <img src="docs/assets/hero-banner-dark.svg" alt="ReelFinch v1.1.4: برنامج تنزيل الفيديوهات على Windows 10/11" width="100%" />
   </picture>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.3/ReelFinch_1.1.3_x64-setup.exe">
+  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.4/ReelFinch_1.1.4_x64-setup.exe">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="docs/assets/cta-download-ar-dark.svg" />
       <source media="(prefers-color-scheme: light)" srcset="docs/assets/cta-download-ar-light.svg" />
-      <img src="docs/assets/cta-download-ar-dark.svg" alt="تنزيل ReelFinch لنظام Windows الإصدار 1.1.3" width="460" />
+      <img src="docs/assets/cta-download-ar-dark.svg" alt="تنزيل ReelFinch لنظام Windows الإصدار 1.1.4" width="460" />
     </picture>
   </a>
 </p>
 
 <p align="center" dir="rtl">
-  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.3/ReelFinch_1.1.3_x64-portable.zip">النسخة المحمولة ZIP</a>
+  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.4/ReelFinch_1.1.4_x64-portable.zip">النسخة المحمولة ZIP</a>
   &nbsp;&middot;&nbsp;
-  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.3/ReelFinch_1.1.3_x64-offline-setup.exe">مثبت بدون إنترنت</a>
+  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.4/ReelFinch_1.1.4_x64-offline-setup.exe">مثبت بدون إنترنت</a>
   &nbsp;&middot;&nbsp;
-  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/tag/v1.1.3">كل الملفات وبصمة <span dir="ltr">SHA-256</span></a>
+  <a href="https://github.com/Ahmedrgp/ReelFinch/releases/tag/v1.1.4">كل الملفات وبصمة <span dir="ltr">SHA-256</span></a>
   &nbsp;&middot;&nbsp;
   <a href="https://t.me/ApkBlitz">تليجرام</a>
   &nbsp;&middot;&nbsp;
@@ -64,7 +64,7 @@
       <sub>النسبة والسرعة والوقت المتبقي لكل تنزيل مع إمكانية الإيقاف والاستئناف.</sub>
     </td>
     <td width="50%" valign="top">
-      <img src="docs/assets/update-dialog-dark.png" alt="نافذة تحديث ReelFinch 1.1.3 والتغييرات" width="100%" /><br />
+      <img src="docs/assets/update-dialog-dark.png" alt="نافذة ما الجديد في ReelFinch" width="100%" /><br />
       <strong>تحديثات داخل التطبيق</strong><br />
       <sub>معاينة التغييرات وتنزيل التحديثات في الخلفية مباشرة من داخل التطبيق.</sub>
     </td>
@@ -132,12 +132,12 @@
 
 | الملف | لمن | WebView2 |
 | --- | --- | --- |
-| [**`ReelFinch_1.1.3_x64-setup.exe`**](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.3/ReelFinch_1.1.3_x64-setup.exe) | لمعظم المستخدمين على Windows 10/11 | يُنزَّل من Microsoft فقط إذا لم يكن على جهازك |
-| [**`ReelFinch_1.1.3_x64-portable.zip`**](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.3/ReelFinch_1.1.3_x64-portable.zip) | للفلاشة أو لمجلد تنقله معك | يستخدم الموجود على الجهاز، وينبهك إذا كان ناقصا |
-| [**`ReelFinch_1.1.3_x64-offline-setup.exe`**](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.3/ReelFinch_1.1.3_x64-offline-setup.exe) | للأجهزة التي بلا إنترنت | موجود داخل الملف |
+| [**`ReelFinch_1.1.4_x64-setup.exe`**](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.4/ReelFinch_1.1.4_x64-setup.exe) | لمعظم المستخدمين على Windows 10/11 | يُنزَّل من Microsoft فقط إذا لم يكن على جهازك |
+| [**`ReelFinch_1.1.4_x64-portable.zip`**](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.4/ReelFinch_1.1.4_x64-portable.zip) | للفلاشة أو لمجلد تنقله معك | يستخدم الموجود على الجهاز، وينبهك إذا كان ناقصا |
+| [**`ReelFinch_1.1.4_x64-offline-setup.exe`**](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.4/ReelFinch_1.1.4_x64-offline-setup.exe) | للأجهزة التي بلا إنترنت | موجود داخل الملف |
 
 - **النسخة المحمولة:** تحفظ الإعدادات والطابور والسجلات في مجلد `data` بجوار البرنامج والتنزيلات في `downloads`، ولا تكتب شيئا في AppData.
-- **تحذير SmartScreen:** الملفات ليس عليها توقيع ناشر Authenticode حتى الآن، لذلك قد يظهر تحذير "ناشر غير معروف". قارن بصمة الملف مع [`SHA256SUMS.txt`](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.3/SHA256SUMS.txt).
+- **تحذير SmartScreen:** الملفات ليس عليها توقيع ناشر Authenticode حتى الآن، لذلك قد يظهر تحذير "ناشر غير معروف". قارن بصمة الملف مع [`SHA256SUMS.txt`](https://github.com/Ahmedrgp/ReelFinch/releases/download/v1.1.4/SHA256SUMS.txt).
 
 </details>
 
