@@ -391,6 +391,10 @@ html[lang="en"] body {
   gap: 0;
 }
 
+.seg-scope {
+  min-width: 180px;
+}
+
 .seg-pill {
   position: absolute;
   inset-inline-start: 4px;
@@ -2603,6 +2607,18 @@ textarea,
     grid-template-columns: none;
     width: 100%;
     padding: var(--sp-1);
+  }
+
+  .seg-control.seg-scope {
+    grid-auto-flow: column;
+    grid-template-columns: none;
+    width: auto;
+    min-width: 160px;
+    padding: var(--sp-1);
+  }
+
+  .input-row > .search-wrap {
+    flex-basis: 160px;
   }
 
   .settings-tabs {

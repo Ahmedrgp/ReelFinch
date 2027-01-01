@@ -78,7 +78,7 @@ export function SearchView({ s, lang, onPreviewResult, onQuickAdd }: Props) {
               onChange={(e) => setQuery(e.target.value)}
             />
           </div>
-          <div className="seg-control" style={{ minWidth: 180 }} role="group" aria-label={s.searchTitle}>
+          <div className="seg-control seg-scope" role="group" aria-label={s.searchTitle}>
             <div
               className="seg-pill"
               aria-hidden="true"
